@@ -254,13 +254,23 @@ def _build_alignment(data_dir, config_path) -> Dict[str, Any]:
     from .run_manifest import source_fingerprint
     scheduler_source = source_fingerprint(Path(__file__).resolve().parents[1])["sha256"]
     approved_source = None
+    build = None
+    build_ok = False
     try:
         record_path = scheduled_scope._record(data_dir, config_path)
         if record_path.is_file():
-            approved_source = json.loads(record_path.read_text(encoding="utf-8")).get("source")
+            record = json.loads(record_path.read_text(encoding="utf-8"))
+            approved_source = record.get("source")
+            build = record.get("build")
+            if build:
+                from . import scheduled_build
+                scheduled_build.verify(data_dir, build)
+                build_ok = True
     except (OSError, ValueError, KeyError):
         approved_source = None
-    mismatch = bool(approved_source and approved_source != scheduler_source)
+    # 审批绑定冻结构建：工作树迭代导致的指纹差异不算阻断，只有构建也验不过
+    # 才提示“两棵树不一致”。
+    mismatch = bool(approved_source and approved_source != scheduler_source and not build_ok)
     diagnostic = None
     if mismatch:
         diagnostic = ("调度器与审批来自不同源码树：调度器 %s，审批 %s；"
@@ -269,7 +279,9 @@ def _build_alignment(data_dir, config_path) -> Dict[str, Any]:
     return {"scheduler_source_sha256": scheduler_source,
             "approved_source_sha256": approved_source,
             "scheduler_build_mismatch": mismatch,
-            "scheduler_diagnostic": diagnostic}
+            "scheduler_diagnostic": diagnostic,
+            "execution_mode": "frozen_build" if build_ok and approved_source != scheduler_source
+                              else "live_tree"}
 
 
 def status(data_dir, config_path, *, now=None) -> Dict[str, Any]:

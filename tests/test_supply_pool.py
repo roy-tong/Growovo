@@ -278,8 +278,10 @@ class GhMineTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_queries_carry_window_and_issue_filters(self):
-        got = supply_mine.gh_queries(14, today=dt.date(2026, 11, 21))
-        self.assertEqual(len(got), len(supply_mine.GH_TOPICS))
+        # 搜索词来自供给策略，不再是模块常量（G-01）。
+        strat = supply_mine.strategy()
+        got = supply_mine.gh_queries(14, today=dt.date(2026, 11, 21), strat=strat)
+        self.assertEqual(len(got), len(strat["gh_topics"]))
         self.assertTrue(all("is:issue" in q and "is:open" in q for q in got))
         self.assertTrue(all("created:>2026-11-07" in q for q in got))
 

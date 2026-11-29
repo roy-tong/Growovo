@@ -146,10 +146,11 @@ class Prefetcher:
                     reports[source] = self.draft_writer(job=job)
                 elif source == "github":
                     days = int(config.get("days") or 14)
-                    queries = supply_mine.gh_queries(days)[:max(1, int(
+                    strat = supply_mine.strategy(self.data_dir)
+                    queries = supply_mine.gh_queries(days, strat=strat)[:max(1, int(
                         config.get("max_queries") or 3))]
                     reports[source] = supply_mine.mine_github(
-                        self.data_dir, queries=queries,
+                        self.data_dir, queries=queries, strat=strat,
                         per_query=max(1, int(config.get("per_query") or 10)),
                         gap=max(0.0, float(config.get("gap_sec", 15))),
                         days=days, profile=profile, ledger=self.ledger,

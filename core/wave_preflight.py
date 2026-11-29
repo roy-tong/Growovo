@@ -6,9 +6,16 @@
 """
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Dict, Optional
 
 from .browser_attach import BridgeError
+
+HOME_URLS = {
+    "x": "https://x.com/home",
+    "github": "https://github.com/notifications",
+    "discord": "https://discord.com/channels/@me",
+}
 
 
 def _page_url(attach, tab: int) -> str:
@@ -19,7 +26,7 @@ def _page_url(attach, tab: int) -> str:
 
 
 def check(policy: Dict[str, Any], *, attach=None, session: Optional[str] = None,
-          log=print) -> Dict[str, Any]:
+          log=print, data_dir=None, repair: bool = False) -> Dict[str, Any]:
     """逐平台检查可用性；返回 {ok, channels: {site: {...}}}。
 
     reason 取值：
@@ -38,11 +45,31 @@ def check(policy: Dict[str, Any], *, attach=None, session: Optional[str] = None,
         try:
             tab = attach.attach_site(site)
         except BridgeError as exc:
-            row.update(reason=exc.code or "tab_not_found", detail=str(exc)[:200])
-            out["channels"][site] = row
-            out["ok"] = False
-            log("[preflight/%s] %s：%s" % (site, row["reason"], row["detail"]))
-            continue
+            # 托管任务在 Chrome 重启或休眠后标签组会消失；预检只读，不负责
+            # 重建。排程作业（repair=True）允许在预检里重建受管标签，避免
+            # 整波因为标签页不在而空转。
+            if (repair and data_dir is not None
+                    and exc.code in ("tab_not_found", "tab_open_timeout")):
+                try:
+                    tab = attach.ensure_managed_tab(
+                        Path(data_dir), site, HOME_URLS[site],
+                        group_title="OVO engagement cycle",
+                        prefer_visible=(site == "x"))
+                    row["repaired"] = True
+                    log("[preflight/%s] 重建受管标签：%s" % (site, tab))
+                except Exception as exc2:  # noqa: BLE001 - 重建失败按不可用处理
+                    row.update(reason=getattr(exc2, "code", "") or "tab_not_found",
+                               detail=str(exc2)[:200])
+                    out["channels"][site] = row
+                    out["ok"] = False
+                    log("[preflight/%s] %s：%s" % (site, row["reason"], row["detail"]))
+                    continue
+            else:
+                row.update(reason=exc.code or "tab_not_found", detail=str(exc)[:200])
+                out["channels"][site] = row
+                out["ok"] = False
+                log("[preflight/%s] %s：%s" % (site, row["reason"], row["detail"]))
+                continue
         except Exception as exc:  # noqa: BLE001 - 预检本身失败不能拖垮整波
             row.update(reason="preflight_error", detail=str(exc)[:200])
             out["channels"][site] = row

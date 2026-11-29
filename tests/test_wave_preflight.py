@@ -114,3 +114,23 @@ class PreflightTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RepairTest(unittest.TestCase):
+    """2026-11-30：托管标签组被系统清掉后，排程预检要能重建。"""
+
+    def test_scheduled_preflight_rebuilds_missing_managed_tab(self):
+        from unittest import mock
+        attach = FakeAttach(missing={"x"})
+        attach.ensure_managed_tab = mock.Mock(return_value=11)
+        got = wave_preflight.check(POLICY, attach=attach, log=lambda *_: None,
+                                   data_dir="/tmp/growovo-data", repair=True)
+        self.assertTrue(got["ok"])
+        self.assertTrue(got["channels"]["x"]["repaired"])
+        attach.ensure_managed_tab.assert_called_once()
+
+    def test_preflight_without_repair_keeps_read_only(self):
+        attach = FakeAttach(missing={"x"})
+        got = wave_preflight.check(POLICY, attach=attach, log=lambda *_: None)
+        self.assertFalse(got["channels"]["x"]["ok"])
+        self.assertFalse(hasattr(attach, "ensure_managed_tab"))
