@@ -1,5 +1,13 @@
 # Growovo: implementation status
 
+## Business mandate and professional diagnosis (working tree, 2026-11-29)
+
+- `growth delegate` turns one natural-language objective plus a repository into the existing Growth Service, with business mandate metadata for success criteria, authorization, budget, channels, reporting and product context. Repeating the same mandate reuses the service instead of creating a new long-running plan.
+- `growth business` is the default L1 view: objective, achieved outcomes, professional diagnosis, next business action and required owner decision. `growth advance` auto-completes only the deterministic professional diagnosis; it never fabricates baseline observations or external writes.
+- `growovo.growth-diagnosis/1` separates measurement gaps, audience/channel, offer/entry, first-use, retention and scale questions with alternative hypotheses and an explicit non-causal boundary. A zero observation is unknown, not zero demand.
+- Host Adapter remains proposal-only unless a named executor is supplied; accepted proposals use the existing Growth Cycle, risk authorization, quota, DNC, readback and unknown-result protections.
+- Verification: mandate, host and worker suites plus the existing Growth Service and intake suites pass. Real external execution and long-running production acceptance remain separate.
+
 ## Agent Native service frame (2026-11-26)
 
 - **Managed Growth**: continuous market observation, qualified opportunities, authorized actions, relationship follow-up and operating reviews. This is the first flagship service to validate through reduced repetitive work.
@@ -39,7 +47,8 @@
 
 ## Execution evidence and current relationship state (working tree, 2026-11-26)
 
-- `grow status --explain` adds a read-only `ovo.task-result/1` projection alongside C-01. It separates running, external waits, user decisions, partial results, completion and inability to complete, retains executable recovery commands, and scopes missing product events to activation/retention instead of failing the whole operations task. CLI and MCP use the same `explain_status` implementation.
+- `grow status --explain` adds a read-only `ovo.task-result/1` projection alongside C-01. It separates running, external waits, user decisions, partial results, completion and inability to complete, retains executable recovery commands, and scopes missing product events to activation/retention instead of failing the whole operations task. The default terminal view leads with business outcomes, open items and next actions; `--json` exposes the full technical status and recovery matrix. CLI and MCP use the same `explain_status` implementation.
+- Scheduled `needs_reconciliation` records never expire by age and are not deleted on malformed or missing timestamps. The scheduler automatically retries only the read-only live receipt check, defaulting to three attempts 300 seconds apart (`reconciliation.max_attempts/cooldown_sec`). Independent readback settles the job projection without changing the original wave or ledger; pending or failed checks preserve the unknown state and never resend. No scheduled cleanup can turn an unknown external write back into pending work.
 - Verified channel completion must match a committed ledger record for the same service, action, attempt, account, target, channel, claim and readback. The unified gateway stamps that identity onto each ledger append. Independent reconciliation restores the frozen attempt payload instead of accepting a replacement target/text, then persists its unique external readback. Observed/independently verified metrics need `growovo.metric-evidence/1`: matching metric/account/window, named collector and version, raw observations, definition hash and a recomputed value; file existence and SHA-256 alone are insufficient.
 - Cycle execution claims the action before reserving grant quota under the same file lock used by grant/revoke/consume/settle. Each attempt has an idempotent reservation: definite no-execution releases it, completed or externally unknown outcomes retain it, and duplicate claims consume nothing. Function return no longer becomes generic `executed`; completed, waiting verification, manual handoff, preview and blocked stay distinct.
 - Lifecycle retains historical furthest stage separately from current relationship state (`follow_up_due`, `active`, `engaged`, `silent`, `churn_risk`, `churned`, `reactivated`, `do_not_contact`) with explicit risk/churn windows.

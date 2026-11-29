@@ -242,6 +242,28 @@ def register(parser):
     item.add_argument("--repos", required=True)
     item.add_argument("--handle", required=True)
     item.add_argument("--by", required=True)
+    item = sub.add_parser("delegate", help="一句话建立长期增长业务委托")
+    item.add_argument("--objective", required=True)
+    item.add_argument("--repo", default=".")
+    item.add_argument("--slug", default="")
+    item.add_argument("--channel", action="append", default=[])
+    item.add_argument("--minutes", type=int, default=120)
+    item.add_argument("--mode", choices=["immediate", "target", "ongoing"], default="ongoing")
+    item.add_argument("--success", action="append", default=[])
+    item.add_argument("--authorization-ref", default="")
+    item.add_argument("--budget-ref", default="")
+    item.add_argument("--reporting", default="weekly")
+    item.add_argument("--by", required=True)
+    item.add_argument("--json", action="store_true")
+    item = sub.add_parser("advance", help="推进当前最值得做的业务工作")
+    item.add_argument("service_id")
+    item.add_argument("--by", required=True)
+    item.add_argument("--host-adapter", default="")
+    item.add_argument("--execute-accepted-by", default="")
+    item.add_argument("--json", action="store_true")
+    item = sub.add_parser("business", help="查看业务成果、专业判断和下一步")
+    item.add_argument("service_id")
+    item.add_argument("--json", action="store_true")
 
     item = sub.add_parser("authorize", help="风险分层常驻授权")
     asub = item.add_subparsers(dest="authorize_action", required=True)
@@ -329,7 +351,32 @@ def handle(args, data_dir):
         if not hasattr(args, name):
             setattr(args, name, value)
     try:
-        if args.growth_action == "compile":
+        if args.growth_action == "delegate":
+            from . import growth_mandate
+            payload = growth_mandate.delegate(
+                data_dir, objective=args.objective, repo_path=args.repo,
+                slug=args.slug, channels=args.channel or None,
+                human_minutes=args.minutes, mode=args.mode,
+                success_criteria=args.success,
+                authorization_ref=args.authorization_ref,
+                budget_ref=args.budget_ref,
+                reporting={"cadence": args.reporting}, by=args.by)
+            if args.json:
+                _emit(payload)
+            else:
+                print(growth_mandate.render(payload), end="")
+        elif args.growth_action == "advance":
+            from . import growth_mandate
+            payload = growth_mandate.advance(
+                data_dir, args.service_id, by=args.by,
+                host_adapter=args.host_adapter or None,
+                execute_accepted_by=args.execute_accepted_by or "")
+            _emit(payload) if args.json else print(growth_mandate.render(payload), end="")
+        elif args.growth_action == "business":
+            from . import growth_mandate
+            payload = growth_mandate.status(data_dir, args.service_id)
+            _emit(payload) if args.json else print(growth_mandate.render(payload), end="")
+        elif args.growth_action == "compile":
             _emit(compile_goal(_read(args.file)), args.out)
         elif args.growth_action == "output-guide":
             from .storage import atomic_write_text

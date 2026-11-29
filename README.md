@@ -91,7 +91,13 @@ python3 mkt.py grow launch g1 --facts facts.json \
 python3 mkt.py grow arm g1
 python3 mkt.py grow daemon g1
 
-# 看业务进展、异常和下一步
+# 一句话建立长期增长委托，再查看业务成果和下一步
+python3 mkt.py growth delegate --objective "持续获得真实用户并减少日常运营劳动" --repo . --slug owner/repo --by "$USER"
+python3 mkt.py growth business SERVICE_ID
+python3 mkt.py growth advance SERVICE_ID --by "$USER"
+
+# 默认看业务结果、未完成事项和下一步；--json 查看完整技术与恢复状态
+python3 mkt.py grow status g1 --explain
 python3 mkt.py grow status g1 --explain --json
 python3 mkt.py grow daily g1
 python3 mkt.py grow review g1 --days 7

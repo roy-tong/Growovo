@@ -1,4 +1,4 @@
-"""Read-only wave-to-ledger receipt audits; never resolve or retry automatically."""
+"""Read-only receipt audits; may settle job projections, never edit ledgers or retry writes."""
 from __future__ import annotations
 
 import ast

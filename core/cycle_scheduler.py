@@ -78,38 +78,7 @@ def _load_state(data_dir) -> Dict[str, Any]:
     payload = JobStore(state_path(data_dir)).load()
     if not isinstance(payload.get("jobs"), dict):
         raise ValueError("作业状态文件格式错误")
-    _cleanup_stale_reconciliation(payload)
     return payload
-
-
-def _cleanup_stale_reconciliation(payload: Dict[str, Any], max_age_sec: int = 7200) -> None:
-    """自动清理过期的 needs_reconciliation 状态。
-
-    超过 2 小时的 needs_reconciliation 记录会被清除，避免旧状态阻塞新任务。
-    只清理没有对应 wave 文件或 wave 文件已完成的记录，保留正在执行的。
-    """
-    import time
-    jobs = payload.get("jobs") or {}
-    now = time.time()
-    stale = []
-    for job_id, record in jobs.items():
-        if record.get("status") != "needs_reconciliation":
-            continue
-        updated = record.get("updated_at") or ""
-        if not updated:
-            stale.append(job_id)
-            continue
-        try:
-            from datetime import datetime
-            at = datetime.fromisoformat(updated.replace("Z", "+00:00")).timestamp()
-            if now - at > max_age_sec:
-                stale.append(job_id)
-        except Exception:
-            stale.append(job_id)
-    for job_id in stale:
-        del jobs[job_id]
-    if stale:
-        payload["jobs"] = jobs
 
 
 def _save_state(data_dir, state):
@@ -237,7 +206,7 @@ def _dependencies_ok(job):
 
     这里一度收紧成波次必须 succeeded：一条 429 就让第 1 波变成
     completed_with_errors，后面所有波次整夜 blocked——一次限流废掉整晚。
-    未知结果（needs_reconciliation）仍然拦住下游，因为那需要人工先裁决。
+    未知结果先经只读自动核验；仍未确认时继续拦住下游，不能重复写入。
     """
     return DEPENDENCY_OK
 
@@ -285,6 +254,8 @@ def status(data_dir, config_path, *, now=None) -> Dict[str, Any]:
                           and scheduled_scope.has_approval(data_dir, config_path, row))
         projected["recovery"] = schedule_recovery.decide(
             row, stored, approval_valid=approval_valid)
+        if stored.get("reconciliation"):
+            projected["reconciliation"] = stored["reconciliation"]
         output.append(projected)
     due = [row for row in output if row["kind"] == "wave" and _now(row["at"]) <= _now(now)]
     terminal = [row for row in due if row["status"] in TERMINAL]
@@ -406,8 +377,151 @@ def _print_wave_receipt(job, business_result, progress_event):
     out.flush()
 
 
+def _default_reconciler(config_path, data_dir):
+    data_dir = Path(data_dir)
+
+    def reconcile(job, stored):
+        from . import cycle_report, receipt_audit
+        night = str(job.get("wave") or job.get("id") or "")
+        base = {"ok": True, "results": [{"result": "indeterminate"}],
+                "reason": "reconciliation_pending"}
+        if job.get("kind") != "wave" or not night:
+            return dict(base, reconciliation={"verified": 0, "writes": 0, "retries": 0})
+        report = receipt_audit.audit(
+            data_dir, night=night, scheduled_only=True, live=True)
+        unknown = [row for row in report.get("items") or []
+                   if str(row.get("wave_state") or "") == "indeterminate"]
+        _, paths = cycle_report._source_paths(data_dir, night)
+        payload = None
+        for path in paths:
+            candidate = json.loads(path.read_text(encoding="utf-8"))
+            if str(candidate.get("wave") or path.stem.replace("wave-", "", 1)) == night:
+                payload = candidate
+                break
+        if payload is None:
+            return dict(base, reconciliation={"verified": 0, "writes": 0, "retries": 0,
+                                              "detail": "wave_source_not_found"})
+        result = dict(payload)
+        import copy
+        result["results"] = copy.deepcopy(payload.get("results") or [])
+        evidence = {"verified": 0, "writes": 0, "retries": 0,
+                    "items": [{"ref": row.get("ref"), "status": row.get("status"),
+                               "detail": str(row.get("detail") or "")[:200]}
+                              for row in unknown]}
+        if not unknown or any(row.get("status") != "verified" for row in unknown):
+            return dict(result, reason="reconciliation_pending", reconciliation=evidence)
+        for item in unknown:
+            index = item.get("index")
+            if type(index) is not int or index < 0 or index >= len(result["results"]):
+                return dict(result, reason="reconciliation_pending",
+                            reconciliation=dict(evidence, detail="wave_result_index_mismatch"))
+            row = result["results"][index]
+            row["result"] = "committed"
+            row["ledger_result"] = "committed"
+            row["reconciled_from"] = "indeterminate"
+            row["reconciliation"] = {"status": "verified", "detail": item.get("detail"),
+                                     "writes": 0}
+        evidence["verified"] = len(unknown)
+        return dict(result, ok=True, reason="readback_verified", reconciliation=evidence)
+
+    return reconcile
+
+
+def _auto_reconcile(data_dir, config_path, config, state, rows, current, reconciler,
+                    progress_events, progress_errors):
+    settings = config.get("reconciliation") or {}
+    max_attempts = max(1, int(settings.get("max_attempts") or 3))
+    cooldown_sec = max(1, int(settings.get("cooldown_sec") or 300))
+    attempted = 0
+    changes = []
+    updated_rows = []
+    for original in rows:
+        row = dict(original)
+        if row.get("status") != "needs_reconciliation":
+            updated_rows.append(row)
+            continue
+        stored = dict(state["jobs"].get(row["id"]) or {})
+        reconciliation = dict(stored.get("reconciliation") or {})
+        attempts = list(reconciliation.get("attempts") or [])
+        next_at = reconciliation.get("next_at")
+        if len(attempts) >= max_attempts or (next_at and current < _now(next_at)):
+            row["reconciliation"] = reconciliation
+            updated_rows.append(row)
+            continue
+        previous_business = stored.get("business_result")
+        try:
+            result = reconciler(row, stored)
+            if not isinstance(result, dict):
+                raise ValueError("reconciler_result_not_object")
+            current_status, reason = _record_status(row, result)
+            if current_status not in set(DEPENDENCY_OK) | {"needs_reconciliation"}:
+                current_status, reason = "needs_reconciliation", "reconciliation_pending"
+            result = dict(result, job_status=current_status,
+                          exit_code=0 if current_status in DEPENDENCY_OK else 2,
+                          reason=reason)
+            business_result = build_business_result(row, result, data_dir)
+        except Exception as exc:
+            current_status = "needs_reconciliation"
+            reason = "reconciliation_pending"
+            result = {"ok": True, "job_status": current_status, "exit_code": 2,
+                      "reason": reason, "reconciliation": {
+                          "writes": 0, "retries": 0,
+                          "detail": "%s: %s" % (type(exc).__name__, str(exc)[:200])}}
+            business_result = previous_business or build_business_result(row, result, data_dir)
+        attempted += 1
+        evidence = result.get("reconciliation") or {}
+        attempts.append({"at": current.isoformat(timespec="seconds"),
+                         "status": current_status, "reason": reason,
+                         "evidence": evidence})
+        attempts = attempts[-max_attempts:]
+        settled = current_status in DEPENDENCY_OK
+        reconciliation = {
+            "attempts": attempts,
+            "next_at": (current + dt.timedelta(seconds=cooldown_sec)).isoformat(timespec="seconds")
+                       if not settled and len(attempts) < max_attempts else None,
+            "max_attempts": max_attempts,
+            "cooldown_sec": cooldown_sec,
+        }
+        stored.update(intent=scheduled_scope.digest(scheduled_scope.job_spec(row)),
+                      status=current_status, updated_at=current.isoformat(timespec="seconds"),
+                      reason=reason, business_result=business_result,
+                      reconciliation=reconciliation)
+        if settled:
+            from . import growth_runtime
+            growth_runtime.finish_scheduled_job(
+                data_dir, row, current_status,
+                dict(result, business_result=business_result))
+            if config.get("strategy") and row.get("kind") == "wave":
+                strategy = json.loads((Path(config_path).parent / config["strategy"]).read_text(encoding="utf-8"))
+                preparation_runtime.mark_wave_reconciled(
+                    data_dir, strategy, str(row.get("wave") or row["id"]))
+        if row.get("status") != current_status:
+            change = {"id": row["id"], "status": current_status,
+                      "event_id": "%s@%s" % (row["id"], current.isoformat(timespec="seconds")),
+                      "previous_status": row["status"], "reason": reason,
+                      "next_action": business_result["next_action"]}
+            from . import notification_outbox
+            notification_outbox.record(data_dir, change)
+            changes.append(change)
+            stored.setdefault("history", []).append({
+                "at": current.isoformat(timespec="seconds"), "status": current_status,
+                "reason": reason, "business_result": business_result})
+        state["jobs"][row["id"]] = stored
+        _save_state(data_dir, state)
+        row.update(status=current_status, business_result=business_result,
+                   reconciliation=reconciliation, state=stored)
+        recovery = schedule_recovery.decide(row, stored)
+        _record_business_progress(
+            data_dir, business_progress.from_job(row, business_result, recovery),
+            progress_events, progress_errors, current.isoformat())
+        if settled and row.get("kind") == "wave":
+            _print_wave_receipt(row, business_result, recovery)
+        updated_rows.append(row)
+    return updated_rows, attempted, changes
+
+
 def tick(data_dir, config_path, *, now=None, go: bool = False, executor=None, max_jobs: int = 1,
-         job_id: str = ""):
+         job_id: str = "", reconciler=None):
     config = _load_config(config_path)
     current = _now(now)
     if go:
@@ -452,12 +566,16 @@ def tick(data_dir, config_path, *, now=None, go: bool = False, executor=None, ma
                 data_dir, business_progress.from_preparation(preparation),
                 progress_events, progress_errors, current.isoformat())
         state, rows = _view(data_dir, config, current)
-        all_rows = rows
         rows = _select_job(rows, job_id)
+        reconcile = reconciler or _default_reconciler(config_path, data_dir)
+        rows, reconciliations, changes = _auto_reconcile(
+            data_dir, config_path, config, state, rows, current, reconcile,
+            progress_events, progress_errors)
+        reconciled_by_id = {row["id"]: row for row in rows}
+        all_rows = [reconciled_by_id.get(row["id"], row) for row in _view(data_dir, config, current)[1]]
         execute = executor or _default_executor(config_path, data_dir)
         executed = 0
         output = []
-        changes = []
         for row in rows:
             current_status = row["status"]
             if current_status in TERMINAL:
@@ -566,6 +684,7 @@ def tick(data_dir, config_path, *, now=None, go: bool = False, executor=None, ma
                     "failed", "needs_reconciliation", "expired", "completed_with_errors"
                 } for row in output),
                 "apply": True, "jobs": output, "executed": executed, "changes": changes,
+                "reconciliations": reconciliations,
                 "preparation": preparation,
                 "business_progress": progress_events,
                 "business_progress_path": str(Path(data_dir) / business_progress.FILENAME),
