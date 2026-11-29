@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.1.1 — 2026-11-29
+
+### Fixed
+
+- Policy files now degrade visibly: a broken config keeps one of four read states, the state lands in the report/manifest and one stderr warning replaces a bare `json.loads` crash. `mkt.py` reads through the same loader as the runtime.
+- `run_manifest`/`proof_export` record the policy state; unknown states raise instead of collapsing to `PASS`.
+- `verovo_handoff` uses the family contract `ovo.verovo-handoff/1`; strategy snapshots move to the `growovo.` prefix.
+
+### Verification
+
+- 2872 offline tests and the zero-network demo pass.
+
 ## 1.1.0 — 2026-11-29
 
 ### Added
