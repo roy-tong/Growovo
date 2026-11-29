@@ -101,6 +101,15 @@ class DelegationContractTests(unittest.TestCase):
         self.assertFalse(gap["blocking"])
         self.assertNotEqual("unable_to_complete", result["status"])
 
+    def test_status_render_leads_with_business_delivery_not_engine_state(self):
+        text = rb.render_status(self._explain())
+        self.assertIn("# 增长业务汇报 · g1", text)
+        self.assertIn("业务结果", text)
+        self.assertIn("下一步", text)
+        self.assertNotIn("canonical 状态", text)
+        self.assertNotIn("阻断码", text)
+        self.assertNotIn("八行故障矩阵", text)
+
     def test_ready_to_arm_requires_a_user_decision(self):
         self.assertTrue(hasattr(rb, "task_result_block"))
         result = rb.task_result_block(

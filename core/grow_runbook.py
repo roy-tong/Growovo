@@ -1888,35 +1888,67 @@ def render_incidents(report: Dict[str, Any]) -> str:
 
 def render_status(explain: Dict[str, Any]) -> str:
     quota = explain.get("quota_remaining") or {}
-    window = explain.get("observation_window") or {}
-    coverage = explain.get("data_coverage") or {}
+    goal = explain.get("goal_status") or {}
+    result = explain.get("task_result") or {}
+    status = str(result.get("status") or "unable_to_complete")
+    headlines = {
+        "completed": "本次增长委托已完成执行，业务效果按实际观测单独判断。",
+        "partial_result": "已有运营成果可以查看，未覆盖的业务指标单独保留。",
+        "running": "增长工作可以按现有计划继续推进。",
+        "waiting_external": "需要补充账号、授权或业务材料，已有进度已保留。",
+        "needs_decision": "需要你确认一项经营决策，其他工作不受影响。",
+        "unable_to_complete": "当前无法完成全部运营工作，已保留成果和恢复点。",
+    }
     lines = [
-        f"# 状态解释 · {explain.get('run')}",
+        f"# 增长业务汇报 · {explain.get('run')}",
         "",
-        f"- canonical 状态：{explain.get('canonical_status')}"
-        f"（UX：{explain.get('ux_state')}）｜实跑 go={explain.get('go')}",
-        f"- 责任人：{explain.get('next_actor')}",
-        f"- 下一动作：{explain.get('next_required_action')}",
-        f"- 命令：{explain.get('next_command')}",
-        f"- 阻断码：{explain.get('blocked_reason_code') or '无'}",
-        f"- 未决外部动作：{'有' if explain.get('has_pending_external_effect') else '无'}",
-        f"- 最后更新：{explain.get('last_updated_at') or '取不到'}",
-        f"- 今日配额：计划 {quota.get('planned')}｜已发 {quota.get('used')}"
-        f"｜剩余 {quota.get('remaining')}",
-        f"- 观测窗口：{window.get('start')} ~ {window.get('end')}"
-        f"｜已观测 {window.get('days_observed')} 天",
-        f"- 数据覆盖：有读数 {coverage.get('reading_days')} 天"
-        f"｜业务事件源 {'已接入' if coverage.get('product_event_source') else '未接入'}",
+        "## 业务结果",
+        headlines[status],
+        f"- 目标进展：{goal.get('target_text') or goal.get('metric') or '未设置'}；"
+        f"当前 {goal.get('current') if goal.get('current') is not None else '暂时无法判断'}",
+        f"- 今日运营：计划 {quota.get('planned', 0)} 项，已确认完成 {quota.get('used', 0)} 项，"
+        f"剩余 {quota.get('remaining', 0)} 项",
     ]
-    incidents = explain.get("incidents") or []
-    if incidents:
-        lines += ["", "## 告警"]
-        for incident in incidents:
-            lines.append(f"- {incident['event_id']}｜{incident['title']}"
-                         f"｜{incident['severity']}")
-            lines.append(f"  {incident['recovery']}")
-    lines += ["", "## 八行故障矩阵"]
-    for row in explain.get("faults") or []:
-        lines.append(f"- {row['code']}｜{row['state']}：{row['detail']}")
-    lines += ["", "说明：canonical 状态沿用 run 文件；这里只做只读投影，不覆盖原状态。", ""]
+    completed = result.get("completed") or []
+    if completed:
+        lines.extend(f"- {row}" for row in completed)
+    else:
+        lines.append("- 今天还没有已确认的运营成果；计划不会被视为业务结果。")
+
+    missing = result.get("missing_conditions") or []
+    if missing:
+        lines += ["", "## 尚未完成"]
+        messages = []
+        for row in missing:
+            code = str(row.get("code") or "")
+            if code == "PRODUCT_EVENT_SOURCE_MISSING":
+                text = "激活与留存暂时无法判断；这不影响其他运营工作继续推进。"
+            elif code == "CONTENT_SUPPLY_GAP":
+                text = "部分内容还需要准备；不会为了补齐数量重复使用过期内容。"
+            elif code == "INDETERMINATE_EXTERNAL_ACTION":
+                text = "有外部动作结果未知；先核对平台结果，不重复发送。"
+            elif code == "AUTH_REQUIRED":
+                text = "需要确认本次运营授权范围。"
+            elif code == "INPUT_REQUIRED":
+                text = "需要补齐产品资料、账号或授权。"
+            elif code == "REVIEW_REQUIRED":
+                text = "需要确认是否恢复这项运营委托。"
+            else:
+                text = "部分运营条件尚未满足；已确认的成果不受影响。"
+            if text not in messages:
+                messages.append(text)
+        lines.extend(f"- {row}" for row in messages)
+
+    next_steps = {
+        "completed": "查看实际互动、激活和留存结果，决定下一轮增长投入。",
+        "partial_result": "先查看已确认成果；未覆盖指标保留在同一委托中。",
+        "running": "按现有计划推进下一轮运营，无需你处理内部技术状态。",
+        "waiting_external": "只需补充上述资源或授权，之后可从现有进度恢复。",
+        "needs_decision": "处理上述经营决策后即可恢复；不需要你修复执行环境。",
+        "unable_to_complete": "先查看已有成果，只恢复受影响的工作，不重复已确认动作。",
+    }
+    lines += ["", "## 下一步", next_steps[status]]
+    if not result.get("user_decision_required") and status not in ("waiting_external", "needs_decision"):
+        lines += ["", "当前没有需要你处理的经营决策。"]
+    lines += ["", f"业务过程、技术状态与恢复入口：`mkt grow status {explain.get('run')} --explain --json`", ""]
     return "\n".join(lines)

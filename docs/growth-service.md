@@ -35,6 +35,36 @@ python3 mkt.py growth observe-live SERVICE_ID --phase baseline \
 
 GitHub 分仓库读取 Star，全部成功后才合计；X 通过 WebMonitor 受管页读取关注者与曝光，保存页面文本、截图和 JSON 证据。页面按内容就绪而不是固定秒数等待，标准 `beforeunload` 只处理一次，验证码和风控异常立即停止。读不到的指标保持 `UNKNOWN`，不会写成 0。`baseline-observe / final-observe` 作业也可直接声明 `repos` 和 `x_handle`，无需预写 metrics 文件。
 
+## 1.7 业务委托、专业诊断与宿主推进（V3）
+
+用户不再需要先理解 GrowthGoal、Action Plan 或 Cycle。一个自然语言目标加当前产品仓库即可建立长期服务：
+
+```bash
+python3 mkt.py growth delegate \
+  --objective "持续获得真实用户并减少负责人的日常运营劳动" \
+  --repo . --slug owner/repo --channel github --by "$USER"
+
+python3 mkt.py growth business SERVICE_ID
+python3 mkt.py growth advance SERVICE_ID --by "$USER"
+
+# 可选的宿主 Agent 提案；没有具名执行者时不会执行外部动作
+python3 mkt.py growth advance SERVICE_ID --by "$USER" \
+  --host-adapter host-adapter.json
+```
+
+`delegate` 复用现有 Growth Service、GrowthGoal、风险授权和运行时，不新建独立 Mandate Engine。业务委托保存目标、成功标准、授权引用、预算引用、产品、渠道、周期和汇报方式；同一产品、同一目标、同一成功标准重复委托会复用原服务，时间窗口变化不会创建第二个长期服务。
+
+`growth business` 默认只展示业务目标、已取得成果、专业判断、下一步和需要用户决定的事项；`--json` 才返回服务状态、Cycle、动作 ID 和内部计数。`growth advance` 先完成能够确定完成的专业诊断，再根据真实生命周期判断瓶颈：
+
+- 没有可比较的业务观察：`measurement_gap`，先建立基线，不把零观察写成零需求。
+- 有动作但无有效互动：优先检查受众、话题和渠道。
+- 有互动但无试用：优先检查价值表达和首次使用入口。
+- 有试用但无激活：优先生成上手支持并修复产品障碍。
+- 有激活但无留存：验证持续价值、复用场景和用户关系。
+- 已有复用：扩大经过验证的路径，同时继续观察质量和成本。
+
+诊断是业务假设，不是因果证明。`advance` 不会自动补齐不存在的指标，不会伪造外部发送，也不会在没有具名执行者时执行 Host Adapter 接受的提案。提供 `--host-adapter` 时，宿主进程只生成 `growovo.growth-cycle-proposal/1`（proposal-only）；只有 `--execute-accepted-by` 才逐项调用现有 `growth_cycle.execute`，并继续经过授权、配额、DNC、回读和未知结果保护。
+
 ## 2. 执行与人工交接
 
 ```bash

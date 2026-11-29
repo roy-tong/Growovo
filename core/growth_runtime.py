@@ -302,6 +302,13 @@ def load_service(data_dir, service_id):
         return service
 
 
+def list_services(data_dir):
+    with _connection(data_dir) as connection:
+        rows = connection.execute(
+            "SELECT service_json FROM services ORDER BY updated_at DESC, service_id").fetchall()
+    return [json.loads(row["service_json"]) for row in rows]
+
+
 def update_service(data_dir, service_id, mutator, event=None):
     with _transaction(data_dir) as connection:
         service, version = _load_tx(connection, data_dir, service_id)

@@ -80,6 +80,111 @@ class CycleSchedulerTests(unittest.TestCase):
         self.assertEqual(1, len(calls))
         self.assertEqual("needs_reconciliation", again["jobs"][0]["status"])
 
+    def test_reconciliation_record_never_expires_by_age(self):
+        self.jobs([self.job("wave")])
+        path = cycle_scheduler.state_path(self.data)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"jobs": {"wave": {
+            "status": "needs_reconciliation",
+            "reason": "indeterminate_requires_manual_resolution",
+            "updated_at": "2020-01-01T00:00:00+00:00",
+        }}}), encoding="utf-8")
+
+        got = cycle_scheduler.status(self.data, self.config, now=NOW)
+
+        self.assertEqual("needs_reconciliation", got["jobs"][0]["status"])
+        self.assertEqual("reconcile", got["jobs"][0]["recovery"]["action"])
+        stored = json.loads(path.read_text(encoding="utf-8"))
+        self.assertIn("wave", stored["jobs"])
+
+    def test_unknown_result_is_reconciled_read_only_without_another_write(self):
+        self.jobs([self.job("wave")])
+        calls = []
+
+        def execute(job, go):
+            calls.append(job["id"])
+            return {"ok": True, "results": [{"result": "indeterminate", "ref": "r1"}]}
+
+        first = cycle_scheduler.tick(self.data, self.config, now=NOW, go=True, executor=execute)
+        self.assertEqual("needs_reconciliation", first["jobs"][0]["status"])
+        checks = []
+
+        def reconcile(job, stored):
+            checks.append((job["id"], stored["status"]))
+            return {"ok": True, "reason": "readback_verified",
+                    "results": [{"result": "committed", "ref": "r1",
+                                 "reconciled_from": "indeterminate"}],
+                    "reconciliation": {"verified": 1, "writes": 0}}
+
+        second = cycle_scheduler.tick(self.data, self.config, now=NOW, go=True,
+                                      executor=execute, reconciler=reconcile)
+        self.assertEqual("succeeded", second["jobs"][0]["status"])
+        self.assertEqual(1, second["reconciliations"])
+        self.assertEqual(1, second["jobs"][0]["business_result"]["execution"]["committed"])
+        self.assertEqual(0, second["jobs"][0]["business_result"]["execution"]["indeterminate"])
+        self.assertEqual(["wave"], calls)
+        self.assertEqual([("wave", "needs_reconciliation")], checks)
+
+    def test_pending_reconciliation_is_rate_limited_and_never_retries_write(self):
+        self.jobs([self.job("wave")])
+        calls = []
+
+        def execute(job, go):
+            calls.append(job["id"])
+            return {"ok": True, "results": [{"result": "indeterminate"}]}
+
+        cycle_scheduler.tick(self.data, self.config, now=NOW, go=True, executor=execute)
+        checks = []
+
+        def reconcile(job, stored):
+            checks.append(job["id"])
+            return {"ok": True, "results": [{"result": "indeterminate"}],
+                    "reason": "readback_pending", "reconciliation": {"writes": 0}}
+
+        later = NOW + dt.timedelta(seconds=301)
+        second = cycle_scheduler.tick(self.data, self.config, now=later, go=True,
+                                      executor=execute, reconciler=reconcile)
+        third = cycle_scheduler.tick(self.data, self.config, now=later, go=True,
+                                     executor=execute, reconciler=reconcile)
+        self.assertEqual("needs_reconciliation", second["jobs"][0]["status"])
+        self.assertEqual(1, second["reconciliations"])
+        self.assertEqual(0, third["reconciliations"])
+        self.assertEqual(1, len(checks))
+        self.assertEqual(1, len(calls))
+        stored = second["jobs"][0]["reconciliation"]
+        self.assertEqual(1, len(stored["attempts"]))
+
+    def test_reconciler_error_cannot_turn_unknown_write_into_failed_job(self):
+        self.jobs([self.job("wave")])
+        cycle_scheduler.tick(self.data, self.config, now=NOW, go=True,
+                             executor=lambda *_: {"ok": True, "results": [{"result": "indeterminate"}]})
+        later = NOW + dt.timedelta(seconds=301)
+        got = cycle_scheduler.tick(
+            self.data, self.config, now=later, go=True,
+            executor=lambda *_: self.fail("unknown write must not be retried"),
+            reconciler=lambda *_: {"ok": False, "reason": "readback_unavailable", "results": []})
+        self.assertEqual("needs_reconciliation", got["jobs"][0]["status"])
+        self.assertEqual("reconciliation_pending", got["jobs"][0]["reconciliation"]["attempts"][-1]["reason"])
+
+    def test_default_reconciler_uses_live_readback_and_preserves_wave_source(self):
+        self.jobs([self.job("wave")])
+        wave = self.data / "wave.json"
+        payload = {"wave": "wave", "campaign": "c1", "ok": True,
+                   "results": [{"ref": "r1", "result": "indeterminate", "channel": "github"}]}
+        wave.write_text(json.dumps(payload), encoding="utf-8")
+        report = {"items": [{"wave": "wave", "index": 0, "ref": "r1",
+                             "wave_state": "indeterminate", "status": "verified",
+                             "detail": "comment_read_back"}]}
+        with mock.patch("core.cycle_report._source_paths", return_value=(None, [wave])), \
+                mock.patch("core.receipt_audit.audit", return_value=report) as audit:
+            result = cycle_scheduler._default_reconciler(self.config, self.data)(
+                json.loads(self.config.read_text(encoding="utf-8"))["jobs"][0], {})
+        self.assertEqual("committed", result["results"][0]["result"])
+        self.assertEqual("indeterminate", result["results"][0]["reconciled_from"])
+        self.assertEqual("indeterminate", json.loads(wave.read_text(encoding="utf-8"))["results"][0]["result"])
+        self.assertTrue(audit.call_args.kwargs["live"])
+        self.assertTrue(audit.call_args.kwargs["scheduled_only"])
+
     def test_wave_lock_is_deferred_and_safe_to_recheck(self):
         self.jobs([self.job("wave")])
         outcomes = iter([{"ok": False, "reason": "wave_already_running"}, {"ok": True, "results": []}])

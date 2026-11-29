@@ -93,7 +93,13 @@ python3 mkt.py grow launch g1 --facts facts.json \
 python3 mkt.py grow arm g1
 python3 mkt.py grow daemon g1
 
-# Read business progress, exceptions and next actions
+# Delegate a long-running growth objective, then read the business result
+python3 mkt.py growth delegate --objective "Grow real adoption while reducing daily operating work" --repo . --slug owner/repo --by "$USER"
+python3 mkt.py growth business SERVICE_ID
+python3 mkt.py growth advance SERVICE_ID --by "$USER"
+
+# Read business results and next actions by default; --json adds technical state
+python3 mkt.py grow status g1 --explain
 python3 mkt.py grow status g1 --explain --json
 python3 mkt.py grow daily g1
 python3 mkt.py grow review g1 --days 7
