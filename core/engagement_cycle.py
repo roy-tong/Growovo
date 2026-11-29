@@ -67,6 +67,22 @@ DEFAULT_POLICY = {
 }
 
 
+TEXT_REQUIRED_ACTIONS = {"publish", "reply", "message"}
+
+
+def queue_text_errors(rows) -> List[Dict[str, Any]]:
+    """需要正文但正文为空的行；inbox 待补正文的行不算（那是另一条流程）。"""
+    errors: List[Dict[str, Any]] = []
+    for raw in rows or []:
+        row = _normalize(raw)
+        if str(row.get("source") or "") == "inbox":
+            continue
+        if row["action"] in TEXT_REQUIRED_ACTIONS and not str(row.get("text") or "").strip():
+            errors.append({"id": str(row.get("id") or ""), "channel": row["channel"],
+                           "action": row["action"], "target": str(row["target"])[:200]})
+    return errors
+
+
 def wave_gap_state(planned, attempted, *, stopped=None, deferred=None,
                    deferred_channels=None) -> Dict[str, Any]:
     """波次缺口对账：计划多少、执行多少、没执行的是不是都有记录。
@@ -1587,6 +1603,15 @@ def _run(data_dir, *, go: bool = False, queue_path=None, max_actions: int = 0,
         inbox_summary["written"] = filled["written"]
         inbox_summary["queue_size"] = filled["queue_size"]
     queue = load_queue(queue_file)
+    # 2026-11-30：topup 补进来的行可能没有正文，plan 会逐条跳过，结果整波
+    # 只发 2 条、连续三小时空转。缺少正文是队列级错误，必须先整波拦下。
+    text_errors = queue_text_errors(queue)
+    if text_errors:
+        return {"ok": False, "reason": "queue_text_missing", "night": night,
+                "wave": wave, "campaign": campaign, "planned": 0,
+                "count": len(text_errors), "rows": text_errors[:20],
+                "message": "队列里有 %d 行缺少正文；补正文后重跑本波，不发送半波。"
+                           % len(text_errors)}
     inbox_summary["pending_text"] = sum(
         1 for raw in queue
         if str(raw.get("source") or "") == "inbox" and not str(raw.get("text") or "").strip())
@@ -1605,7 +1630,9 @@ def _run(data_dir, *, go: bool = False, queue_path=None, max_actions: int = 0,
     if go and ready_preview and (bool((policy.get("wave_preflight") or {}).get("enabled", False))
                if preflight is None else bool(preflight)):
         from .wave_preflight import check as check_wave
-        preflight_summary = check_wave(policy, session=used_session, log=log)
+        preflight_summary = check_wave(
+            policy, session=used_session, log=log, data_dir=data_dir,
+            repair=bool(scheduled_scope.targets()))
         preflight_summary["enabled"] = True
         for site, row in (preflight_summary.get("channels") or {}).items():
             if not row.get("ok"):

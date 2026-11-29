@@ -145,6 +145,11 @@ def approve(data, config, *, by="", preview=False):
             continue
         path = _queue(config, job)
         rows = [_normalize(row) for row in load_queue(path)]
+        from .engagement_cycle import queue_text_errors
+        missing = queue_text_errors(rows)
+        if missing:
+            raise ScopeError("queue_text_missing: %d 行缺少正文（%s）" % (
+                len(missing), ", ".join(str(row.get("id") or "") for row in missing[:5])))
         binding = strategy_binding(config, job)
         if any(row["channel"] == "github" for row in rows):
             import os
@@ -395,7 +400,8 @@ def approval_state(data, config, job):
     """Readable approval/build state; never approves or mutates."""
     base = {"id": str(job.get("id") or ""), "status": "missing", "approved_by": None,
             "approved_at": None, "start": None, "end": None, "build": None,
-            "source_sha256": None, "current_source_sha256": None, "queue": None}
+            "source_sha256": None, "current_source_sha256": None, "queue": None,
+            "live_source_changed": None, "execution_mode": None}
     try:
         approval_path = _record(data, config)
         if not approval_path.is_file():
@@ -416,10 +422,26 @@ def approval_state(data, config, job):
             return dict(base, status="job_changed")
         if scope.get("queue") != str(path):
             return dict(base, status="queue_changed")
-        if record.get("source") != current_source:
-            return dict(base, status="source_changed")
         build = str(record.get("build") or "")
-        if not build or not (Path(data) / "state" / "scheduled-builds" / build).is_dir():
+        build_ok = False
+        if build:
+            try:
+                from . import scheduled_build
+                scheduled_build.verify(data, build)
+                build_ok = True
+            except (ValueError, OSError):
+                build_ok = False
+        if record.get("source") != current_source:
+            # 审批绑的是冻结构建；工作树被后续迭代改动不代表审批失效。
+            # 只有构建也验不过时才判 source_changed，否则按冻结构建执行。
+            base["live_source_changed"] = True
+            if not build_ok:
+                return dict(base, status="source_changed")
+            base["execution_mode"] = "frozen_build"
+        else:
+            base["live_source_changed"] = False
+            base["execution_mode"] = "live_tree"
+        if not build_ok:
             return dict(base, status="build_missing")
         return dict(base, status="valid")
     except (OSError, ValueError, KeyError, json.JSONDecodeError):

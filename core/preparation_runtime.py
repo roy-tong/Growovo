@@ -234,12 +234,16 @@ def _run_miner(data_dir, task, strategy):
     reports = {}
     for source in sources:
         if source == "github":
-            queries = supply_mine.gh_queries()[:max(1, int(config.get("max_queries") or 3))]
+            # 搜索词取自工作区的供给策略；换产品领域只换策略，不改这里的代码。
+            strat = supply_mine.strategy(data_dir)
+            queries = supply_mine.gh_queries(strat=strat)[:max(1, int(config.get("max_queries") or 3))]
             reports[source] = supply_mine.mine_github(
-                data_dir, queries=queries, per_query=max(1, int(config.get("per_query") or 10)))
+                data_dir, queries=queries, strat=strat,
+                per_query=max(1, int(config.get("per_query") or 10)))
         elif source == "x":
             reports[source] = supply_mine.mine_x(
-                data_dir, limit=max(1, int(config.get("per_query") or 10)))
+                data_dir, strat=supply_mine.strategy(data_dir),
+                limit=max(1, int(config.get("per_query") or 10)))
         elif source == "content":
             reports[source] = supply_mine.mine_content(data_dir, channels=("x",))
     if not reports:

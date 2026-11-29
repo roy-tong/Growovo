@@ -1226,3 +1226,26 @@ class WaveGapStateTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class QueueTextGuardTest(unittest.TestCase):
+    """2026-11-30：队列行缺正文时整波必须拦下，不能只发 2 条空转三小时。"""
+
+    def test_run_blocks_wave_when_queue_rows_lack_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            queue_file = data / "state" / "engagement-queue.json"
+            queue_file.parent.mkdir(parents=True)
+            queue_file.write_text(json.dumps([
+                row("x", "reply", "https://x.com/a/status/1", text=""),
+                row("x", "reply", "https://x.com/b/status/2", text="ok"),
+            ], ensure_ascii=False), encoding="utf-8")
+            with mock.patch.object(cycle, "_now",
+                                   return_value=at("2026-11-20T22:05:00+08:00")), \
+                    mock.patch("core.action_runner.run_action") as run_action:
+                got = cycle.run(data, go=True, queue_path=queue_file,
+                                wave_id="2205", log=lambda *_: None)
+            self.assertFalse(got["ok"])
+            self.assertEqual("queue_text_missing", got["reason"])
+            self.assertEqual(1, got["count"])
+            run_action.assert_not_called()

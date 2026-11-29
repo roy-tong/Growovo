@@ -19,89 +19,22 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 from urllib.parse import quote
 
-from . import grow_fit, supply_pool
+from . import grow_fit, supply_pool, supply_strategy
 
 GH_WINDOW_DAYS = 14
-
-# 搜索词按产品事实定：只放能定位到具体问题的人话术语。
-# 不用「AI」「产品」这类泛词，否则搜回来的都是噪音。
-GH_TOPICS = (
-    '"AI invoice" reconciliation',
-    '"llm cost" tracking',
-    '"token accounting"',
-    '"agent observability"',
-    '"llm evals"',
-    '"agent evals"',
-    '"context engineering"',
-    '"usage based billing"',
-    'finops "llm" cost',
-    '"AI spend"',
-    '"customer discovery" product',
-    '"delivery verification"',
-)
-
-# X 上的「token」「agent」大量指向加密代币与币圈项目，单用会挖回稳定币、代币经济的帖子。
-# 查询串一律带上 AI 侧的具体词，抽取后再过一道相关性门槛。
-X_QUERIES = (
-    '"llm cost" -filter:replies lang:en',
-    '"llm spend" openai lang:en',
-    '"api bill" openai lang:en',
-    '"agent observability" lang:en',
-    '"llm evals" lang:en',
-    '"prompt caching" cost lang:en',
-    '"ai invoice" lang:en',
-    'finops llm lang:en',
-    '"context window" cost lang:en',
-    '"usage-based billing" ai lang:en',
-    '"token usage" claude lang:en',
-    '"cost per request" llm lang:en',
-    '"openai api" cost lang:en',
-    '"anthropic api" cost lang:en',
-    '"inference cost" lang:en',
-    '"embedding cost" lang:en',
-    '"cost per token" lang:en',
-    '"model routing" cost lang:en',
-    '"batch api" cost lang:en',
-    '"cached tokens" lang:en',
-    '"token spend" lang:en',
-    '"ai unit economics" lang:en',
-    '"llm monitoring" lang:en',
-    '"agent trace" lang:en',
-)
-
-# 相关性门槛：至少命中一个 AI 侧强特征，否则当作无关内容丢弃。
-X_AI_MARKERS = (
-    "llm", "gpt", "openai", "anthropic", "claude", "gemini", "llama", "mistral",
-    "inference", "embedding", "fine-tun", "llmops", "context window", "langchain",
-    "mcp server", "prompt caching", "token usage", "usage-based billing",
-    "api bill", "evals", "agent observability", "vector database", "rag pipeline",
-    "ai spend", "ai cost", "finops", "copilot", "cursor",
-    "cost per token", "token spend", "inference cost", "embedding cost",
-    "model routing", "batch api", "cached token", "eval harness", "agent trace",
-    "llm monitoring", "unit economics", "gpu cost", "gpu bill",
-)
-X_OFFTOPIC_MARKERS = (
-    "stablecoin", "blockchain", "defi", "nft", "memecoin", "presale", "staking",
-    "onchain", "on-chain", "crypto", "web3", "tokenomics", "whitepaper",
-    "nasdaq", "nvda", "etf", "token utility", "airdrop",
-)
 
 _PR_RE = re.compile(r"\b(rate limit|secondary rate|abuse detection)\b", re.I)
 
 
-def x_is_on_topic(text: str) -> bool:
-    """X 抽回的正文是否真的在谈 AI 用量/成本，而不是币圈或行情。"""
-    low = str(text or "").lower()
-    if not low:
-        return False
-    if not any(marker in low for marker in X_AI_MARKERS):
-        return False
-    if any(marker in low for marker in X_OFFTOPIC_MARKERS):
-        # 币圈词与 AI 词同现时仍可能是噪音，只有明确谈成本/账单/评测才保留。
-        keep = ("cost", "bill", "invoice", "spend", "pricing", "eval",
-                "observability", "latency")
-        return any(word in low for word in keep)
-    return True
+def strategy(data_dir=None, name: Optional[str] = None,
+             facts: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """当前可执行的搜索策略：搜索词与相关性门槛都不在本模块里写死。"""
+    return supply_strategy.resolve(data_dir, name, facts)
+
+
+def x_is_on_topic(text: str, strat: Optional[Dict[str, Any]] = None) -> bool:
+    """X 抽回的正文是否真的在谈当前策略关心的问题，而不是币圈或行情。"""
+    return supply_strategy.on_topic(text, strat if strat is not None else strategy())
 
 
 def _parse_time(text: str) -> Optional[datetime]:
@@ -118,8 +51,14 @@ def _parse_time(text: str) -> Optional[datetime]:
 
 
 def gh_queries(days: int = GH_WINDOW_DAYS, *, today: Optional[date] = None,
-               topics: Sequence[str] = GH_TOPICS) -> List[str]:
+               topics: Optional[Sequence[str]] = None,
+               strat: Optional[Dict[str, Any]] = None,
+               strategy_name: Optional[str] = None,
+               data_dir=None) -> List[str]:
     """生成 GitHub 搜索串：未关闭、非 PR 由调用方过滤，评论数限制在 query 里。"""
+    if topics is None:
+        strat = strat or strategy(data_dir, strategy_name)
+        topics = strat["gh_topics"]
     today = today or date.today()
     since = (today - timedelta(days=max(1, int(days)))).isoformat()
     out = []
@@ -167,14 +106,18 @@ def mine_github(data_dir, *, queries: Optional[Sequence[str]] = None,
                 per_query: int = 20, gap: float = 3.0, days: int = GH_WINDOW_DAYS,
                 now: Optional[datetime] = None, profile: Optional[Dict[str, Any]] = None,
                 ledger=None, sleep=time.sleep, search=None,
+                strat: Optional[Dict[str, Any]] = None,
+                strategy_name: Optional[str] = None,
                 stop_event=None) -> Dict[str, Any]:
     """跑 GitHub 搜索并合并入池；返回逐条查询的报告。
 
     search 参数只为测试注入，默认走 core.bridge.gh_post.search（gh CLI）。
+    搜索词来自供给策略（`core.supply_strategy`），本函数不自带领域常量。
     """
     if search is None:
         from .bridge.gh_post import search as search  # 延迟导入：离线测试不碰 gh
-    queries = list(queries or gh_queries(days))
+    strat = strat or strategy(data_dir, strategy_name)
+    queries = list(queries or gh_queries(days, strat=strat))
     now = now or datetime.now().astimezone()
     report: List[Dict[str, Any]] = []
     all_rows: List[Dict[str, Any]] = []
@@ -211,9 +154,19 @@ def mine_github(data_dir, *, queries: Optional[Sequence[str]] = None,
     merged = supply_pool.merge(data_dir, all_rows, source="gh-search",
                                now=now, profile=profile, ledger=ledger,
                                build_note={"kind": "github", "at": now.isoformat(timespec="seconds"),
-                                           "queries": len(queries), "kept": len(all_rows)})
+                                           "queries": len(queries), "kept": len(all_rows),
+                                           "strategy": strat.get("name"),
+                                           "strategy_source": strat.get("source")})
     return {"ok": bool(merged.get("ok")), "merge": merged, "stopped": stopped,
+            "strategy": _strategy_brief(strat),
             "rows": len(all_rows), "queries": report}
+
+
+def _strategy_brief(strat: Dict[str, Any]) -> Dict[str, Any]:
+    """报告里记下「这次按哪个策略搜的」，换领域后能对照查询串解释结果。"""
+    return {"name": strat.get("name"), "source": strat.get("source"),
+            "gh_topics": len(strat.get("gh_topics") or []),
+            "x_queries": len(strat.get("x_queries") or [])}
 
 
 # ---- X -------------------------------------------------------------------
@@ -269,8 +222,10 @@ X_EXTRACT = r"""
 """
 
 
-def x_rows(posts: Sequence[Dict[str, Any]], query: str) -> List[Dict[str, Any]]:
+def x_rows(posts: Sequence[Dict[str, Any]], query: str,
+           strat: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
     """X 抽取结果转池候选；转推/引用指向别人的帖子按原文链接去重。"""
+    strat = strat if strat is not None else strategy()
     rows: List[Dict[str, Any]] = []
     for post in posts:
         text = str(post.get("text") or "").strip()
@@ -280,7 +235,7 @@ def x_rows(posts: Sequence[Dict[str, Any]], query: str) -> List[Dict[str, Any]]:
             continue
         if _is_promo(text):
             continue
-        if not x_is_on_topic(text):
+        if not x_is_on_topic(text, strat):
             continue
         rows.append({
             "channel": "x",
@@ -369,11 +324,14 @@ def write_window_active(data_dir, *, now=None, quiet_sec: int = 180) -> Optional
 def mine_x(data_dir, *, queries: Optional[Sequence[str]] = None,
            limit: int = 12, session: Optional[str] = None, gap: float = 2.0,
            now: Optional[datetime] = None, profile: Optional[Dict[str, Any]] = None,
-           ledger=None, sleep=time.sleep, attach=None) -> Dict[str, Any]:
+           ledger=None, sleep=time.sleep, attach=None,
+           strat: Optional[Dict[str, Any]] = None,
+           strategy_name: Optional[str] = None) -> Dict[str, Any]:
     """在已打开的 X 标签页上跑搜索并合并入池；找不到标签页返回 tab_not_found。"""
     from .browser_attach import BridgeError, BrowserAttach
 
-    queries = list(queries or X_QUERIES)
+    strat = strat or strategy(data_dir, strategy_name)
+    queries = list(queries or strat["x_queries"])
     now = now or datetime.now().astimezone()
     bridge = attach or BrowserAttach(session)
     try:
@@ -426,7 +384,7 @@ def mine_x(data_dir, *, queries: Optional[Sequence[str]] = None,
                     bridge.eval(tab, "window.scrollBy(0, 1200); true")
                 except Exception:
                     pass
-        rows = x_rows(posts[:limit], query)
+        rows = x_rows(posts[:limit], query, strat)
         all_rows.extend(rows)
         report.append({"query": query[:80], "ok": True,
                        "returned": len(posts), "kept": len(rows)})
@@ -434,7 +392,9 @@ def mine_x(data_dir, *, queries: Optional[Sequence[str]] = None,
                                now=now, profile=profile, ledger=ledger,
                                build_note={"kind": "x", "at": now.isoformat(timespec="seconds"),
                                            "identity": identity,
-                                           "queries": len(queries), "kept": len(all_rows)})
+                                           "queries": len(queries), "kept": len(all_rows),
+                                           "strategy": strat.get("name"),
+                                           "strategy_source": strat.get("source")})
     koc = {"ok": False, "reason": "no_rows"} if not all_rows else supply_pool.koc_merge(
         data_dir,
         [{"handle": row["actor"], "best_url": row["target"],
@@ -450,7 +410,7 @@ def mine_x(data_dir, *, queries: Optional[Sequence[str]] = None,
     except Exception as exc:  # noqa: BLE001 回落失败不能打断已经拿到的语料
         tab_reset = "failed: %s" % str(exc)[:200]
     return {"ok": bool(merged.get("ok")), "tab_reset": tab_reset,
-            "identity": identity, "tab": tab,
+            "identity": identity, "tab": tab, "strategy": _strategy_brief(strat),
             "merge": merged, "rows": len(all_rows), "koc": koc, "queries": report}
 
 

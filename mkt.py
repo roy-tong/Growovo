@@ -3723,7 +3723,8 @@ def cmd_supply(args):
         return (str(getattr(args, "session", "") or "")
                 or cycle.bridge_session(policy) or "")
 
-    def _queries(defaults):
+    def _queries():
+        """--query 覆盖；不填就返回 None，让挖掘器按供给策略取默认搜索词。"""
         got = [q for q in (getattr(args, "query", None) or []) if str(q).strip()]
         return got or None
 
@@ -3809,18 +3810,23 @@ def cmd_supply(args):
 
     if args.action == "mine":
         profile, ledger = _profile(), _ledger()
+        # 搜索词来自供给策略（data/policies/supply-strategy.json），不在命令里写死：
+        # 换产品领域时改事实包或指定另一个 preset，挖掘器本身不用动。
+        from core import supply_strategy
+        strat = supply_strategy.resolve(DATA, str(getattr(args, "strategy", "") or "")
+                                        or None)
         if args.channel == "content":
             got = supply_mine.mine_content(DATA, policy=_policy(),
                                            profile=profile, ledger=ledger)
         elif args.channel == "github":
             got = supply_mine.mine_github(
-                DATA, queries=_queries(supply_mine.gh_queries(int(args.days or 14))),
+                DATA, queries=_queries(), strat=strat,
                 per_query=int(args.per_query or 20), gap=float(args.gap or 3.0),
                 days=int(args.days or 14), profile=profile, ledger=ledger)
         elif args.channel == "x":
             policy = _policy()
             got = supply_mine.mine_x(
-                DATA, queries=_queries(supply_mine.X_QUERIES),
+                DATA, queries=_queries(), strat=strat,
                 limit=int(args.limit or 12), session=_session(policy),
                 gap=float(args.gap or 2.0), profile=profile, ledger=ledger)
         else:
@@ -6561,6 +6567,9 @@ def build_parser():
     a = susub.add_parser("mine", help="挖掘候选并入储备（不写队列、不发送）")
     a.add_argument("--channel", required=True, choices=["github", "x", "content"])
     a.add_argument("--query", action="append", default=[], help="覆盖默认查询，可重复")
+    a.add_argument("--strategy", default="",
+                   help="搜索策略 preset（见 data/policies/supply-strategy.json）；"
+                        "不填用策略文件的 default")
     a.add_argument("--per-query", type=int, default=20, help="GitHub 每条查询取回条数")
     a.add_argument("--limit", type=int, default=12, help="X 每条查询最多保留条数")
     a.add_argument("--days", type=int, default=14, help="GitHub 只看最近几天创建的 issue")

@@ -1,9 +1,22 @@
 # Changelog
 
+## 1.2.0 — 2026-11-30
+
+### Changed
+
+- **Supply discovery reads a strategy instead of hardcoding a domain (G-01).** `core/supply_mine.py` no longer carries `GH_TOPICS`, `X_QUERIES` or the AI-cost relevance markers. `core/supply_strategy.py` resolves them from `data/policies/supply-strategy.json`: the `verovo-ai-cost` preset keeps the AI cost/billing queries, and the `product-facts` preset derives topics, queries and relevance markers from `data/family-facts.json` (multi-word phrases first, category words and whole icp sentences dropped). A workspace without the policy file falls back to the shipped one and says so in `load.status`; an unknown preset fails with the list of presets. `mkt supply mine --strategy NAME` picks one explicitly, and every mining report records `strategy.name`/`source` so a result set can be explained after the product changes domain.
+- **Install pins follow the release.** README, README.en, `llms.txt`, the site's `start`/`en-start`/product pages, copy buttons, `website/versions.json` and `website/agent-tools.json` now pin `growovo==1.2.0`; they had been left at 1.0.2 (repo) and 1.1.1 (site) after the 1.1.2 release.
+
+### Verification
+
+- New `tests/test_supply_strategy.py`: three non-AI-cost domains (raw photo editor, 3D print farm, time-series database) derive their own queries, drop generic terms, keep `supply_mine` free of domain literals, and switch presets through policy. Family-level `ovo-acceptance/tests/test_release_version_consistency.py` now fails when any install pin, marker block, copy button or `versions.json` entry drifts from the shipped version.
+
 ## 1.1.2 — 2026-11-29
 
 ### Fixed
 
+- Wave execution and `jobs-approve` reject queues whose text-required rows lack body text (`queue_text_missing`) instead of silently skipping them and sending a two-row wave for hours.
+- Scheduled approvals are build-pinned: `jobs-status` reports them valid with `live_source_changed` when the working tree moves ahead, `jobs-tick`/`jobs-serve` run the approved frozen build, and scheduled wave preflight rebuilds missing managed tabs instead of deferring the channel.
 - **A policy skip is no longer recorded as a failure.** `mkt supply mine` returns exit code 4 (deferred) instead of 2 when it skips inside a write window, and `preparation_runtime` records `attempts[].status=deferred` and returns the task to `pending`. Previously the skip collapsed into `ok=False` with an empty reason, the task landed in `blocked`, and `_ready_tasks` (which only selects `ready`/`pending`) could never pick it up again — a three-minute write window stopped preparation for the rest of the wave.
 - **The wave guard now watches the real signal.** The 1.1.1 note claimed mining was blocked "while a cycle job is running". That branch read `status in {"running", "started"}` from `cycle-jobs-state.json`, but `JobStateMachine.transition()` only produces terminal states, `cycle_scheduler` writes a job only after it settles, and nothing writes `"started"` at all — so the branch never fired, and its test passed on a hand-written fixture. The guard now probes `state/engagement-cycle.lock`, the file `engagement_cycle.run(go=True)` holds for the whole wave and releases in `finally`.
 - **Wave gaps are reconciled row by row.** `wave_gap_state()` computes `unexplained = gap − len(deferred)`; `stopped` is a channel-level record that only changes `incomplete_reason` (`channel_stopped` vs `worker_stopped_without_result`) instead of excusing the whole wave. Tasks abandoned by a channel stop or a bridge failure are now written as individual `deferred` rows. Replaying 142 real waves: 7 waves (gap 24, deferred rows also 24) were false positives, while the 2026-11-29 first wave (planned 20, completed 5) was excused by its single `bridge: identity_unavailable` entry — both are fixed. The 1.1.1 note described the check as if it caught that case; it did not.
