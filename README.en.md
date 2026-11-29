@@ -2,10 +2,12 @@
   <img src="docs/assets/logo.png" width="400" alt="Growovo">
 </p>
 
-<p align="center"><strong>Delegate the repetitive growth work. Keep the business moving.</strong><br>
-<em>AI-native growth operations with clear authorization, persistent relationships and separate outcome evidence.</em></p>
+<p align="center"><strong>Turn products into users.</strong><br>
+<em>Find your market, execute growth operations, and learn from real market outcomes.</em></p>
 
 <p align="center"><a href="README.md">简体中文</a> · <strong>English</strong></p>
+
+Open-source AI go-to-market and growth operator. Find users, execute growth workflows, and learn from real market outcomes.
 
 Growovo is an AI-native growth service for independent developers, open-source maintainers and small teams without a dedicated operations function. Provide product facts, a target audience and authorized channels. Growovo finds qualified opportunities, handles routine operations, follows up relationships, and keeps execution, engagement, activation and retention on separate evidence layers.
 
@@ -23,9 +25,24 @@ mkt demo<!--/OVO:growovo-preview-->
 # Zero network and accounts: authorization, offline receipts, three refusals and a result card; writes ./data/demo
 ```
 
-## A general agent can write the strategy. Growovo handles the daily work.
+## Why we exist
+
+AI is making production and creation abundant, but demand, attention and trust remain scarce. As more people can build products with AI, supply increases and competition intensifies. And when everyone can generate marketing content automatically, more content does not necessarily mean more users.
+
+The hardest problem used to be building the product. In a growing number of software markets, the hardest problem is finding the people who genuinely need it, and getting them to discover, understand, use and keep using it. This is a **growth gap** between production capacity and real market adoption. Growovo exists to close it.
+
+## The problem: a general agent can write the strategy. Growovo handles the daily work.
 
 A useful growth service does not generate more marketing copy. It removes the daily need to monitor, filter, reply, follow up and organize the business yourself.
+
+A successfully executed marketing action is not a marketing result. Growovo is not about marketing automation itself; it is about making automation serve real market outcomes.
+
+## What you get
+
+- **Find the Market.** Identify the target users, core scenarios and growth opportunities for your product.
+- **Reach the Right People.** Contact potential users in the right channels and real demand contexts.
+- **Operate the Growth.** Execute authorized content, community, channel and growth operations — not just advise.
+- **Learn from the Results.** Keep optimizing strategy and resource allocation from real market feedback.
 
 ### Three growth services
 
@@ -48,7 +65,15 @@ A useful first result is not a longer GTM document. It is the work you no longer
 
 You decide whom to serve, what is allowed and when to continue or stop. New accounts, new permissions, high-impact claims and irreversible commitments require the appropriate review. Unknown external results are never automatically retried.
 
-## Let the agent choose the path. Keep execution deterministic.
+## Real example: 73 posts, zero new Stars
+
+One historical launch sent **73 posts in 11 hours and produced zero new GitHub Stars**. It did not run through Growovo’s ledger that night. The result does not prove that X never works, but it does prove that send volume is not adoption. That launch directly shaped the measurement ladder used today:
+
+**Real task → authorized execution → qualified interaction → first value → repeat use → production integration.**
+
+Send volume, impressions and Stars do not prove growth. [Read the full launch autopsy](docs/launch-autopsy-20261105.md), or open a [replayable controlled execution case](https://roy-tong.github.io/Growovo/examples/controlled-run.en.html).
+
+## How it works
 
 ```text
 Real market event
@@ -64,17 +89,7 @@ The next operating or product decision
 
 CLI, MCP and the persistent runtime share the same business state. Ask for progress, pause, resume or change the goal in natural language without learning internal cycle, lease or ledger concepts.
 
-## A negative launch changed the metric
-
-One historical launch sent **73 posts in 11 hours and produced zero new GitHub Stars**. It did not run through Growovo’s ledger that night. The result does not prove that X never works, but it does prove that send volume is not adoption.
-
-The measurement now follows a different ladder:
-
-**Real task → authorized execution → qualified interaction → first value → repeat use → production integration.**
-
-[Read the full launch autopsy](docs/launch-autopsy-20261105.md), or open a [replayable controlled execution case](https://roy-tong.github.io/Growovo/examples/controlled-run.en.html).
-
-## Start with a real product
+## Quick start
 
 Run the offline demo first, then choose the real channels to connect:
 
@@ -105,15 +120,46 @@ python3 mkt.py grow daily g1
 python3 mkt.py grow review g1 --days 7
 ```
 
-Official APIs and SMTP are preferred. Existing write primitives may run through WebMonitor-managed tabs inside a named owner-attested window. Unauthorized accounts, CAPTCHA/challenge bypass and risk-control evasion remain forbidden. See the [platform automation matrix](docs/platform-automation-matrix.md).
+Official APIs and SMTP are preferred. Existing write primitives may run through WebMonitor-managed tabs inside a named owner-attested window. `autonomous_write` describes business capability only; X policy keeps `platform_permission=false`, and owner authorization is not platform permission. Unauthorized accounts, CAPTCHA/challenge bypass and risk-control evasion remain forbidden. See the [platform automation matrix](docs/platform-automation-matrix.md).
 
-## Evidence today, proof still needed
+## Quality and trust
+
+- A person grants authorization; the agent never authorizes itself, and unknown external results are never automatically retried.
+- Execution, qualified interactions, human time, first value and reuse are recorded separately and never substituted for one another.
+- A local demo, synthetic event or successful process launch is not external adoption.
+- No qualified opportunity can mean no action; the system does not manufacture content to meet a volume target.
+
+## Growth methods and philosophy
+
+Growovo does not reinvent growth methodology. It organizes mature practice into a delegable service:
+
+| Tradition | What it contributes |
+| --- | --- |
+| STP | Segmentation, target users and positioning |
+| Google search marketing | Capturing demand that already exists |
+| ByteDance O-5A | Demand creation and audience relationships |
+| Alibaba AIPL | Consumer lifecycle management |
+| AARRR / PLG | Acquisition, activation, retention and product-led adoption |
+| Growth experimentation | Continuous experiments and strategy iteration |
+| GEO / agent distribution | AI-mediated information and service discovery |
+
+The long-term goal is an **autonomous go-to-market service**: a one-person company with an AI growth team that keeps working.
+
+## Roadmap
 
 - **Available now:** persistent operating state, authorization and quotas, real channel readback, inbound replies, lifecycle and follow-up state, growth experiments, proof exports and local agent-adoption tests.
 - **Next to validate:** seven-day delegated operations, real activation and retention, independent agent discovery and selection, and a second valid operating batch.
 - **Adoption measurement:** execution, qualified interactions, human time, first value and reuse stay separate. Sends, impressions and Stars do not prove growth.
 
-See [feature status](docs/feature-status.md) for implementation boundaries. A local demo, synthetic event or successful process launch is not external adoption.
+See [feature status](docs/feature-status.md) for implementation boundaries.
+
+## OVO ecosystem
+
+OVO is AI-native professional services for the three problems that surround building a product:
+
+- **Askovo** — research and validation: decide what is worth building.
+- **Growovo** — go-to-market and growth: help the product find real users.
+- **Verovo** — economic measurement: know what the work cost and what it was worth.
 
 ## Continue
 
