@@ -3709,10 +3709,10 @@ def cmd_supply(args):
         return grow_fit.product_profile(json.loads(path.read_text(encoding="utf-8")))
 
     def _policy():
-        path = DATA / "policies" / "engagement-cycle.json"
-        if not path.is_file():
-            return {}
-        return json.loads(path.read_text(encoding="utf-8"))
+        # 与 cycle.run 走同一个读取器：以前这里裸 json.loads、那边静默回落默认，
+        # 同一个文件两套失败模式——手工命令当场崩，定时任务带着默认节奏跑完。
+        from core import engagement_cycle as cycle
+        return cycle.load_policy(DATA)
 
     def _ledger():
         path = Path(str(getattr(args, "ledger", "") or "") or (DATA / "ledger.jsonl"))
@@ -7886,13 +7886,32 @@ def _extract_workspace(argv):
     return out, ws
 
 
+def find_acceptance_home():
+    """找到 `ovo-acceptance` 运行时的目录，找不到返回 None。
+
+    以前这里是硬编码的相对层级 `BASE.parents[2] / "ovo-acceptance"`：只在
+    主工作树恰好处于那个深度时成立。在 `git worktree` 或 `临时工作区/<agent>/`
+    里跑时层级不同，`mkt case` 直接报"运行时未找到"——而资产库恰恰要求
+    非主工作树的运行也能登记。改成从项目目录逐级向上找真正含
+    `ovo_acceptance/casebook.py` 的那一层；`OVO_ACCEPTANCE_HOME` 仍然优先。
+    """
+    override = os.environ.get("OVO_ACCEPTANCE_HOME")
+    if override:
+        return Path(override)
+    for ancestor in [BASE] + list(BASE.parents):
+        candidate = ancestor / "ovo-acceptance"
+        if (candidate / "ovo_acceptance" / "casebook.py").is_file():
+            return candidate
+    return None
+
+
 def main(argv=None):
     global DATA
     from core import workspace
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] == "case":
-        acceptance_home = Path(os.environ.get("OVO_ACCEPTANCE_HOME") or BASE.parents[2] / "ovo-acceptance")
-        if not acceptance_home.is_dir():
+        acceptance_home = find_acceptance_home()
+        if acceptance_home is None or not acceptance_home.is_dir():
             print("OVO 案例运行时未找到，请设置 OVO_ACCEPTANCE_HOME", file=sys.stderr)
             return 2
         sys.path.insert(0, str(acceptance_home))

@@ -24,6 +24,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -83,8 +84,66 @@ def _parse(value: Any, tz: Optional[_dt.tzinfo] = None) -> Optional[_dt.datetime
     return got
 
 
+POLICY_LOAD_OK = "ok"
+POLICY_LOAD_MISSING = "missing"
+POLICY_LOAD_INVALID = "invalid"
+POLICY_LOAD_UNREADABLE = "unreadable"
+
+_WARNED_POLICY_LOADS: set = set()
+
+
+def policy_load_report(data_dir) -> Dict[str, Any]:
+    """这份策略文件到底是怎么来的：读到了、没有、还是读坏了。
+
+    为什么需要这个：`load_policy` 在文件写坏时会静默回落到 `DEFAULT_POLICY`。
+    回落本身是对的（不能因为配置写坏就整晚不干活），但**不能说都不说**——
+    默认节奏和用户配的节奏可以差很远，降级跑完的报告看起来和正常跑完一模一样。
+    `effective_policy.sha256` 还会给这次降级盖一个"确定性"的章，反而更像正常。
+
+    所以降级必须留痕：报告里有 `status`，人能看到 `error`，测试能断言它。
+    """
+    path = Path(data_dir) / "policies" / "engagement-cycle.json"
+    if not path.is_file():
+        return {"status": POLICY_LOAD_MISSING, "path": str(path),
+                "defaults": True,
+                "error": "policies/engagement-cycle.json 不存在，全部使用内置缺省"}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return {"status": POLICY_LOAD_INVALID if isinstance(exc, ValueError)
+                else POLICY_LOAD_UNREADABLE,
+                "path": str(path), "defaults": True, "error": str(exc)}
+    if not isinstance(payload, dict):
+        return {"status": POLICY_LOAD_INVALID, "path": str(path), "defaults": True,
+                "error": "顶层不是 JSON 对象，整份策略被忽略"}
+    return {"status": POLICY_LOAD_OK, "path": str(path), "defaults": False, "error": ""}
+
+
+def _warn_policy_degraded(report: Dict[str, Any]) -> None:
+    """降级只警告一次，避免每波刷屏；但只要发生过就必须有人看得见。
+
+    只对"文件在、但用不了"告警。文件不存在（missing）是新装或刻意不配置的正常状态，
+    对它告警会训练人忽略这条警告，反而盖住真正的问题。missing 仍会进
+    `policy_load` 字段和 run manifest，需要时可查。
+    """
+    status = str(report.get("status") or "")
+    if status not in (POLICY_LOAD_INVALID, POLICY_LOAD_UNREADABLE):
+        return
+    key = (status, str(report.get("path") or ""))
+    if key in _WARNED_POLICY_LOADS:
+        return
+    _WARNED_POLICY_LOADS.add(key)
+    print("警告：策略文件不可用，已回落到内置缺省节奏（%s）：%s — %s"
+          % (status, report.get("path"), report.get("error")),
+          file=sys.stderr)
+
+
 def load_policy(data_dir) -> Dict[str, Any]:
-    """读 data/policies/engagement-cycle.json；缺失字段回落到保守缺省。"""
+    """读 data/policies/engagement-cycle.json；缺失字段回落到保守缺省。
+
+    回落时通过 `policy_load_report()` 留痕并向 stderr 警告一次——
+    静默降级会让定时任务在错误前提下正常跑完，这是不能接受的。
+    """
     path = Path(data_dir) / "policies" / "engagement-cycle.json"
     got: Dict[str, Any] = {}
     if path.is_file():
@@ -94,6 +153,7 @@ def load_policy(data_dir) -> Dict[str, Any]:
                 got = payload
         except (OSError, json.JSONDecodeError):
             got = {}
+    _warn_policy_degraded(policy_load_report(data_dir))
     policy = json.loads(json.dumps(DEFAULT_POLICY))
     for key, value in got.items():
         if isinstance(value, dict) and isinstance(policy.get(key), dict):
@@ -580,12 +640,15 @@ def _channel_holds(policy: Dict[str, Any]) -> Dict[str, _dt.datetime]:
 
 def plan(queue: List[Dict[str, Any]], policy: Dict[str, Any], *, ledger: Ledger,
          now: _dt.datetime, budget_sec: int = 3000, max_actions: int = 0,
-         campaign: str = "", throttle=None, data_dir=None, accounts=None, runtime_gates=False) -> Dict[str, Any]:
+         campaign: str = "", throttle=None, data_dir=None, accounts=None,
+         runtime_gates=False, policy_load: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """把候选队列排成带 scheduled_at 的执行计划；纯计算，无副作用。
 
     throttle 传 Throttle 实例时，日预算不足的行在计划阶段就判
     daily_quota_exhausted：不排进波次，避免发到一半撞本地日上限。
     data_dir 传数据目录时读取集中目标清单，命中的行优先排程。
+    policy_load 传 `policy_load_report()` 的结果时，这份计划会记录策略是读到的
+    还是回落的；不传则记为 injected（调用方自备策略对象）。
     """
     start = night_start(now, policy)
     from .effective_policy import EffectivePolicy
@@ -904,6 +967,8 @@ def plan(queue: List[Dict[str, Any]], policy: Dict[str, Any], *, ledger: Ledger,
         "budget": budget,
         "safety": safety,
         "effective_policy": effective_policy.explain(),
+        "policy_load": dict(policy_load or {"status": "injected", "path": "",
+                                            "defaults": False, "error": ""}),
         "content": content,
         "content_gate": {"enforced": bool((policy.get("content_rules") or {}).get("enforce", False)),
                          "blocked": content_blocked, "failures": content_failures},
@@ -1377,6 +1442,7 @@ def _run(data_dir, *, go: bool = False, queue_path=None, max_actions: int = 0,
 
     data_dir = Path(data_dir)
     from . import scheduled_scope
+    policy_load = policy_load_report(data_dir)
     policy = scheduled_scope.effective_policy(data_dir)
     if scheduled_scope.targets():
         policy.setdefault("supply", {})["wave_targets"] = scheduled_scope.targets()
@@ -1438,7 +1504,7 @@ def _run(data_dir, *, go: bool = False, queue_path=None, max_actions: int = 0,
         readiness_eligible, policy, ledger=Ledger(data_dir / "ledger.jsonl"), now=now,
         budget_sec=budget_sec, max_actions=max_actions, campaign=campaign,
         throttle=Throttle(data_dir / "state"), data_dir=data_dir,
-        runtime_gates=bool(scheduled_scope.targets()))
+        runtime_gates=bool(scheduled_scope.targets()), policy_load=policy_load)
     ready_preview = bool(readiness_plan["scheduled"])
     inbox_config = policy.get("inbox") or {}
     standing_observation = auto_inbox is None and bool(inbox_config.get("auto_collect", False))
@@ -1510,7 +1576,7 @@ def _run(data_dir, *, go: bool = False, queue_path=None, max_actions: int = 0,
                 data_dir, source_dir=Path(__file__).resolve().parents[1],
                 queue_path=queue_file, policy=policy, night=night, wave=wave,
                 campaign=campaign, session=used_session, preflight=preflight_summary, now=now,
-                attempt_id=context.attempt_id)
+                attempt_id=context.attempt_id, policy_load=policy_load)
         except (OSError, ValueError) as exc:
             return {"ok": False, "reason": "manifest_error", "error": str(exc),
                     "night": night, "wave": wave, "campaign": campaign}
@@ -1532,7 +1598,7 @@ def _run(data_dir, *, go: bool = False, queue_path=None, max_actions: int = 0,
                     policy, ledger=ledger, now=now, budget_sec=budget_sec,
                     max_actions=max_actions, campaign=campaign,
                     throttle=Throttle(data_dir / "state"), data_dir=data_dir,
-        runtime_gates=bool(scheduled_scope.targets()))
+        runtime_gates=bool(scheduled_scope.targets()), policy_load=policy_load)
     prepared["skipped"].extend(platform_skipped)
     summary: Dict[str, Any] = {
         "ok": True, "wave": wave, "campaign": campaign, "night": night,
@@ -1548,6 +1614,9 @@ def _run(data_dir, *, go: bool = False, queue_path=None, max_actions: int = 0,
         "usage": prepared["usage"], "supply": prepared["supply"],
         "content": prepared["content"], "content_text": prepared["content_text"],
         "content_gate": prepared["content_gate"], "safety": prepared["safety"],
+        # 策略是读到的还是回落的，必须出现在每一波的结果里：静默降级会让
+        # 一次"用默认节奏跑完"的波次看起来和正常波次毫无区别。
+        "policy_load": prepared["policy_load"],
         "inbox": inbox_summary, "preflight": preflight_summary,
         "manifest": manifest_summary,
         "preflight_skipped": preflight_skipped,

@@ -77,7 +77,9 @@ class ProofExportTests(unittest.TestCase):
         self.assertEqual("P0", checks["execution:op-1"]["level"])
         self.assertEqual("UNCHECKED", checks["final-state:op-1"]["status"])
         self.assertEqual("UNCHECKED", checks["external-business-events"]["status"])
-        self.assertNotEqual("PASS", json.loads(completed.stdout)["proof_status"])
+        # 聚合态取家族词汇里的值：没有 INDETERMINATE 项时就是 UNCHECKED。
+        # 以前这里聚合成 "BLOCKED"——家族五态里没有这个值。
+        self.assertEqual("UNCHECKED", json.loads(completed.stdout)["proof_status"])
 
     def test_full_readback_supports_p2_without_copying_private_content(self):
         content_hash = self._operation(channel="x", receipt={
@@ -123,7 +125,8 @@ class ProofExportTests(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
         check = self._checks()["execution:op-1"]
         self.assertEqual("INDETERMINATE", check["status"])
-        self.assertEqual("BLOCKED", json.loads(completed.stdout)["proof_status"])
+        # 聚合态也要保留"判不了"这一层，不能退回 BLOCKED 或 UNCHECKED。
+        self.assertEqual("INDETERMINATE", json.loads(completed.stdout)["proof_status"])
 
     def test_verified_external_event_is_p4_without_causal_credit(self):
         self._operation()

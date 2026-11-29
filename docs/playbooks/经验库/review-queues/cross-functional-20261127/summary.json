@@ -1,5 +1,5 @@
 {
-  "schema": "ovo.strategy-review-queue/1",
+  "schema": "growovo.strategy-review-queue/1",
   "observed_at": "2026-11-27T18:32:26+08:00",
   "selected": 120,
   "by_business_scope": {
