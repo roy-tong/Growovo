@@ -1175,5 +1175,54 @@ class BlockedResultTest(unittest.TestCase):
         self.assertEqual(got["blocked"], 1)
 
 
+class WaveGapStateTest(unittest.TestCase):
+    """缺口按「已记录的原因」逐条对账，不看集合是否为空。
+
+    下面五个用例都是 142 个真实波次的回放版本：7 个被误判的（缺口 24 条、
+    推迟记录也正好 24 条）、24 计划 24 执行还报缺口的那种，以及 2026-11-29
+    首波（计划 20、完成 5、`stopped={'bridge': 'identity_unavailable'}`）
+    曾经因为带了一条渠道级记录反而漏判的那一波。
+    """
+
+    def test_silent_stop_is_classified(self):
+        got = cycle.wave_gap_state(20, 5)
+        self.assertEqual(15, got["gap"])
+        self.assertEqual(0, got["deferred_rows"])
+        self.assertEqual(15, got["unexplained"])
+        self.assertTrue(got.get("incomplete"))
+        self.assertEqual("worker_stopped_without_result", got["incomplete_reason"])
+
+    def test_incident_wave_is_flagged(self):
+        """事故那一波：渠道级 stopped 记录不能再把 15 条缺口免掉。"""
+        got = cycle.wave_gap_state(20, 5, stopped={"bridge": "identity_unavailable"})
+        self.assertEqual(15, got["unexplained"])
+        self.assertTrue(got.get("incomplete"))
+        self.assertEqual("channel_stopped", got["incomplete_reason"])
+        self.assertEqual(["bridge"], got["stopped_channels"])
+
+    def test_budget_deferred_rows_explain_gap(self):
+        """7 个误判波次：缺口 24、推迟记录也正好 24，一条不缺就不该报。"""
+        deferred = [{"channel": "x", "reason": "wave_budget"}] * 15
+        got = cycle.wave_gap_state(20, 5, deferred=deferred)
+        self.assertEqual(15, got["gap"])
+        self.assertEqual(15, got["deferred_rows"])
+        self.assertEqual(0, got["unexplained"])
+        self.assertNotIn("incomplete", got)
+
+    def test_partial_deferral_still_flags(self):
+        """推迟了一部分不等于解释完：剩下的仍然算静默中断。"""
+        deferred = [{"channel": "x", "reason": "stop_probe_pending"}] * 5
+        got = cycle.wave_gap_state(20, 5, deferred=deferred)
+        self.assertEqual(10, got["unexplained"])
+        self.assertTrue(got.get("incomplete"))
+
+    def test_full_execution_never_flags(self):
+        """24 计划 24 执行：旧实现会报缺口的那种输入。"""
+        got = cycle.wave_gap_state(24, 24, stopped={"x": "quota"})
+        self.assertEqual(0, got["gap"])
+        self.assertEqual(0, got["unexplained"])
+        self.assertNotIn("incomplete", got)
+
+
 if __name__ == "__main__":
     unittest.main()

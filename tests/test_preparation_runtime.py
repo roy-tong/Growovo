@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from core import output_strategy
 from core import preparation_runtime
@@ -213,6 +214,45 @@ class PreparationRuntimeTest(unittest.TestCase):
             runner=runner, max_tasks=2)
         self.assertEqual("waiting_input", result["state"]["tasks"]["generate-original-titles"]["status"])
         self.assertEqual("completed", result["state"]["tasks"]["mine-reply-topics"]["status"])
+
+    def test_deferred_miner_returns_task_to_pending(self):
+        """写窗口推迟不是失败：任务回 pending 等下一 tick，不落 blocked。
+
+        `_ready_tasks` 只挑 ready/pending，落进 blocked 就再没有路径能拉回来，
+        一次三分钟的写窗口会变成这一波备料永久停住。
+        """
+        def runner(task, strategy, state):
+            if task["runner"] == "miner":
+                return {"ok": False, "deferred": True, "items": [],
+                        "reason": "wave_active", "waiting_for": ["recent_x_write"]}
+            return {"ok": True, "items": []}
+        result = preparation_runtime.advance(
+            self.tmp.name, self.strategy, "2026-11-26T19:00:00+08:00",
+            runner=runner, max_tasks=2)
+        miner = result["state"]["tasks"]["mine-reply-topics"]
+        self.assertEqual("pending", miner["status"])
+        self.assertEqual("deferred", miner["attempts"][-1]["status"])
+        self.assertEqual("wave_active", miner["attempts"][-1]["reason"])
+
+    def test_miner_skip_is_propagated_as_deferred(self):
+        """渠道判决要传出去：`skipped` 不能折叠成没有原因的 ok=False。"""
+        task = {"id": "mine-reply-topics", "config": {"sources": ["x"]}}
+        skipped = {"ok": False, "skipped": True, "reason": "wave_active",
+                   "detail": "recent_x_write"}
+        with mock.patch("core.supply_mine.mine_x", return_value=skipped):
+            got = preparation_runtime._run_miner(self.tmp.name, task, self.strategy)
+        self.assertTrue(got["deferred"])
+        self.assertEqual("wave_active", got["reason"])
+        self.assertEqual(["recent_x_write"], got["waiting_for"])
+
+    def test_miner_failure_keeps_reason_and_is_not_deferred(self):
+        task = {"id": "mine-reply-topics", "config": {"sources": ["x"]}}
+        failed = {"ok": False, "reason": "identity_blocked"}
+        with mock.patch("core.supply_mine.mine_x", return_value=failed):
+            got = preparation_runtime._run_miner(self.tmp.name, task, self.strategy)
+        self.assertFalse(got["ok"])
+        self.assertFalse(got.get("deferred"))
+        self.assertEqual("identity_blocked", got["reason"])
 
     def test_host_adapter_uses_declared_result_contract(self):
         adapter = {

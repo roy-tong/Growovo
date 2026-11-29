@@ -3826,6 +3826,10 @@ def cmd_supply(args):
         else:
             raise ValueError("未知挖掘渠道：%s（可选 github/x/content）" % args.channel)
         _emit(got)
+        if got.get("skipped"):
+            # 按策略跳过不是失败，也不是业务拒绝：退出码 4 单列，脚本据此区分
+            # "等一会儿再来" 与 "这里出错了"。
+            return 4
         return 0 if got.get("ok") else 2
 
     raise ValueError("未知 supply 动作：%s" % args.action)
