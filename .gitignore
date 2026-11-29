@@ -1,6 +1,10 @@
-# 数据与凭据一律不入库
+# 数据与凭据一律不入库；产品事实包与搜索策略是随包发布的配置，
+# 不是运行态数据，必须入库，否则 CI/安装包无法派生搜索词。
 data/*
 !data/schemas.md
+!data/family-facts.json
+!data/policies/
+!data/policies/supply-strategy.json
 # 运行态：ManagedTabs 等持久化状态；data/state 之外的裸 state/ 同样不入库
 state/
 profiles/

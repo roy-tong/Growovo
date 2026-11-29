@@ -1,0 +1,121 @@
+{
+  "product": {
+    "name": "ovo family (Askovo / Growovo / Verovo)",
+    "what": "Three MIT open-source tools for the agent era. Askovo: product and business research with evidence grades E0-E5, customer discovery, need validation and an auditable research chain. Growovo: agent-native GTM operator that plans and runs replies, posts and email with approval gates and a reviewable ledger. Verovo: buyer-side AI cost and invoice reconciliation, token accounting, FinOps, task economics, cost per verified success and delivery verification.",
+    "url": "https://github.com/roy-tong/Verovo",
+    "stage": "launched",
+    "product_type": "devtool",
+    "keywords": [
+      "AI agent",
+      "agentic",
+      "AI GTM",
+      "GTM engineer",
+      "AI SDR",
+      "growth automation",
+      "AI invoice",
+      "token accounting",
+      "FinOps",
+      "AI spend",
+      "LLM cost",
+      "cost per task",
+      "usage based billing",
+      "reconciliation",
+      "delivery verification",
+      "user research",
+      "customer discovery",
+      "product discovery",
+      "need validation",
+      "LLM evals",
+      "agent observability",
+      "context engineering",
+      "MCP",
+      "indie hacker",
+      "build in public",
+      "open source",
+      "devtools"
+    ]
+  },
+  "icp": [
+    {
+      "hypothesis": "AI 应用/agent 团队的工程负责人：要算清每个任务成本、对上供应商账单",
+      "tags": [
+        "technical-founders",
+        "devtools"
+      ],
+      "evidence_label": "self_research",
+      "evidence": "账单重构与 110 工具审计有真实工件；尚无付费客户"
+    },
+    {
+      "hypothesis": "独立开发者/一人公司：被要求同时做增长，但没有预算和专职运营",
+      "tags": [
+        "indie-hackers",
+        "solopreneur"
+      ],
+      "evidence_label": "self_research",
+      "evidence": "自身即样本；尸检与周卡是公开记录"
+    },
+    {
+      "hypothesis": "产品/研究负责人：需要可复核的需求验证与证据分级，而不是一段自信的结论",
+      "tags": [
+        "product-managers",
+        "researchers"
+      ],
+      "evidence_label": "hypothesis",
+      "evidence": "仅页面与方法论，无外部使用证据"
+    }
+  ],
+  "baseline": {
+    "x_followers": 33,
+    "github_stars": 221,
+    "paid_deals": 0,
+    "repeat_purchases": 0
+  },
+  "goals": [
+    {
+      "layer": "G1",
+      "metric": "followers",
+      "target": 45
+    },
+    {
+      "layer": "G3",
+      "metric": "付费客户",
+      "target": 1
+    }
+  ],
+  "value_events": [
+    {
+      "name": "回复被作者回应",
+      "source": "X 通知/原帖",
+      "is_approximation": false
+    },
+    {
+      "name": "主页访问与关注",
+      "source": "X 账号读数",
+      "is_approximation": true
+    }
+  ],
+  "constraints": {
+    "red_lines": [
+      "不刷量",
+      "不批量 @",
+      "同一 KOC 不连续回复",
+      "回复不带链接",
+      "不承诺曝光或转化",
+      "不伪造读数"
+    ],
+    "human_minutes_budget": 120
+  },
+  "owned_assets": {
+    "x": "@elliwoodtong",
+    "sites": [
+      "https://roy-tong.github.io/Askovo/",
+      "https://roy-tong.github.io/Growovo/",
+      "https://roy-tong.github.io/Verovo/"
+    ],
+    "repos": [
+      "https://github.com/roy-tong/Askovo",
+      "https://github.com/roy-tong/Growovo",
+      "https://github.com/roy-tong/Verovo"
+    ]
+  }
+}
