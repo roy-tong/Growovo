@@ -60,6 +60,37 @@ START_STEPS: Tuple[Tuple[str, str], ...] = (
 
 STEP_STATES = ("ok", "needs_input", "needs_review", "blocked", "pending_human")
 
+#: `ovo.task-result/1` 的六个业务态。正本是
+#: ovo-acceptance/contracts/task-result.schema.json 的 `properties.status.enum`。
+#: Growovo 可以单独安装，运行时读不到那个兄弟目录，所以这里声明同一份取值，
+#: 由 ovo-acceptance/tests/test_schema_registry_coverage.py 静态比对。
+#: 以前这六个值只出现在 `task_result_block` 的 if/elif 链和三张内联文案表里，
+#: 没有一处声明合法取值，也没有任何断言保证三处对齐。
+TASK_RESULT_STATUSES = (
+    "running", "waiting_external", "needs_decision",
+    "partial_result", "completed", "unable_to_complete",
+)
+
+#: `render_status` 的两张按状态取值的文案表。提出函数体外，好让
+#: tests/test_grow_delegation_contract.py 断言它们的键正好是上面六个。
+TASK_RESULT_HEADLINES = {
+    "completed": "本次增长委托已完成执行，业务效果按实际观测单独判断。",
+    "partial_result": "已有运营成果可以查看，未覆盖的业务指标单独保留。",
+    "running": "增长工作可以按现有计划继续推进。",
+    "waiting_external": "需要补充账号、授权或业务材料，已有进度已保留。",
+    "needs_decision": "需要你确认一项经营决策，其他工作不受影响。",
+    "unable_to_complete": "当前无法完成全部运营工作，已保留成果和恢复点。",
+}
+
+TASK_RESULT_NEXT_STEPS = {
+    "completed": "查看实际互动、激活和留存结果，决定下一轮增长投入。",
+    "partial_result": "先查看已确认成果；未覆盖指标保留在同一委托中。",
+    "running": "按现有计划推进下一轮运营，无需你处理内部技术状态。",
+    "waiting_external": "只需补充上述资源或授权，之后可从现有进度恢复。",
+    "needs_decision": "处理上述经营决策后即可恢复；不需要你修复执行环境。",
+    "unable_to_complete": "先查看已有成果，只恢复受影响的工作，不重复已确认动作。",
+}
+
 #: 八行故障矩阵（PRD G-05 表格）：处理方式 + 恢复前提 + C-01 错误码。
 FAULT_MATRIX: Tuple[Dict[str, str], ...] = (
     {"code": "browser_unavailable",
@@ -1891,14 +1922,7 @@ def render_status(explain: Dict[str, Any]) -> str:
     goal = explain.get("goal_status") or {}
     result = explain.get("task_result") or {}
     status = str(result.get("status") or "unable_to_complete")
-    headlines = {
-        "completed": "本次增长委托已完成执行，业务效果按实际观测单独判断。",
-        "partial_result": "已有运营成果可以查看，未覆盖的业务指标单独保留。",
-        "running": "增长工作可以按现有计划继续推进。",
-        "waiting_external": "需要补充账号、授权或业务材料，已有进度已保留。",
-        "needs_decision": "需要你确认一项经营决策，其他工作不受影响。",
-        "unable_to_complete": "当前无法完成全部运营工作，已保留成果和恢复点。",
-    }
+    headlines = TASK_RESULT_HEADLINES
     lines = [
         f"# 增长业务汇报 · {explain.get('run')}",
         "",
@@ -1939,14 +1963,7 @@ def render_status(explain: Dict[str, Any]) -> str:
                 messages.append(text)
         lines.extend(f"- {row}" for row in messages)
 
-    next_steps = {
-        "completed": "查看实际互动、激活和留存结果，决定下一轮增长投入。",
-        "partial_result": "先查看已确认成果；未覆盖指标保留在同一委托中。",
-        "running": "按现有计划推进下一轮运营，无需你处理内部技术状态。",
-        "waiting_external": "只需补充上述资源或授权，之后可从现有进度恢复。",
-        "needs_decision": "处理上述经营决策后即可恢复；不需要你修复执行环境。",
-        "unable_to_complete": "先查看已有成果，只恢复受影响的工作，不重复已确认动作。",
-    }
+    next_steps = TASK_RESULT_NEXT_STEPS
     lines += ["", "## 下一步", next_steps[status]]
     if not result.get("user_decision_required") and status not in ("waiting_external", "needs_decision"):
         lines += ["", "当前没有需要你处理的经营决策。"]

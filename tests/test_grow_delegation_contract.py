@@ -2,6 +2,7 @@
 
 契约：ai输出/ovo-C01-Lite-最小委托契约-v1-20261115.md
 """
+import ast
 import json
 import tempfile
 import unittest
@@ -10,6 +11,13 @@ from pathlib import Path
 from core import grow_runbook as rb
 from core.execution_policy import authorize
 from core.grow_v2 import GrowRunV2
+
+ROOT = Path(__file__).resolve().parents[1]
+RUNBOOK = ROOT / "core" / "grow_runbook.py"
+# `ovo-acceptance` 是族级共享运行时，在 `代码仓库/` 上面两层；Growovo 可以单独
+# 安装，那个目录不在时与之相关的断言跳过，在的时候必须真比。
+FAMILY_TASK_RESULT_SCHEMA = (ROOT.parents[2] / "ovo-acceptance" / "contracts"
+                             / "task-result.schema.json")
 
 ACTIONS = ["x:reply", "email:message"]
 STATES = {"NEEDS_INPUT", "READY", "NEEDS_REVIEW", "BLOCKED", "PARTIAL", "DELIVERED"}
@@ -129,6 +137,73 @@ class DelegationContractTests(unittest.TestCase):
         self.assertEqual("unable_to_complete", result["status"])
         self.assertFalse(result["user_decision_required"])
         self.assertTrue(result["next_actions"])
+
+
+class TaskResultVocabularyTests(unittest.TestCase):
+    """`ovo.task-result/1` 的六个业务态：声明了，就要和产出处、文案处对上。
+
+    2026-11-29 三产品复审 N-A1 的另一半（Growovo 侧）：这六个值以前只出现在
+    `task_result_block` 的 if/elif 链和 `render_status` 的两张内联文案表里，
+    既没有声明合法取值，也没有任何断言保证三处对齐。少一个键就是渲染时
+    KeyError，多一个键就是一句永远读不到的话。
+    """
+
+    def test_the_message_tables_cover_every_declared_status(self):
+        for name in ("TASK_RESULT_HEADLINES", "TASK_RESULT_NEXT_STEPS"):
+            table = getattr(rb, name)
+            self.assertEqual(sorted(rb.TASK_RESULT_STATUSES), sorted(table),
+                             "%s 的键必须与 TASK_RESULT_STATUSES 相等" % name)
+
+    def test_every_status_the_projection_assigns_is_declared(self):
+        tree = ast.parse(RUNBOOK.read_text(encoding="utf-8"))
+        function = next(node for node in tree.body
+                        if isinstance(node, ast.FunctionDef) and node.name == "task_result_block")
+        assigned = set()
+        for node in ast.walk(function):
+            # `status = "..."`，不论在 if 分支里还是 else 里
+            if not isinstance(node, ast.Assign):
+                continue
+            if not any(isinstance(target, ast.Name) and target.id == "status"
+                       for target in node.targets):
+                continue
+            if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+                assigned.add(node.value.value)
+        self.assertNotEqual(set(), assigned, "没从 task_result_block 里读到任何状态赋值")
+        self.assertEqual(set(), assigned - set(rb.TASK_RESULT_STATUSES),
+                         "task_result_block 产出了未声明的业务态：%r"
+                         % (sorted(assigned - set(rb.TASK_RESULT_STATUSES)),))
+
+    def test_the_renderer_does_not_redeclare_a_status_table(self):
+        tree = ast.parse(RUNBOOK.read_text(encoding="utf-8"))
+        function = next(node for node in tree.body
+                        if isinstance(node, ast.FunctionDef) and node.name == "render_status")
+        for node in ast.walk(function):
+            if not isinstance(node, ast.Dict):
+                continue
+            if self._is_the_document(node):
+                continue
+            keys = {key.value for key in node.keys
+                    if isinstance(key, ast.Constant) and isinstance(key.value, str)}
+            redeclared = sorted(keys & set(rb.TASK_RESULT_STATUSES))
+            self.assertEqual([], redeclared,
+                             "render_status 里又内联了一张按状态取值的表（键 %r）" % (redeclared,))
+
+    @staticmethod
+    def _is_the_document(node):
+        for key, value in zip(node.keys, node.values):
+            if (isinstance(key, ast.Constant) and key.value == "schema"
+                    and isinstance(value, ast.Constant)
+                    and value.value == "ovo.task-result/1"):
+                return True
+        return False
+
+    @unittest.skipUnless(FAMILY_TASK_RESULT_SCHEMA.is_file(),
+                         "ovo-acceptance 不在，Growovo 单独安装中")
+    def test_the_declared_statuses_are_the_family_ones(self):
+        schema = json.loads(FAMILY_TASK_RESULT_SCHEMA.read_text(encoding="utf-8"))
+        family = schema["properties"]["status"]["enum"]
+        self.assertEqual(sorted(family), sorted(rb.TASK_RESULT_STATUSES),
+                         "grow_runbook.TASK_RESULT_STATUSES 与 ovo.task-result/1 的 enum 不一致")
 
 
 if __name__ == "__main__":

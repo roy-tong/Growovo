@@ -18,7 +18,7 @@ from typing import Any, Dict
 from . import operations_log, outcome_layers
 from .work import ContextStore
 
-SCHEMA = "growovo.verovo-handoff/1"
+SCHEMA = "ovo.verovo-handoff/1"
 PREMISES_SCHEMA = "growovo.handoff-premises/1"
 PREMISES_BOUNDARY = (
     "Premises travel with the package so the receiver can see the source "

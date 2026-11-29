@@ -1,5 +1,5 @@
 {
-  "schema": "ovo.strategy-source-classification/1",
+  "schema": "growovo.strategy-source-classification/1",
   "observed_at": "2026-11-27T17:53:39+08:00",
   "cutoff_platform_operations": "2025-11-27",
   "sources": 15710,

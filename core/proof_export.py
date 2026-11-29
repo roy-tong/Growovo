@@ -12,6 +12,17 @@ from typing import Any, Dict, List
 
 from . import verovo_handoff
 
+# 家族证明契约的正本是 `ovo-acceptance/ovo_acceptance/proof.py`。三个产品各自
+# 独立可安装，运行时不能 import 那个兄弟目录，所以在各自产品里声明同一份常量，
+# 由 `ovo-acceptance/tests/test_family_proof_vocabulary.py` 静态比对所有副本。
+# 以前这里是三处裸字面量 `"ovo.proof/1"` 之类，改族级契约时只能靠 grep。
+PROOF_SCHEMA = "ovo.proof/1"
+CHECKS_SCHEMA = "ovo.proof-checks/1"
+REPLAY_SCHEMA = "ovo.replay-manifest/1"
+
+# 同上：家族五态。以前聚合出来的是 `BLOCKED`——家族词汇里根本没有这个值。
+PROOF_STATUSES = frozenset({"PASS", "FAIL", "UNCHECKED", "INDETERMINATE", "EXPIRED"})
+
 
 class ProofExportError(ValueError):
     pass
@@ -43,13 +54,22 @@ def _safe_id(value: str) -> str:
 
 
 def _status(checks: List[Dict[str, Any]]) -> str:
+    """把逐项检查压成一个家族证明态，取值只来自 `PROOF_STATUSES`。
+
+    次序（只看最坏的一项）：FAIL > INDETERMINATE > UNCHECKED > EXPIRED > PASS。
+    INDETERMINATE（跑了、判不了）排在 UNCHECKED（没跑）之前——前者信息量更大。
+    以前这两种态被一起压成 `BLOCKED`：既不在家族词汇里，也让"判不了"和
+    "没查过"无法区分。
+    """
     statuses = {item["status"] for item in checks}
-    if "FAIL" in statuses:
-        return "FAIL"
-    if statuses & {"UNCHECKED", "INDETERMINATE"}:
-        return "BLOCKED"
-    if "EXPIRED" in statuses:
-        return "EXPIRED"
+    outside = statuses - PROOF_STATUSES
+    if outside:
+        raise ProofExportError(
+            "INPUT_REQUIRED: check status outside the family vocabulary: %s"
+            % ", ".join(sorted(outside)))
+    for status in ("FAIL", "INDETERMINATE", "UNCHECKED", "EXPIRED"):
+        if status in statuses:
+            return status
     return "PASS"
 
 
@@ -257,7 +277,7 @@ def export_proof(data_dir: str | Path, run_id: str, out_dir: str | Path, *, by: 
             "escalations": [],
         }
         proof = {
-            "schema": "ovo.proof/1", "proof_id": "proof-" + safe_run,
+            "schema": PROOF_SCHEMA, "proof_id": "proof-" + safe_run,
             "contract_id": contract_id, "product": "growovo", "generated_at": generated_at,
             "environment": {"product_version": _version(), "runtime": "Python " + sys.version.split()[0],
                             "platform": sys.platform},
@@ -274,7 +294,7 @@ def export_proof(data_dir: str | Path, run_id: str, out_dir: str | Path, *, by: 
         }
         missing_inputs = ["operations.jsonl"] + (["outcomes/product_events.jsonl"] if events else [])
         replay = {
-            "schema": "ovo.replay-manifest/1", "contract_id": contract_id, "status": "UNAVAILABLE",
+            "schema": REPLAY_SCHEMA, "contract_id": contract_id, "status": "UNAVAILABLE",
             "commands": [{"name": "validate-proof", "argv": ["python3", "-m", "ovo_acceptance", "proof", "${PROOF_DIR}"]}],
             "inputs": [{"ref": entry["source_ref"], "sha256": entry["source_hash"]} for entry in entries],
             "missing": missing_inputs,
@@ -284,7 +304,7 @@ def export_proof(data_dir: str | Path, run_id: str, out_dir: str | Path, *, by: 
         with (temp / "trace.jsonl").open("w", encoding="utf-8") as handle:
             for step in steps:
                 handle.write(json.dumps(step, ensure_ascii=False) + "\n")
-        _write_json(temp / "checks.json", {"schema": "ovo.proof-checks/1", "contract_id": contract_id, "checks": checks})
+        _write_json(temp / "checks.json", {"schema": CHECKS_SCHEMA, "contract_id": contract_id, "checks": checks})
         _write_json(temp / "proof.json", proof)
         _write_json(temp / "replay" / "manifest.json", replay)
         temp.rename(out_dir)

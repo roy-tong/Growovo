@@ -60,7 +60,8 @@ def git_snapshot(source_dir) -> Dict[str, Any]:
 
 def write_manifest(data_dir, *, source_dir, queue_path, policy: Dict[str, Any],
                    night: str, wave: str, campaign: str, session: str,
-                   preflight: Dict[str, Any], now=None, attempt_id: str = "") -> Dict[str, Any]:
+                   preflight: Dict[str, Any], now=None, attempt_id: str = "",
+                   policy_load: Dict[str, Any] | None = None) -> Dict[str, Any]:
     data_dir = Path(data_dir)
     source_dir = Path(source_dir)
     queue_path = Path(queue_path)
@@ -92,6 +93,10 @@ def write_manifest(data_dir, *, source_dir, queue_path, policy: Dict[str, Any],
         "code": dict(git, source=source, live_status=live_status),
         "source_sha256": source["sha256"],
         "policy_sha256": policy_sha,
+        # 这一波的节奏究竟来自用户配的策略文件，还是来自内置缺省——
+        # 没有这个字段，一次"策略写坏→回落默认"的波次在事后无法与正常波次区分。
+        "policy_load": dict(policy_load or {"status": "unknown", "path": str(policy_path),
+                                            "defaults": None, "error": ""}),
         "effective_policy_sha256": EffectivePolicy.compile(policy).sha256,
         "queue_sha256": _file_sha256(queue_path) if queue_path.is_file() else None,
         "authorization_files": auth_files,
