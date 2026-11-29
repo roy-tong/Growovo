@@ -2,7 +2,7 @@
   <img src="docs/assets/logo.png" width="400" alt="Growovo">
 </p>
 
-<p align="center"><strong>Turn products into users.</strong><br>
+<p align="center"><strong>Find users. Grow adoption.</strong><br>
 <em>Find your market, execute growth operations, and learn from real market outcomes.</em></p>
 
 <p align="center"><a href="README.md">简体中文</a> · <strong>English</strong></p>
@@ -89,7 +89,17 @@ The next operating or product decision
 
 CLI, MCP and the persistent runtime share the same business state. Ask for progress, pause, resume or change the goal in natural language without learning internal cycle, lease or ledger concepts.
 
-## Quick start
+## Start in two ways
+
+### For agent users
+
+Bring the business goal to your agent — no task files or technical config:
+
+> Here is my GitHub project. Find the people who actually need it, take over the daily growth operations inside my authorized channels, keep following up on user feedback, and report every week what was actually achieved.
+
+The host agent restates the goal, success criteria and authorization boundary, then runs the daily loop through the existing Growth Service.
+
+### For developers
 
 Run the offline demo first, then choose the real channels to connect:
 
