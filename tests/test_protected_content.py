@@ -69,6 +69,45 @@ class ProtectedContentTest(unittest.TestCase):
             self.assertEqual("protected_account", got["login_status"])
             self.assertIsNone(got["followers"])
 
+    def test_read_stats_stops_before_analytics_when_profile_text_is_protected(self):
+        from channels.x import read_stats
+        fake = mock.Mock()
+        fake.ensure_managed_tab.return_value = 11
+        fake.observe_identity.return_value = {"handle": "elliwoodtong"}
+        fake.read_page.return_value = "Toscane\n这些帖子受到保护\n只有经过批准的关注者才可查看。"
+        fake.screenshot.return_value = {"ok": True}
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            with mock.patch.object(read_stats, "BrowserAttach", return_value=fake), \
+                    mock.patch.object(read_stats.wb, "nav") as nav, \
+                    mock.patch.object(read_stats.wb.time, "sleep"):
+                got = read_stats.read("Toscane", data / "stats", data_dir=data)
+            nav.assert_called_once()
+            self.assertEqual("protected_account", got["login_status"])
+            self.assertIsNone(got["followers"])
+            self.assertTrue(protected_content.is_target_suppressed(data, "Toscane"))
+
+    def test_read_stats_without_data_dir_suppresses_from_repo_data_root(self):
+        from channels.x import read_stats
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            protected_content.mark_protected(data, "https://x.com/Toscane/status/123")
+            with mock.patch.object(read_stats, "DEFAULT_DATA_DIR", data), \
+                    mock.patch.object(read_stats, "BrowserAttach") as attach:
+                got = read_stats.read("Toscane", data / "shots" / "x-stats")
+            attach.assert_not_called()
+            self.assertEqual("protected_account", got["login_status"])
+
+    def test_enrich_account_skips_protected_handle_before_opening_browser(self):
+        from core import grow_fit
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            protected_content.mark_protected(data, "https://x.com/Toscane/status/123")
+            with mock.patch("core.x_read_bridge.open_x") as open_x:
+                got = grow_fit.enrich_account("Toscane", data_dir=data)
+            open_x.assert_not_called()
+            self.assertEqual("protected_account", got.get("skipped"))
+
 
 class ProtectedSuppressionSourceTest(unittest.TestCase):
     """抑制不能只依赖 suppress.txt 的副本（2026-11-26 全量回归发现）。"""

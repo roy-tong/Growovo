@@ -143,9 +143,11 @@ python3 mkt.py queue run data/queues/<campaign>.json --go --routine
 **执行阶段**（整点只做确定性步骤）：
 
 ```text
-quota / pending-auth → 已授权的 attach → enqueue 已准备草稿
+quota / pending-auth → readiness → 已授权的 attach → enqueue 已准备草稿
 → plan → run（默认 live；显式 dry-run 才预览；只有有效 owner-attested 授权才允许实跑）→ 读取波次摘要
 ```
+
+`readiness` 与 `launch` 是创建定时任务和对外报告“已启动”前的硬门。`launch` 一次给出 artifact／approval／execution／business／adoption 五层；`READY_FOR_OWNER_APPROVAL` 只表示可以请 Owner 审批，`READY_TO_RUN` 也只表示已签署作业可执行，两者都不是运行证据。作业卡出现 `requires_reapproval` 或 `execution_window.expired` 时不能继续旧作业。至少一条本波 `committed` 回执出现前，不得说任务已启动。没有可用的已签署作业时，先新建当前窗口的作业并请 Owner 审批；不要为跨过源码基线自行修改状态文件或调用 `baseline-rotate`。
 
 - 当前工作区 `inbox.auto_collect=true`：真实 `run` 会在读取队列和排程前再次收集三平台入站回复，并在同一把波次锁内去重合并，不依赖 cron 提示词记得调用 `inbox`。`--no-inbox` 可关闭当波重读；`--inbox` 可显式开启。准备阶段仍需提前运行 `cycle inbox` 并补真实正文，否则最后几分钟新到的消息会留在 `pending_text`，不会自动发送。嵌入式调用方可给 `cycle.run(inbox_writer=...)` 传写稿器；它只能补现有空白 inbox 行，不能新增动作。
 - `budget-sec` 必须小于调度间隔；当前默认 3000 秒，给下一小时波次留 10 分钟。锁冲突返回 `wave_already_running` 时直接记“跳过，不重试”，不得再开一波。预算耗尽记 `wave_budget`，未执行行保留队列。

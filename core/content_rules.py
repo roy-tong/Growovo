@@ -35,6 +35,7 @@ DEFAULTS: Dict[str, Any] = {
         "require_context": True,
         "artifact_min_per_wave": 3,
         "artifact_min_ratio": 0.1,
+        "reject_generic": False,
     },
     "focus": {
         "min_share": 0.5,
@@ -58,6 +59,30 @@ BARE_HOSTS = {"github.com", "www.github.com", "x.com", "twitter.com"}
 ARTIFACT_MENTIONS = re.compile(r"\b(askovo|growovo|verovo|roy-tong)\b", re.IGNORECASE)
 
 REPLY_CONTEXT_FIELDS = ("their_text", "context", "reply_text", "source_text")
+
+# 2026-11-29 通知回读：回复被真实用户点名为 "worst bot reply" 的写法，
+# 都是短句附和（Exactly / Great point / Agreed）且没有新信息。带数字、
+# 带追问或带工件的回复不按模板处理；附和后面还有一句实质内容的也不拦。
+GENERIC_OPENERS = re.compile(
+    r"^(great (post|point|thread|take|insight)|exactly|agreed|spot on|well said|"
+    r"couldn'?t agree more|so true|100%|this is a great catch|love this|"
+    r"说得好|说得太对|同意|太对了|完全同意|赞同)", re.I)
+
+
+def generic_agreement(text: str) -> bool:
+    """短句附和且没有进一步内容：返回 True。"""
+    cleaned = " ".join(str(text or "").split())
+    match = GENERIC_OPENERS.match(cleaned)
+    if not cleaned or not match:
+        return False
+    substantive = (bool(re.search(r"\d", cleaned)) or "?" in cleaned or "？" in cleaned
+                   or bool(artifact_links(cleaned)) or mentions_artifact(cleaned))
+    if substantive:
+        return False
+    rest = cleaned[match.end():].strip()
+    words = [word for word in re.split(r"\s+", rest) if word]
+    has_cjk = bool(re.search(r"[\u4e00-\u9fff]", rest))
+    return len(words) < 8 and (not has_cjk or len(rest) < 12)
 
 
 def config(policy: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -171,6 +196,9 @@ def check_row(row: Dict[str, Any], policy: Optional[Dict[str, Any]] = None) -> s
         has_context = any(str(row.get(name) or "").strip() for name in REPLY_CONTEXT_FIELDS)
         if not has_context:
             return "reply_context_missing"
+
+    if action == "reply" and cfg["reply"].get("reject_generic") and generic_agreement(text):
+        return "reply_generic_agreement"
     return ""
 
 
@@ -185,6 +213,7 @@ def summarize(rows: Iterable[Dict[str, Any]], policy: Optional[Dict[str, Any]] =
     posts = [r for r in rows if str(r.get("channel") or "") == "x"
              and str(r.get("action") or "") == "publish"]
     reply_artifacts = [r for r in replies if artifact_links(r.get("text") or "")]
+    reply_generic = [r for r in replies if generic_agreement(r.get("text") or "")]
     post_artifacts = [r for r in posts if publish_has_artifact(r.get("text") or "")]
     focused = [r for r in replies if in_focus(r, focus)]
 
@@ -204,6 +233,8 @@ def summarize(rows: Iterable[Dict[str, Any]], policy: Optional[Dict[str, Any]] =
         "reply_artifact_share": round(share, 2),
         "reply_artifact_floor": ratio_floor if reply_total else reply_floor,
         "reply_artifact_floor_met": bool(reply_total and len(reply_artifacts) >= ratio_floor),
+        "reply_generic": len(reply_generic),
+        "reply_generic_share": round(len(reply_generic) / reply_total, 2) if reply_total else 0.0,
         "x_publish_total": len(posts),
         "x_publish_with_artifact": len(post_artifacts),
         "x_publish_artifact_floor": post_floor,
@@ -239,10 +270,11 @@ def render(summary: Dict[str, Any]) -> str:
     if not summary.get("actions"):
         return "内容规则：本波没有排程动作"
     return ("内容规则：回复带工件 %d/%d（下限 %d）｜X 原创带工件 %d/%d（下限 %d）"
-            "｜集中目标回复 %d/%d（下限 %.0f%%）" % (
+            "｜集中目标回复 %d/%d（下限 %.0f%%）｜模板附和 %d" % (
                 summary.get("reply_with_artifact", 0), summary.get("reply_total", 0),
                 summary.get("reply_artifact_floor", 0),
                 summary.get("x_publish_with_artifact", 0), summary.get("x_publish_total", 0),
                 summary.get("x_publish_artifact_floor", 0),
                 summary.get("focus_hit", 0), summary.get("focus_actions", 0),
-                100 * float(summary.get("focus_floor") or 0)))
+                100 * float(summary.get("focus_floor") or 0),
+                summary.get("reply_generic", 0)))

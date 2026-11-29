@@ -689,7 +689,8 @@ class GrowRunV2:
                 if not handle:
                     raise GrowError("没有配置读数账号 handle（launch 时加 --handle）")
                 from channels.x import read_stats
-                stats = read_stats.read(handle, Path(data_dir) / "shots" / "x-stats")
+                stats = read_stats.read(handle, Path(data_dir) / "shots" / "x-stats",
+                                        data_dir=Path(data_dir))
                 result["followers"] = stats.get("followers")
                 result["impressions"] = stats.get("impressions_yesterday")
                 result["source"] = stats.get("saved", "")

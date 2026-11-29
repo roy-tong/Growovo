@@ -250,6 +250,17 @@ def status(data_dir, config_path, *, now=None) -> Dict[str, Any]:
         counts[row["status"]] = counts.get(row["status"], 0) + 1
         projected = {key: value for key, value in row.items() if key != "state"}
         stored = row.get("state") or {}
+        start = dt.datetime.fromisoformat(str(row["at"]).replace("Z", "+00:00"))
+        end = start + dt.timedelta(seconds=int(
+            row.get("expire_after_sec", row.get("budget_sec", 3000))))
+        current = _now(now)
+        projected["execution_window"] = {
+            "start": start.isoformat(), "end": end.isoformat(),
+            "expired": current >= end,
+            "starts_in_sec": int((start - current).total_seconds()),
+        }
+        projected["approval"] = scheduled_scope.approval_state(data_dir, config_path, row)
+        projected["requires_reapproval"] = projected["approval"]["status"] != "valid"
         approval_valid = (stored.get("reason") == "wave_approval_required"
                           and scheduled_scope.has_approval(data_dir, config_path, row))
         projected["recovery"] = schedule_recovery.decide(

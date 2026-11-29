@@ -168,6 +168,28 @@ def channel_gap(policy: Dict[str, Any], channel: str) -> int:
     return max(gaps) if gaps else 60
 
 
+def channel_floor(policy: Dict[str, Any], channel: str) -> int:
+    """渠道内任意两条动作之间的最低间隔，取该渠道各动作 min_gap_sec 的最小值。
+
+    动作各按自己的间隔排之后，仍需要一条渠道底线，避免原创和回帖贴着发。
+    """
+    rows = (policy.get("platforms") or {}).get(channel) or {}
+    gaps = [int((row or {}).get("min_gap_sec") or 0) for row in rows.values()
+            if isinstance(row, dict) and int((row or {}).get("min_gap_sec") or 0) > 0]
+    return min(gaps) if gaps else 0
+
+
+def action_gap(policy: Dict[str, Any], channel: str, action: str) -> int:
+    """动作级间隔：按该动作自己的 min_gap_sec 排，缺省回落到渠道级。
+
+    取渠道最大值会让 X 的回帖继承原创的 300 秒，一小时只剩 12 条，与策略声明的
+    「原创 12/时、回帖 30/时」冲突。动作自己的 min_gap_sec 已经是实测后的保守值。
+    """
+    spec = action_spec(policy, channel, action) or {}
+    gap = int(spec.get("min_gap_sec") or 0)
+    return gap if gap > 0 else channel_gap(policy, channel)
+
+
 def duration_stats(data_dir) -> Dict[str, Dict[str, Any]]:
     """从统一操作日志读取实测耗时；按 channel/action 做 EMA，坏读数不参与。"""
     from .operations_log import OperationsLog
@@ -255,7 +277,8 @@ def choose_next(rows: List[Dict[str, Any]], policy: Dict[str, Any], *, now: _dt.
         row = _normalize(raw)
         channel = row["channel"]
         previous = float(last_channel.get(channel) or 0.0)
-        channel_ready = previous + channel_gap(policy, channel) if previous else 0.0
+        channel_ready = (previous + action_gap(policy, channel, row["action"])
+                         if previous else 0.0)
         global_ready = float(last_any) + global_gap if last_any else 0.0
         ready = max(channel_ready, global_ready)
         blocked = bool(max_consec and channel == last_channel_name
@@ -586,10 +609,12 @@ def plan(queue: List[Dict[str, Any]], policy: Dict[str, Any], *, ledger: Ledger,
     seen: set = set()
     last_at: Dict[str, float] = {}
     last_any = 0.0
+    last_action_at: Dict[str, float] = {}
     for key, when in (used.get("last") or {}).items():
         channel = key.split("/")[0]
         stamp = when.timestamp()
         last_at[channel] = max(last_at.get(channel, 0.0), stamp)
+        last_action_at[key] = max(last_action_at.get(key, 0.0), stamp)
         last_any = max(last_any, stamp)
     global_gap = int((policy.get("interleave") or {}).get("min_gap_sec") or 0)
     max_consec, rotation_gap = interleave_rules(policy)
@@ -772,8 +797,11 @@ def plan(queue: List[Dict[str, Any]], policy: Dict[str, Any], *, ledger: Ledger,
             streak = 0
         blocked = bool(max_consec and row["channel"] == streak_channel
                        and streak >= max_consec)
-        gap = channel_gap(policy, row["channel"])
-        earliest = max(now.timestamp(), last_at.get(row["channel"], 0.0) + gap)
+        gap = action_gap(policy, row["channel"], row["action"])
+        # 间隔按动作类型各自计时：原创与回帖互不占对方的间隔，只受全局 min_gap 约束。
+        floor = channel_floor(policy, row["channel"])
+        earliest = max(now.timestamp(), last_action_at.get(lookup, 0.0) + gap,
+                       last_at.get(row["channel"], 0.0) + floor)
         if global_gap:
             earliest = max(earliest, last_any + global_gap)
         if blocked:
@@ -791,7 +819,8 @@ def plan(queue: List[Dict[str, Any]], policy: Dict[str, Any], *, ledger: Ledger,
                               rotation_break=blocked,
                               quota_key=lookup))
         effective_policy.allow(row)
-        last_at[row["channel"]] = earliest
+        last_at[row["channel"]] = max(last_at.get(row["channel"], 0.0), earliest)
+        last_action_at[lookup] = earliest
         last_any = earliest
         if row["channel"] == streak_channel:
             streak = 1 if blocked else streak + 1

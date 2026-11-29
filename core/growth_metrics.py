@@ -33,7 +33,8 @@ def collect_metrics(data_dir, repos, x_handle, phase="baseline"):
     metrics["github_stars"] = sum(totals) if all(isinstance(value, int) for value in totals) else None
     if x_handle:
         stats = read_stats.read(
-            x_handle, directory / "x", data_dir=data_dir, log=lambda *_: None)
+            x_handle, directory / "x", data_dir=data_dir, log=lambda *_: None,
+            max_age_sec=6 * 3600)
         metrics["x_followers"] = stats.get("followers") if isinstance(stats.get("followers"), int) else None
         if isinstance(stats.get("impressions_yesterday"), int):
             metrics["x_impressions"] = stats["impressions_yesterday"]
