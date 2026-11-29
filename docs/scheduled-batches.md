@@ -1,6 +1,6 @@
 # 定时小批次的配置与恢复
 
-适用于 1.0.0 的 `mkt cycle`。定时 wave 使用具名账号和专用队列。已停止的旧计划保留作只读查账。旧的无作用域定时脚本迁移到 jobs-tick 后才具备下面的保证。
+适用于包含 readiness 补丁的 Growovo 工作树；1.0.2 安装版尚未包含本节新增命令。定时 wave 使用具名账号和专用队列。已停止的旧计划保留作只读查账。旧的无作用域定时脚本迁移到 jobs-tick 后才具备下面的保证。
 
 ```json
 {
@@ -36,6 +36,55 @@ mkt --workspace "$WORKSPACE" cycle notifications
 `jobs-serve` 由安装后的 Growovo 进程持续等待和执行作业，不需要 Kimi 或其他聊天 Agent 在线；`--once` 用于外部调度器和离线验收。它的 `operations` 分别报告调度器自身 token 为 0、其他环节 token 未测量和实际耗时，不把局部成本当成整批成本。
 
 源码稳定性使用一条主门：**已签署 wave 只认审批记录里的源码指纹**，因为审批同时冻结了该波队列、账号、窗口和构建；不再读取按日期固定的 `night-source-YYYY-MM-DD`。未签署的普通执行仍使用当天基线，防止同夜源码漂移。两种情况只要当前源码与各自应认的指纹不一致，都返回 `source_version_changed`。这避免同一天发布新版本后，上午留下的日期基线误拦下午已签署波次。
+
+### 启动前 readiness 与状态合同
+
+任何定时任务在创建 cron、报告“已启动”或请求审批前，先运行：
+
+```bash
+mkt cycle readiness --file jobs.json --job-id <job> --now <带时区时间>
+mkt cycle readiness --queue <queue.json> --wave <wave> --now <带时区时间>
+mkt cycle readiness --file jobs.json --job-id <job> --save
+mkt cycle launch --file jobs.json --job-id <job> --now <带时区时间>
+mkt cycle launch --file jobs.json --job-id <job> --save
+```
+
+`readiness` 只读，不批准、不写队列、不初始化源码基线、不发送。输出与退出码固定为：
+
+| phase | 含义 | 允许的下一步 |
+| --- | --- | --- |
+| `BLOCKED` | 源码基线、作业窗口、账号、供给或预览失败 | 修对应阻断；不能称已启动 |
+| `READY_FOR_OWNER_APPROVAL` | 预览有可执行量，但作业未签署 | Owner 复核后 `jobs-approve` |
+| `READY_TO_RUN` | 已签署且仍有可执行量 | 按到期时间运行同一 job id |
+| `READY_FOR_CANARY` | 未签署队列可做单条试探 | 先做 canary，不等同整波完成 |
+
+输出的 `claim.can_claim_started` 始终为 `false`，原因固定为 `requires_first_committed_receipt`。只有账本出现本波第一条 `committed` 且回执可核对后，才能对外说“任务已启动”。`scheduled`、`approved`、`dry-run`、`ready` 都不是运行证据。
+
+`mkt cycle launch` 在同一份只读投影中合并 readiness、审批、窗口、账本回执和结果分层：
+
+- `launch.state`：`AWAITING_APPROVAL / READY_TO_RUN / RUNNING / PARTIAL / COMPLETED / EXPIRED / FAILED / UNKNOWN`。
+- `layers.artifact`：readiness hash 与证据路径。
+- `layers.approval`：审批状态、审批人。
+- `layers.execution`：计划量、各终态计数、首条 committed 时间；`claim_started` 只由 committed 回执驱动。
+- `layers.business`、`layers.adoption`：未测量和外部采用保持未知，不由发送量推断。
+- `release_compatibility`：逐个作业报告 `PASS` 或 `NEEDS_REAPPROVAL`，同时列出构建、源码指纹和过期窗口。发版后旧作业即使仍显示 pending，也不能绕过重新审批。
+
+`--save` 会把 readiness 或 launch 投影写入 `data/state/readiness/`、`data/state/launch/`，用内容 SHA-256 命名；它只写证据，不审批、不发送。job 卡和 `jobs-status` 同时提供 `execution_window`、`approval`、`requires_reapproval`，不需要再靠会话记忆判断。
+
+未签署日基线发生版本变化时，优先新建并签署绑定当前构建的作业。若 Owner 明确要求继续同一天的未签署执行，先只读查看：
+
+```bash
+mkt cycle baseline-status --night 2026-11-29
+```
+
+再由具名 Owner 以精确当前指纹轮换，保留旧指纹和轮换历史：
+
+```bash
+mkt cycle baseline-rotate --night 2026-11-29 --by <Owner> \
+  --reason "<发布版本与原因>" --expected-current <current-sha256>
+```
+
+定时 agent 不得自行调用 `baseline-rotate`。已过期作业即使还没签署也必须报 `JOB_WINDOW_EXPIRED`，不能显示成待审批。
 
 预检只读。它按账号、当前队列、已知停止记录、窗口、间隔和已有账本列出每个作业的可排量、缺口、准备负责人及截止时间。未来入站、外部配额变化和平台最终回执需要在当波重新观察。负责人复核队列和接单量后执行 jobs-approve，命令会冻结当前程序、作业窗口、账号与各队列项的正文摘要。Python 解释器、已安装的第三方依赖和宿主浏览器沿用部署环境。定时器按到期时刻调用独立 job-id，写前读取实时停止、身份及额度。正常的队列消费可跨进程恢复。包含 GitHub 动作的批次在批准前检查实际 gh 可执行文件，不把缺命令留到发送时。
 

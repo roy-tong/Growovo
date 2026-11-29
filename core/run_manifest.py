@@ -114,19 +114,78 @@ class SourceVersionChanged(RuntimeError):
         self.actual = actual
 
 
-def assert_source_stable(data_dir, *, night, source_dir):
-    from .storage import AtomicJSONStore, atomic_write_text
+def _source_baseline_path(data_dir, night):
+    from .storage import AtomicJSONStore
     data_dir = Path(data_dir)
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(night or "")):
         raise ValueError("night 格式不正确")
+    return data_dir / "state" / ("night-source-%s.json" % night), AtomicJSONStore
+
+
+def source_baseline_status(data_dir, *, night, source_dir):
+    """Read the source epoch without creating or changing it."""
+    from .storage import StorageError
+    path, store = _source_baseline_path(data_dir, night)
     current = source_fingerprint(source_dir)["sha256"]
-    path = data_dir / "state" / ("night-source-%s.json" % night)
-    if path.is_file():
-        expected = AtomicJSONStore(path).load().get("source_sha256")
-        if expected != current:
-            raise SourceVersionChanged(expected, current)
-    else:
+    if not path.is_file():
+        return {"schema_version": "growovo.source-baseline/1", "night": night,
+                "status": "not_initialized", "source_sha256": current,
+                "baseline_sha256": None, "history": [], "path": str(path)}
+    try:
+        record = store(path).load()
+    except (OSError, StorageError, ValueError) as exc:
+        return {"schema_version": "growovo.source-baseline/1", "night": night,
+                "status": "invalid", "source_sha256": current,
+                "baseline_sha256": None, "history": [], "path": str(path),
+                "error": str(exc)[:300]}
+    baseline = str(record.get("source_sha256") or "") or None
+    return {"schema_version": "growovo.source-baseline/1", "night": night,
+            "status": "current" if baseline == current else "changed",
+            "source_sha256": current, "baseline_sha256": baseline,
+            "history": list(record.get("history") or []), "path": str(path)}
+
+
+def assert_source_stable(data_dir, *, night, source_dir):
+    from .storage import atomic_write_text
+    status = source_baseline_status(data_dir, night=night, source_dir=source_dir)
+    if status["status"] in {"changed", "invalid"}:
+        raise SourceVersionChanged(status["baseline_sha256"] or "invalid-baseline",
+                                   status["source_sha256"])
+    if status["status"] == "not_initialized":
+        path = Path(status["path"])
         path.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(path, json.dumps({"night": night, "source_sha256": current},
-                                          ensure_ascii=False, sort_keys=True))
-    return current
+        atomic_write_text(path, json.dumps({
+            "schema_version": "growovo.source-baseline/1", "night": night,
+            "source_sha256": status["source_sha256"], "history": [],
+        }, ensure_ascii=False, sort_keys=True))
+    return status["source_sha256"]
+
+
+def rotate_source_baseline(data_dir, *, night, source_dir, by, reason, expected_current):
+    """Owner-attested baseline rotation; never called by a scheduled agent."""
+    from .storage import atomic_write_text
+    operator = str(by or "").strip()
+    detail = str(reason or "").strip()
+    expected = str(expected_current or "").strip()
+    if not operator or not detail:
+        raise ValueError("source baseline rotation requires by and reason")
+    status = source_baseline_status(data_dir, night=night, source_dir=source_dir)
+    if status["status"] == "not_initialized":
+        raise ValueError("source_baseline_not_initialized")
+    current = status["source_sha256"]
+    if expected != current:
+        raise ValueError("expected_current does not match the current source fingerprint")
+    now = dt.datetime.now().astimezone().isoformat(timespec="seconds")
+    history = list(status.get("history") or [])
+    history.append({"previous_source_sha256": status["baseline_sha256"],
+                    "source_sha256": current, "by": operator, "reason": detail,
+                    "rotated_at": now})
+    atomic_write_text(Path(status["path"]), json.dumps({
+        "schema_version": "growovo.source-baseline/1", "night": night,
+        "source_sha256": current, "history": history,
+    }, ensure_ascii=False, sort_keys=True))
+    return {"schema_version": "growovo.source-baseline/1", "action": "rotated",
+            "night": night, "source_sha256": current,
+            "previous_source_sha256": status["baseline_sha256"],
+            "by": operator, "reason": detail, "history": history,
+            "path": status["path"]}

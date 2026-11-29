@@ -388,20 +388,42 @@ def pinned_build(data, config):
     return None
 
 def has_approval(data, config, job):
+    return approval_state(data, config, job)["status"] == "valid"
+
+
+def approval_state(data, config, job):
+    """Readable approval/build state; never approves or mutates."""
+    base = {"id": str(job.get("id") or ""), "status": "missing", "approved_by": None,
+            "approved_at": None, "start": None, "end": None, "build": None,
+            "source_sha256": None, "current_source_sha256": None, "queue": None}
     try:
-        path = _queue(config, job)
         approval_path = _record(data, config)
         if not approval_path.is_file():
-            return False
+            return base
+        path = _queue(config, job)
         record = json.loads(approval_path.read_text())
         scope = record.get("jobs", {}).get(job.get("id")) or {}
-        return bool(scope and scope.get("job") == digest(job_spec(job))
-                    and scope.get("queue") == str(path)
-                    and record.get("workspace") == str(Path(data).resolve())
-                    and record.get("source") == source_fingerprint(
-                        Path(__file__).resolve().parents[1])["sha256"])
+        if not scope:
+            return dict(base, status="missing")
+        current_source = source_fingerprint(Path(__file__).resolve().parents[1])["sha256"]
+        base.update(approved_by=record.get("by"), approved_at=record.get("approved_at"),
+                    start=scope.get("start"), end=scope.get("end"),
+                    build=record.get("build"), source_sha256=record.get("source"),
+                    current_source_sha256=current_source, queue=str(path))
+        if record.get("workspace") != str(Path(data).resolve()):
+            return dict(base, status="workspace_changed")
+        if scope.get("job") != digest(job_spec(job)):
+            return dict(base, status="job_changed")
+        if scope.get("queue") != str(path):
+            return dict(base, status="queue_changed")
+        if record.get("source") != current_source:
+            return dict(base, status="source_changed")
+        build = str(record.get("build") or "")
+        if not build or not (Path(data) / "state" / "scheduled-builds" / build).is_dir():
+            return dict(base, status="build_missing")
+        return dict(base, status="valid")
     except (OSError, ValueError, KeyError, json.JSONDecodeError):
-        return False
+        return dict(base, status="invalid")
 
 
 def schedule_issue(data, config, settings):

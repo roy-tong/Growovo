@@ -226,6 +226,28 @@ class PlanTest(unittest.TestCase):
                          {"target_required", "text_empty", "unsupported",
                           "channel_not_allowed"})
 
+    def test_each_action_uses_its_own_min_gap(self):
+        """X 原创 300 秒、回帖 120 秒必须各按自己的间隔排，不能取渠道最大值。
+
+        取 max 时一小时只剩 12 条，与策略声明的「原创 12/时、回帖 30/时」冲突，
+        夜间 480 条的计划永远排不满。
+        """
+        policy = json.loads(json.dumps(cycle.DEFAULT_POLICY))
+        policy["platforms"]["x"]["publish"]["min_gap_sec"] = 300
+        policy["platforms"]["x"]["reply"]["min_gap_sec"] = 120
+        rows = [row("x", "publish", text="post %d" % i) for i in range(10)]
+        rows += [row("x", "reply", "https://x.com/a/status/%d" % i, actor="u%d" % i)
+                 for i in range(14)]
+        got = self.plan(rows, policy=policy, budget_sec=3400)
+        self.assertEqual(got["skipped"], [])
+        self.assertEqual(len(got["scheduled"]), len(rows))
+        delays = [r["delay_sec"] for r in got["scheduled"]]
+        self.assertLessEqual(max(delays), 3400)
+        reply_delays = [r["delay_sec"] for r in got["scheduled"] if r["action"] == "reply"]
+        publish_delays = [r["delay_sec"] for r in got["scheduled"] if r["action"] == "publish"]
+        self.assertTrue(all(b - a >= 300 for a, b in zip(publish_delays, publish_delays[1:])))
+        self.assertTrue(all(b - a >= 120 for a, b in zip(reply_delays, reply_delays[1:])))
+
     def test_wave_budget_rejects_late_rows(self):
         rows = [row("x", "reply", "https://x.com/a/status/%d" % i, actor="u%d" % i)
                 for i in range(3)]

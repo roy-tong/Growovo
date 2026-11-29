@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.1.0 — 2026-11-29
+
+### Added
+
+- `mkt x interactions` reads the managed X notifications page for new follows, replies and likes, dedupes across scrolls and saves a snapshot. `content_rules.reject_generic` rejects short agreement-only replies that a real user called out as a bot reply.
+- `mkt cycle readiness` performs a read-only launch check for queues and signed jobs. It reports blockers and four explicit phases, blocks expired job windows, and never lets a preview or approval claim that execution has started.
+- `mkt cycle baseline-status` and owner-attested `baseline-rotate` expose and rotate the unsigned day source baseline while retaining previous fingerprints and the reason in history.
+- `mkt cycle launch` projects artifact, approval, execution, business and adoption layers, including per-job ledger counts, first committed timestamp, execution windows, build/source reapproval state and an optional SHA-256-addressed projection. `readiness --save` stores the same evidence without approving or sending.
+- Job cards now expose `execution_window`, detailed `approval` state and `requires_reapproval`, so release-time build changes and expired windows are visible without reading internal state files.
+
+### Fixed
+
+- Release-time source changes now have an explicit recovery path instead of a dead `source_version_changed` loop. Scheduled jobs remain tied to their approved build; an unsigned baseline cannot be changed by a cron agent or readiness command.
+- X stats reads resolve protected-account suppression from the workspace data root instead of the snapshot directory, stop after the profile page when the account has fewer than 50 followers, reuse a recent snapshot instead of re-navigating, and take a non-blocking per-session lock so concurrent readers never fight over one managed tab. Author enrichment and tweet-text reads apply the same protection guard.
+
+### Verification
+
+- 2829 offline tests and the zero-network demo pass. Readiness and launch tests cover stale, missing and malformed baselines, expired jobs, owner approval state, read-only CLI behavior, evidence hashes, release reapproval, five-layer projections and per-campaign ledger isolation. No real account send is performed.
+- X stats regression tests cover protected-profile stop, sub-50 single-page reads, snapshot cache hits, concurrent-read locks and enrichment/tweet guards.
+
 ## 1.0.2 — 2026-11-28
 
 ### Added

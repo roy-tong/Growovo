@@ -2104,7 +2104,8 @@ def cmd_grow(args):
                                if r.get("metric") == "x_followers"), "")
                 if not handle:
                     raise RuntimeError("启动预检需要 --handle <X账号>（或加 --skip-probe 只建计划）")
-                stats = read_stats.read(handle, DATA / "shots" / "x-stats", log=lambda *a, **k: None)
+                stats = read_stats.read(handle, DATA / "shots" / "x-stats",
+                                        log=lambda *a, **k: None, data_dir=DATA)
                 return {"followers": stats.get("followers"),
                         "impressions": stats.get("impressions_yesterday")}
         try:
@@ -3496,6 +3497,53 @@ def cmd_cycle(args):
         got = business_observations.import_observation(
             DATA, _load_structured(args.file), night=str(args.night or ""),
             phase=str(args.phase or ""), by=str(args.by or ""), apply=bool(args.apply))
+        _emit(got)
+        return 0
+
+    if args.action == "readiness":
+        from core import cycle_readiness
+        got = cycle_readiness.assess(
+            DATA, queue_path=getattr(args, "queue", "") or None,
+            jobs_file=getattr(args, "file", "") or None,
+            job_id=str(getattr(args, "job_id", "") or ""),
+            wave=str(getattr(args, "wave", "") or ""), now=_when(),
+            budget_sec=int(getattr(args, "budget_sec", 3000) or 3000),
+            max_actions=int(getattr(args, "max_actions", 0) or 0))
+        if getattr(args, "save", False):
+            evidence = cycle_readiness.save_report(DATA, got, now=_when())
+            got = dict(got, evidence=evidence, sha256=evidence["sha256"],
+                       path=evidence["path"], writes=1, read_only=False,
+                       execution_read_only=True)
+        _emit(got)
+        return 0 if got.get("ok") else 2
+
+    if args.action == "launch":
+        from core import launch_control
+        try:
+            got = launch_control.assess(
+                DATA, jobs_file=args.file, job_id=str(args.job_id or ""),
+                now=_when(), save=bool(args.save))
+        except (OSError, ValueError, RuntimeError) as exc:
+            _emit({"ok": False, "reason": str(exc), "writes": 0, "sends": 0})
+            return 2
+        _emit(got)
+        return 0 if got["launch"]["state"] in {
+            "READY_TO_RUN", "RUNNING", "PARTIAL", "COMPLETED"} else 2
+
+    if args.action in ("baseline-status", "baseline-rotate"):
+        from core import run_manifest
+        try:
+            if args.action == "baseline-status":
+                got = run_manifest.source_baseline_status(
+                    DATA, night=args.night, source_dir=Path(__file__).resolve().parent)
+                _emit(got)
+                return 0
+            got = run_manifest.rotate_source_baseline(
+                DATA, night=args.night, source_dir=Path(__file__).resolve().parent,
+                by=args.by, reason=args.reason, expected_current=args.expected_current)
+        except (ValueError, OSError) as exc:
+            _emit({"ok": False, "reason": str(exc)})
+            return 2
         _emit(got)
         return 0
 
@@ -5091,9 +5139,23 @@ def _x_legacy_endpoint(args):
 
 
 def cmd_x(args):
+    if args.action == "interactions":
+        from channels.x import read_notifications
+        got = read_notifications.read(DATA / "shots" / "x-interactions",
+                                      data_dir=DATA, log=print)
+        counts = got.get("counts") or {}
+        print("X 互动（UNVERIFIED：通知页下界）")
+        print("  新关注：%s｜回复：%s｜点赞：%s" % (
+            counts.get("follows", 0), counts.get("replies", 0), counts.get("likes", 0)))
+        if got.get("handles", {}).get("replies"):
+            print("  回复者：%s" % "、".join("@" + h for h in got["handles"]["replies"][:12]))
+        print("  证据：%s" % got.get("saved", ""))
+        return 0
+
     if args.action == "stats":
         from channels.x import read_stats
-        stats = read_stats.read(args.handle or "", DATA / "shots" / "x-stats", log=print)
+        stats = read_stats.read(args.handle or "", DATA / "shots" / "x-stats",
+                                log=print, data_dir=DATA)
         print(f"读数（UNVERIFIED，首周请人工对数）：@{stats['handle']}")
         print(f"  粉丝：{stats['followers'] if stats['followers'] is not None else '取不到'}"
               f"｜昨日曝光：{stats['impressions_yesterday'] if stats['impressions_yesterday'] is not None else '取不到'}")
@@ -6399,6 +6461,27 @@ def build_parser():
     a.add_argument("--phase", required=True, choices=["baseline", "final"])
     a.add_argument("--by", required=True)
     a.add_argument("--apply", action="store_true")
+    a = cysub.add_parser("readiness", help="只读判断待审批、可执行或阻断；不批准不发送")
+    a.add_argument("--queue", default="", help="队列文件；不填用工作区默认队列")
+    a.add_argument("--file", default="", help="作业配置 JSON；提供时按作业预览")
+    a.add_argument("--job-id", default="", help="只评估指定作业")
+    a.add_argument("--wave", default="", help="队列预览的波次标签")
+    a.add_argument("--now", default="", help="模拟当前时间，ISO 格式")
+    a.add_argument("--budget-sec", type=int, default=3000)
+    a.add_argument("--max-actions", type=int, default=0)
+    a.add_argument("--save", action="store_true", help="保存不可变 readiness 报告和 hash；仍不审批、不发送")
+    a = cysub.add_parser("launch", help="统一投影 readiness、审批、回执和四层结果；不发送")
+    a.add_argument("--file", required=True, help="作业配置 JSON")
+    a.add_argument("--job-id", default="", help="只查看指定作业")
+    a.add_argument("--now", default="", help="模拟当前时间，ISO 格式")
+    a.add_argument("--save", action="store_true", help="保存本次 readiness 证据")
+    a = cysub.add_parser("baseline-status", help="只读查看当天未签署源码基线")
+    a.add_argument("--night", required=True, help="夜间起始日 YYYY-MM-DD")
+    a = cysub.add_parser("baseline-rotate", help="Owner 具名轮换未签署源码基线；不启动任务")
+    a.add_argument("--night", required=True, help="夜间起始日 YYYY-MM-DD")
+    a.add_argument("--by", required=True)
+    a.add_argument("--reason", required=True)
+    a.add_argument("--expected-current", required=True, help="精确的当前源码指纹")
     a = cysub.add_parser("jobs-preview", help="按当前账本和账号额度推演逐波缺口")
     a.add_argument("--file", required=True)
     a = cysub.add_parser("jobs-approve", help="绑定指定波次的队列内容、账号、窗口和当前构建")
@@ -7441,7 +7524,7 @@ def build_parser():
     sp.set_defaults(fn=cmd_billing)
 
     sp = sub.add_parser("x", help="X 渠道（默认 browser-attach；legacy CDP 显式开启）")
-    sp.add_argument("action", choices=["publish", "reply", "message", "engage", "search", "inbox", "stats"])
+    sp.add_argument("action", choices=["publish", "reply", "message", "engage", "search", "inbox", "stats", "interactions"])
     sp.add_argument("extra", nargs="*", help="透传 vendor 参数（如搜索词、@handle、tweet url）")
     sp.add_argument("--file", help="publish 内容文件（默认 thread.json）")
     sp.add_argument("--thread", action="store_true")

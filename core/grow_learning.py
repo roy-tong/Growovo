@@ -75,9 +75,15 @@ def read_post_metrics(url: str, *, cdp_url: Optional[str] = None,
                       log=print, evidence_dir=None) -> Dict[str, Any]:
     """打开自己的帖子页读公开指标。只读；失败返回 note。"""
     from . import x_read_bridge
+    from .protected_content import handle_for_target, is_target_suppressed
+    data_root = data_dir or Path("data")
+    handle = handle_for_target(url)
+    if handle and is_target_suppressed(data_root, handle):
+        return {"url": url, "note": "protected_account：已永久跳过，不再访问",
+                "skipped": "protected_account"}
     if x_read_bridge.legacy_enabled():
         return _read_post_metrics_cdp(url, cdp_url=cdp_url, log=log, evidence_dir=evidence_dir)
-    attach, tab = x_read_bridge.open_x(data_dir or Path("data"), url)
+    attach, tab = x_read_bridge.open_x(data_root, url)
     x_read_bridge.navigate(tab, url)
     x_read_bridge.assert_ready(attach, tab)
     rows = x_read_bridge.read_articles(attach, tab)

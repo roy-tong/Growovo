@@ -544,11 +544,17 @@ def enrich_account(handle: str, *, cdp_url: Optional[str] = None,
                    sleep_seconds: float = 2.0, log=print) -> Dict[str, Any]:
     """打开作者主页读 bio/粉丝/近期帖子。只读，失败返回 note 不抛。"""
     from . import x_read_bridge
+    from .protected_content import is_target_suppressed
+    data_root = Path(data_dir) if data_dir else Path("data")
+    if is_target_suppressed(data_root, handle):
+        return {"handle": str(handle or "").lstrip("@"), "bio": "",
+                "followers": None, "raw_excerpt": "",
+                "skipped": "protected_account"}
     if x_read_bridge.legacy_enabled():
         return _enrich_account_cdp(handle, cdp_url=cdp_url,
                                    sleep_seconds=sleep_seconds, log=log)
     from channels.x import read_stats
-    attach, tab = x_read_bridge.open_x(data_dir or Path("data"), f"https://x.com/{handle}")
+    attach, tab = x_read_bridge.open_x(data_root, f"https://x.com/{handle}")
     x_read_bridge.navigate(tab, f"https://x.com/{handle}")
     x_read_bridge.assert_ready(attach, tab)
     text = x_read_bridge.read_page_text(attach, tab)

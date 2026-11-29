@@ -133,3 +133,29 @@ class ContentRuleTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GenericReplyTest(unittest.TestCase):
+    """2026-11-29：短句附和被真实用户点名为 bot reply，规则层要能拒绝。"""
+
+    def test_short_agreement_is_generic(self):
+        self.assertTrue(content_rules.generic_agreement("Great point! Totally agree."))
+        self.assertTrue(content_rules.generic_agreement("Exactly."))
+        self.assertFalse(content_rules.generic_agreement("The retry cap is 3."))
+
+    def test_reply_with_substance_is_not_generic(self):
+        self.assertFalse(content_rules.generic_agreement(
+            "Exactly — but cap retries at 3 so a flaky tool cannot double the bill."))
+        self.assertFalse(content_rules.generic_agreement(
+            "Great point, how do you separate retries from real traffic?"))
+        self.assertFalse(content_rules.generic_agreement(
+            "Agreed. We mark gaps so the monthly total cannot under-report."))
+
+    def test_gate_rejects_when_enabled(self):
+        policy = {"content_rules": {"reply": {"reject_generic": True}}}
+        self.assertEqual("reply_generic_agreement", content_rules.check_row(
+            row("x", "reply", text="Great post!", context="ctx"), policy))
+        self.assertEqual("", content_rules.check_row(
+            row("x", "reply", text="Agreed. We cap retries at 3 and mark gaps.",
+                context="ctx"), policy))
+

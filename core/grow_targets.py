@@ -294,13 +294,24 @@ def read_tweet_text(url: str, *, cdp_url: Optional[str] = None,
                     log=print) -> str:
     """打开一条推文，读正文（用于 stage 时自动补 target_text）。只读。"""
     from . import x_read_bridge
+    from .protected_content import handle_for_target, is_protected_text, is_target_suppressed, mark_protected
+    data_root = data_dir or Path("data")
+    handle = handle_for_target(url)
+    if handle and is_target_suppressed(data_root, handle):
+        return ""
     if x_read_bridge.legacy_enabled():
         return _read_tweet_text_cdp(url, cdp_url=cdp_url, log=log)
-    attach, tab = x_read_bridge.open_x(data_dir or Path("data"), url)
+    attach, tab = x_read_bridge.open_x(data_root, url)
     x_read_bridge.navigate(tab, url)
     x_read_bridge.assert_ready(attach, tab)
     rows = x_read_bridge.read_articles(attach, tab)
     if not rows:
+        # 空文章列表不等于页面加载失败：受保护账号会显示文案而不是推文，
+        # 识别到就写入永久抑制，避免下一次再打开同一个目标。
+        text = x_read_bridge.read_page_text(attach, tab, max_chars=3000)
+        if is_protected_text(text) and handle:
+            mark_protected(data_root, handle,
+                           evidence="x.com/%s 推文页显示受保护文案" % handle)
         return ""
     return " ".join(str(rows[0].get("text") or "").split())[:500]
 
