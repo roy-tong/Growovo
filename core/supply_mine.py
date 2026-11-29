@@ -10,10 +10,12 @@
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import re
 import time
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 from urllib.parse import quote
 
@@ -295,6 +297,75 @@ def x_rows(posts: Sequence[Dict[str, Any]], query: str) -> List[Dict[str, Any]]:
     return rows
 
 
+def wave_lock_held(data_dir) -> bool:
+    """波次是否正在执行：探 `run(go=True)` 全程持有的那把执行锁。
+
+    这里曾经读 `cycle-jobs-state.json` 里 `status in {"running", "started"}`，
+    但那个库不会出现这两种状态：`JobStateMachine.transition()` 只产出终态，
+    `cycle_scheduler` 只在作业结算后才落盘（`state["jobs"][id] = stored`），
+    `"started"` 更是任何地方都不写的字面量。于是这一半永远不触发，而测试用
+    手写 fixture 让它通过。真实信号一直存在：`engagement_cycle.run(go=True)`
+    从进入 `_run` 到结束都持有 `state/engagement-cycle.lock`（同一把锁也用来
+    拒绝第二个并发波次），进程死掉锁自动释放，不需要额外的心跳或清理。
+    """
+    from .engagement_cycle import lock_path  # 延迟导入：避免 supply→cycle 的模块环
+
+    path = lock_path(data_dir)
+    if not path.is_file():
+        return False
+    try:
+        with path.open("rb") as handle:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except OSError:
+                return True  # 有人正持有排他锁：波次在跑
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        return False
+    return False
+
+
+def write_window_active(data_dir, *, now=None, quiet_sec: int = 180) -> Optional[str]:
+    """波次正在写或刚写过 X：返回原因，否则 None。
+
+    挖矿和发送共用同一个受管 X 标签页。2026-11-29 的 480 任务里，挖矿在
+    12:00 波次启动前后把标签页留在搜索页，首波 20 条只完成 5 条、3 条原创
+    全没跑；20:00 波次又因为标签页停在个人页把首条原创写成 unknown。挖矿
+    必须在写窗口之外运行。
+
+    两条判据各有分工：`wave_lock_held` 覆盖"此刻正在写"（波次启动后的头几十秒
+    还没有落账，只有锁知道），`quiet_sec` 内的 X 账本行覆盖"刚写完、标签页还
+    可能停在中途页面上"。
+    """
+    if wave_lock_held(data_dir):
+        return "wave_running"
+    root = Path(data_dir)
+    current = now or datetime.now().astimezone()
+    cutoff = current - timedelta(seconds=max(0, int(quiet_sec)))
+    ledger_path = root / "ledger.jsonl"
+    try:
+        rows = [json.loads(line) for line in
+                ledger_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except (OSError, ValueError):
+        rows = []
+    for row in reversed(rows[-200:]):
+        if str(row.get("channel") or "") != "x":
+            continue
+        try:
+            stamp = datetime.fromisoformat(str(row.get("ts") or ""))
+        except ValueError:
+            continue
+        if stamp.tzinfo is None:
+            stamp = stamp.astimezone()
+        try:
+            if stamp >= cutoff:
+                return "recent_x_write"
+        except TypeError:
+            # 同一调用里 naive 与 aware 混用没有意义；跳过该行而不是抛给挖矿。
+            continue
+    return None
+
+
 def mine_x(data_dir, *, queries: Optional[Sequence[str]] = None,
            limit: int = 12, session: Optional[str] = None, gap: float = 2.0,
            now: Optional[datetime] = None, profile: Optional[Dict[str, Any]] = None,
@@ -315,6 +386,13 @@ def mine_x(data_dir, *, queries: Optional[Sequence[str]] = None,
         identity = str((bridge.observe_identity("x", tab) or {}).get("screen_name") or "")
     except Exception:
         identity = ""
+
+    guard = write_window_active(data_dir, now=now)
+    if guard:
+        # `skipped` 是判决而不是失败：调用点必须能把"按策略等一会儿"和"挖矿失败"
+        # 分开记，否则一次正确的跳过会被写成 blocked / 非零退出码。
+        return {"ok": False, "skipped": True, "reason": "wave_active", "detail": guard,
+                "identity": identity, "tab": tab, "queries": [], "rows": 0}
 
     report: List[Dict[str, Any]] = []
     all_rows: List[Dict[str, Any]] = []
@@ -363,7 +441,16 @@ def mine_x(data_dir, *, queries: Optional[Sequence[str]] = None,
           "topics": [str(t) for t in row.get("tags") or [] if not str(t).startswith("x-")]}
          for row in all_rows],
         source="x-search", now=now, profile=profile)
-    return {"ok": bool(merged.get("ok")), "identity": identity, "tab": tab,
+    # 每轮结束回首页：下一波永远从首页起步，不继承搜索页或个人页状态。
+    # 回落失败必须留在结果里：吞掉它就是那次"首条原创写成 unknown"的原样复发，
+    # 而且下一波会从搜索页起步，没人能看出为什么。
+    try:
+        bridge.route_spa(tab, "https://x.com/home")
+        tab_reset = "ok"
+    except Exception as exc:  # noqa: BLE001 回落失败不能打断已经拿到的语料
+        tab_reset = "failed: %s" % str(exc)[:200]
+    return {"ok": bool(merged.get("ok")), "tab_reset": tab_reset,
+            "identity": identity, "tab": tab,
             "merge": merged, "rows": len(all_rows), "koc": koc, "queries": report}
 
 

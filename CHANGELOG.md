@@ -1,9 +1,24 @@
 # Changelog
 
+## 1.1.2 — 2026-11-29
+
+### Fixed
+
+- **A policy skip is no longer recorded as a failure.** `mkt supply mine` returns exit code 4 (deferred) instead of 2 when it skips inside a write window, and `preparation_runtime` records `attempts[].status=deferred` and returns the task to `pending`. Previously the skip collapsed into `ok=False` with an empty reason, the task landed in `blocked`, and `_ready_tasks` (which only selects `ready`/`pending`) could never pick it up again — a three-minute write window stopped preparation for the rest of the wave.
+- **The wave guard now watches the real signal.** The 1.1.1 note claimed mining was blocked "while a cycle job is running". That branch read `status in {"running", "started"}` from `cycle-jobs-state.json`, but `JobStateMachine.transition()` only produces terminal states, `cycle_scheduler` writes a job only after it settles, and nothing writes `"started"` at all — so the branch never fired, and its test passed on a hand-written fixture. The guard now probes `state/engagement-cycle.lock`, the file `engagement_cycle.run(go=True)` holds for the whole wave and releases in `finally`.
+- **Wave gaps are reconciled row by row.** `wave_gap_state()` computes `unexplained = gap − len(deferred)`; `stopped` is a channel-level record that only changes `incomplete_reason` (`channel_stopped` vs `worker_stopped_without_result`) instead of excusing the whole wave. Tasks abandoned by a channel stop or a bridge failure are now written as individual `deferred` rows. Replaying 142 real waves: 7 waves (gap 24, deferred rows also 24) were false positives, while the 2026-11-29 first wave (planned 20, completed 5) was excused by its single `bridge: identity_unavailable` entry — both are fixed. The 1.1.1 note described the check as if it caught that case; it did not.
+- **Build mismatch is re-checked while serving.** `jobs-serve` compared the scheduler tree with the approved tree once at startup. It now re-checks every 60 seconds, logs each distinct fingerprint pair once and records a `scheduler_build_mismatch` business-progress event, so a tree that diverges mid-service (release work advancing the main worktree) is visible without reading state files.
+- **A failed tab reset is visible.** `mine_x` reports `tab_reset` (`ok` or `failed: …`); previously the trip back to `x.com/home` could fail without leaving a trace.
+
+### Verification
+
+- Offline test suite plus the zero-network demo pass. New guards assert the invariant rather than a fixture: the wave lock is taken through `engagement_cycle.lock_path()` with `flock`, job status is asserted *not* to block mining, an AST check rejects any job-state literal inside `wave_lock_held`, and the gap accounting is replayed against the 24==24, budget-deferred, partially-deferred and incident-wave cases.
+
 ## 1.1.1 — 2026-11-29
 
 ### Fixed
 
+- Mining now refuses to navigate while an X write is recent or a cycle job is running, and returns the managed tab to `x.com/home` after each round; `jobs-status` and `jobs-serve` report when the scheduler tree and the approved tree differ; wave summaries classify a silent stop as `worker_stopped_without_result` with an explicit gap count.
 - Policy files now degrade visibly: a broken config keeps one of four read states, the state lands in the report/manifest and one stderr warning replaces a bare `json.loads` crash. `mkt.py` reads through the same loader as the runtime.
 - `run_manifest`/`proof_export` record the policy state; unknown states raise instead of collapsing to `PASS`.
 - `verovo_handoff` uses the family contract `ovo.verovo-handoff/1`; strategy snapshots move to the `growovo.` prefix.

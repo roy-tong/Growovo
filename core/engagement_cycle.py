@@ -67,6 +67,42 @@ DEFAULT_POLICY = {
 }
 
 
+def wave_gap_state(planned, attempted, *, stopped=None, deferred=None,
+                   deferred_channels=None) -> Dict[str, Any]:
+    """波次缺口对账：计划多少、执行多少、没执行的是不是都有记录。
+
+    缺口按「已记录的原因」**逐条**扣减，扣不掉的才算静默中断。初版只看
+    `stopped` / `deferred_channels` 是否为空，两头都错：`wave_budget`、
+    `stop_probe_pending` 这类有原因的推迟被判成静默中断（142 个真实波次里 7 个，
+    缺口 24 条、推迟记录也正好 24 条），而 2026-11-29 首波（计划 20、完成 5）
+    因为 `stopped` 里写着 `bridge: identity_unavailable` 反而不判。
+
+    现在的判据只有一条：`unexplained = gap - len(deferred)`，扣不掉的才报。
+    `stopped` 是**渠道级**记录，说不清是哪几条任务掉了，所以它不再免掉判定，
+    只把 `incomplete_reason` 从"完全没原因"改成分渠道的口径。渠道停手时
+    遗留的任务会逐条补 `deferred` 行（`channel_stopped:*`），账因此是平的。
+    """
+    planned = int(planned)
+    attempted = int(attempted)
+    deferred_rows = list(deferred or [])
+    stopped_channels = sorted(str(name) for name in (stopped or {}))
+    gap = max(0, planned - attempted)
+    unexplained = max(0, gap - len(deferred_rows))
+    out: Dict[str, Any] = {"attempted": attempted, "gap": gap,
+                           # 键名不能叫 `deferred`：调用点 `summary.update(...)`
+                           # 会把 deferred 行列表本身覆盖成一个整数。
+                           "deferred_rows": len(deferred_rows),
+                           "stopped_channels": stopped_channels,
+                           "deferred_channels": sorted(str(name) for name in
+                                                       (deferred_channels or [])),
+                           "unexplained": unexplained}
+    if unexplained:
+        out["incomplete"] = True
+        out["incomplete_reason"] = ("channel_stopped" if stopped_channels
+                                    else "worker_stopped_without_result")
+    return out
+
+
 def _now(tz: Optional[_dt.tzinfo] = None) -> _dt.datetime:
     return _dt.datetime.now(tz or _dt.datetime.now().astimezone().tzinfo)
 
@@ -993,8 +1029,17 @@ def save_queue(path, items: List[Dict[str, Any]]) -> Path:
     return QueueStore(path).save(items)
 
 
-def _lock_path(data_dir) -> Path:
+def lock_path(data_dir) -> Path:
+    """波次执行锁：`run(go=True)` 全程持有它。
+
+    它同时是「此刻正在写外部站点」的唯一真实信号——挖矿靠它判断写窗口，
+    读取方见 `supply_mine.wave_lock_held()`。作业状态不是信号：作业只在结算后
+    才落盘，读它读不到"正在跑"。
+    """
     return Path(data_dir) / "state" / "engagement-cycle.lock"
+
+
+_lock_path = lock_path  # 旧名保留：模块内还有调用点按 _lock_path 取路径
 
 
 def _merge_inbox_rows(queue_path, fresh, *, data_dir=None, now=None) -> Dict[str, Any]:
@@ -1724,6 +1769,10 @@ def _run(data_dir, *, go: bool = False, queue_path=None, max_actions: int = 0,
         while pending:
             for item in list(pending):
                 if item["channel"] in dropped:
+                    # 渠道停手后遗留的任务也要逐条记账，否则缺口会只剩一条渠道级
+                    # 记录、被当成"已经解释过"，2026-11-29 首波就是这样漏判的。
+                    _defer(item, "channel_stopped:%s"
+                            % (summary["stopped"].get(item["channel"]) or "stopped"))
                     pending.remove(item)
                 elif item["channel"] in deferred_channels:
                     _defer(item, deferred_channels[item["channel"]])
@@ -1869,6 +1918,11 @@ def _run(data_dir, *, go: bool = False, queue_path=None, max_actions: int = 0,
                 summary["ok"] = False
                 summary["error"] = "bridge: %s" % exc
                 summary["stopped"]["bridge"] = str(exc)
+                # 桥接层挂掉时 pending 里的任务一条都没动过，直接 break 就等于
+                # 让它们凭空消失。逐条落 deferred，缺口才对得上。
+                for leftover in pending:
+                    _defer(leftover, "bridge_unavailable: %s" % (exc.code or "bridge"))
+                pending = []
                 break
     finally:
         if worker is not None:
@@ -1910,6 +1964,14 @@ def _run(data_dir, *, go: bool = False, queue_path=None, max_actions: int = 0,
         summary["queue_compaction_error"] = str(exc)
     summary["consumed"] = len(queue) - summary["pruned_stale"] - len(remaining)
     summary["queue_left"] = len(remaining)
+    # 每一波都留一份缺口账：计划、执行、推迟、停手的频道、扣不掉的残差。
+    # 2026-11-29 首波（计划 20、完成 5）的原因写在 `stopped` 里，但要人工去翻；
+    # 把账算在结果里，静默中断才是一条可读的残差，而不是一个布尔。
+    summary.update(wave_gap_state(
+        summary.get("planned") or 0, len(summary["results"]),
+        stopped=summary.get("stopped") or {},
+        deferred=summary.get("deferred") or [],
+        deferred_channels=summary.get("deferred_channels") or []))
     summary["elapsed_sec"] = int(time.monotonic() - began)
     out = data_dir / "state" / ("engagement-%s" % night) / ("wave-%s.json" % wave)
     _atomic_write_text(out, json.dumps(summary, ensure_ascii=False, indent=1))

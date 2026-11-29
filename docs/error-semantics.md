@@ -41,6 +41,18 @@ Growovo 的真实输出示例（`mkt queue build` 缺参）：
 
 机器可读形式：`GROWOVO_ERROR_JSON=1` 时输出 JSON（`schema=growovo.error/1`，含 `reason_code`、`missing`、`impact`、`next_action`、`example`）。退出码 2 表示业务拒绝，退出码 1 保留给真正的运行时异常；Exit 3 仍专用于"外部提交结果未知"。
 
+### 退出码 4：按策略暂缓，不是失败
+
+| 码 | 含义 | 调用方该做什么 |
+|---|---|---|
+| 0 | 正常完成 | — |
+| 1 | 运行时异常 | 保留现场，按 1 处理缺陷 |
+| 2 | 业务拒绝（缺输入、内容未过门等） | 按输出里的 `next_action` 改输入 |
+| 3 | 外部提交结果未知 | 先核对外部现场，不得重试同一提交 |
+| 4 | **策略暂缓**：本次按设计没执行（如写窗口内不挖掘） | 等条件解除后重跑；这不是错误，不要当失败记账 |
+
+退出码 4 只用于"系统按已声明策略主动没做"，例如 `mkt supply mine` 撞上波次写窗口返回 `skipped`。判定信号是 `write_window_active()` 返回非空，两条来源：`state/engagement-cycle.lock` 被持有（此刻正在向外部站点写入），或近 180 秒的写账本内有成功写入。策略跳过**必须**能被脚本和调度器区分于失败——`preparation_runtime` 走同一判决，把挖掘延后记成 `attempts[].status=deferred` 且任务回到 `pending`，不落 `blocked`。
+
 ## 映射
 
 ### Growovo `core/error_semantics.py`

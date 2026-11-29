@@ -241,6 +241,37 @@ def _view(data_dir, config, now):
     return state, rows
 
 
+ALIGNMENT_RECHECK_SEC = 60.0
+
+
+def _build_alignment(data_dir, config_path) -> Dict[str, Any]:
+    """调度器源码树与审批签署树的对照。
+
+    2026-11-29 的 480 任务里，调度器跑冻结构建、审批却从主工作树重签，
+    三个小时波次连续 0 条，直到人工发现两棵树指纹不同。把对照放进
+    jobs-status 和 jobs-serve 启动日志，不再让每一波各自失败一次。
+    """
+    from .run_manifest import source_fingerprint
+    scheduler_source = source_fingerprint(Path(__file__).resolve().parents[1])["sha256"]
+    approved_source = None
+    try:
+        record_path = scheduled_scope._record(data_dir, config_path)
+        if record_path.is_file():
+            approved_source = json.loads(record_path.read_text(encoding="utf-8")).get("source")
+    except (OSError, ValueError, KeyError):
+        approved_source = None
+    mismatch = bool(approved_source and approved_source != scheduler_source)
+    diagnostic = None
+    if mismatch:
+        diagnostic = ("调度器与审批来自不同源码树：调度器 %s，审批 %s；"
+                      "请从签署审批的工作树启动 jobs-serve，或重新签发。"
+                      % (scheduler_source[:12], str(approved_source)[:12]))
+    return {"scheduler_source_sha256": scheduler_source,
+            "approved_source_sha256": approved_source,
+            "scheduler_build_mismatch": mismatch,
+            "scheduler_diagnostic": diagnostic}
+
+
 def status(data_dir, config_path, *, now=None) -> Dict[str, Any]:
     config = _load_config(config_path)
     _, rows = _view(data_dir, config, now)
@@ -282,9 +313,11 @@ def status(data_dir, config_path, *, now=None) -> Dict[str, Any]:
                                 for row in due),
                   "committed": sum(card["committed"] for card in cards),
                   "indeterminate": sum(card["indeterminate"] for card in cards)}
+    alignment = _build_alignment(data_dir, config_path)
     return {"ok": not any(counts.get(key) for key in ("failed", "needs_reconciliation", "expired", "completed_with_errors")), "counts": counts, "settlement": settlement,
             "notifications": _notifications(data_dir),
-            "jobs": output, "state_path": str(state_path(data_dir))}
+            "jobs": output, "state_path": str(state_path(data_dir)),
+            **alignment}
 
 
 def _notifications(data_dir):
@@ -718,6 +751,42 @@ def serve(data_dir, config_path, *, go=True, once=False, poll_sec=5.0, max_jobs=
     progress_events = []
     progress_errors = []
     preflight_done = set()
+    alignment = {}
+    try:
+        alignment = _build_alignment(data_dir, config_path)
+        if alignment.get("scheduler_diagnostic"):
+            _wave_log("警告：" + alignment["scheduler_diagnostic"])
+    except Exception:  # noqa: BLE001 对齐检查失败不阻塞调度器
+        pass
+
+    # 构建错配不是只在启动那一刻才成立：发版期间主工作树前进了、调度器还跑老
+    # 构建，两棵树是在服务中途分开的。只在启动日志里看一眼，等于让 2026-11-29
+    # 那种"三小时连续 0 条"继续只能靠人工发现。每 ALIGNMENT_RECHECK_SEC 复查
+    # 一次，同一对指纹只记一次，并把事件写进业务进度账本。
+    alignment_seen = {(alignment.get("scheduler_source_sha256"),
+                       alignment.get("approved_source_sha256"))}
+    alignment_last = time.monotonic()
+
+    def check_alignment(now_):
+        nonlocal alignment_last
+        if time.monotonic() - alignment_last < ALIGNMENT_RECHECK_SEC:
+            return
+        alignment_last = time.monotonic()
+        try:
+            got = _build_alignment(data_dir, config_path)
+        except Exception:  # noqa: BLE001 复查失败不改判当前服务状态
+            return
+        pair = (got.get("scheduler_source_sha256"), got.get("approved_source_sha256"))
+        if not got.get("scheduler_build_mismatch") or pair in alignment_seen:
+            return
+        alignment_seen.add(pair)
+        _wave_log("警告：" + (got.get("scheduler_diagnostic") or "调度器与审批来自不同源码树"))
+        _record_business_progress(
+            data_dir,
+            {"kind": "scheduler_build_mismatch",
+             "summary": "调度器与审批来自不同源码树",
+             "detail": str(got.get("scheduler_diagnostic") or "")[:500]},
+            progress_events, progress_errors, now_.isoformat())
 
     def finish(payload):
         return dict(payload, business_progress=progress_events,
@@ -767,6 +836,7 @@ def serve(data_dir, config_path, *, go=True, once=False, poll_sec=5.0, max_jobs=
         progress_events.extend(got.get("business_progress") or [])
         progress_errors.extend(got.get("business_progress_errors") or [])
         executed += int(got.get("executed") or 0)
+        check_alignment(current)
         if once:
             view = status(data_dir, config_path, now=current)
             finished = all(row["status"] in TERMINAL for row in view["jobs"])

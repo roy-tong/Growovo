@@ -431,3 +431,27 @@ class CycleSchedulerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BuildAlignmentTest(unittest.TestCase):
+    """2026-11-29：调度器与审批来自不同源码树，连续三波 0 条。"""
+
+    def test_status_reports_scheduler_and_approval_tree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            config = data / "jobs.json"
+            config.write_text(json.dumps({
+                "version": 1,
+                "jobs": [{"id": "w1", "kind": "wave",
+                          "at": "2026-11-23T19:05:00+08:00", "requires": []}],
+            }), encoding="utf-8")
+            got = cycle_scheduler.status(data, config)
+            self.assertFalse(got["scheduler_build_mismatch"])
+            self.assertTrue(got["scheduler_source_sha256"])
+            from core import scheduled_scope
+            record = scheduled_scope._record(data, config)
+            record.parent.mkdir(parents=True, exist_ok=True)
+            record.write_text(json.dumps({"source": "deadbeef"}), encoding="utf-8")
+            got = cycle_scheduler.status(data, config)
+            self.assertTrue(got["scheduler_build_mismatch"])
+            self.assertIn("不同源码树", got["scheduler_diagnostic"])

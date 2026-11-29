@@ -244,7 +244,19 @@ def _run_miner(data_dir, task, strategy):
             reports[source] = supply_mine.mine_content(data_dir, channels=("x",))
     if not reports:
         return {"ok": False, "waiting_input": True, "reason": "miner_source_not_configured"}
-    return {"ok": all(report.get("ok") for report in reports.values()), "reports": reports, "items": []}
+    # 每个渠道的判决都要能传出去。挖矿按写窗口跳过时 `reason` 是 `wave_active`，
+    # 先前这里把它折叠成一个没有原因、也没有 `deferred` 的 `ok=False`，于是任务
+    # 落进 `blocked` 且原因为空——一次"等三分钟"变成了这一波备料永久停住。
+    skipped = {name: report for name, report in reports.items() if report.get("skipped")}
+    if skipped and len(skipped) == len(reports):
+        return {"ok": False, "deferred": True, "items": [],
+                "reason": str(next(iter(skipped.values())).get("reason") or "skipped"),
+                "waiting_for": sorted(str(report.get("detail") or "") for report in skipped.values()),
+                "reports": reports}
+    failed = {name: report for name, report in reports.items() if not report.get("ok")}
+    return {"ok": not failed,
+            "reason": str(next(iter(failed.values())).get("reason") or "miner_failed") if failed else "",
+            "reports": reports, "items": []}
 
 
 def _run_host(data_dir, task, strategy, state):
@@ -378,10 +390,20 @@ def advance(data_dir, strategy, now, runner=None, max_tasks=2):
         except Exception as exc:
             result = {"ok": False, "reason": "runner_error: %s" % str(exc)[:200]}
         task.pop("_attempt_id", None)
-        task["attempts"][-1].update(status="completed" if result.get("ok") else "failed",
+        if result.get("deferred"):
+            attempt_status = "deferred"
+        elif result.get("ok"):
+            attempt_status = "completed"
+        else:
+            attempt_status = "failed"
+        task["attempts"][-1].update(status=attempt_status,
                                     reason=str(result.get("reason") or ""))
         if result.get("waiting_input"):
             task["status"] = "waiting_input"
+        elif result.get("deferred"):
+            # 写窗口之类的短期阻塞不是失败：回到 pending，下一次 tick 再试。
+            # 落到 blocked 就再没有路径能拉回来（_ready_tasks 只挑 ready/pending）。
+            task["status"] = "pending"
         elif not result.get("ok"):
             task["status"] = "blocked"
         else:
