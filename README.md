@@ -2,14 +2,14 @@
   <img src="docs/assets/logo.png" width="400" alt="Growovo">
 </p>
 
-<p align="center"><strong>让好产品找到真正的用户。</strong><br>
-<em>Turn products into users.</em></p>
+<p align="center"><strong>找到真正的用户，推动产品增长。</strong><br>
+<em>Find users. Grow adoption.</em></p>
 
 <p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
 
 开源 AI 市场进入与增长运营服务。找到目标市场，执行增长运营，并从真实市场结果中持续学习。
 
-Growovo 是一项 AI 原生增长服务，面向独立开发者、开源维护者和缺少专职运营的小团队。给出产品事实、目标受众和授权范围，Growovo 发现真实机会、处理日常运营、跟进用户关系，并分别记录执行回执、互动、激活和留存。
+Growovo 是一项 AI 原生增长服务，面向独立开发者、开源维护者和缺少专职运营的小团队。给出产品事实、目标受众和授权范围，Growovo 发现真实机会、处理日常运营、跟进用户关系，并分别记录执行回执、互动、激活和留存。日常运营由服务承接，你只需要给出目标、授权并验收业务结果。
 
 [OVO 统一官网](https://roy-tong.github.io/ovo/) · [受控执行示例](https://roy-tong.github.io/Growovo/examples/controlled-run.html) · [当前能力](docs/feature-status.md) · [English README](README.en.md)
 
@@ -89,7 +89,17 @@ Growovo：授权、配额、抑制、执行、回读、恢复
 
 CLI、MCP 和持久运行时使用同一业务状态。可以用自然语言查询进展、暂停、恢复和调整目标，不必理解内部 Cycle、Lease 或 Action Ledger。
 
-## 快速开始
+## 两种开始方式
+
+### 面向 Agent 用户
+
+把业务目标直接交给你的 Agent，不需要准备任务文件或技术配置：
+
+> 这是我的 GitHub 项目。帮我找到真正需要这个产品的人，在我授权的渠道内接管日常增长运营，持续跟进用户反馈，每周告诉我实际获得了什么结果。
+
+宿主 Agent 会先复述目标、成功标准和授权边界，然后按现有 Growth Service 推进日常运营。
+
+### 面向开发者
 
 先跑离线 Demo，再决定连接哪些真实渠道：
 
