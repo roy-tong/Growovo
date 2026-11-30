@@ -8,7 +8,16 @@
 - `mkt brief` writes `handoff.json`; `mkt growth delegate --from-brief` starts the existing Growth Service without a second execution engine.
 - Host intent contract `growovo.brief-intent/1` adds activation/retention diagnosis and channel/pricing research on top of the keyword fallback.
 - Supply strategy derives from profile keywords; the shipped default is now `product-facts`, not the Verovo preset.
-- The product catalog, brief patterns and supply strategy ship inside the wheel (`core/*_data.json`), so `mkt brief` and `mkt supply` work in a pip/pipx install without a repository checkout. A regression keeps the packaged copies identical to `data/`.
+
+## 1.3.1 — 2026-11-30
+
+### Fixed
+
+- The published 1.3.0 wheel omitted `data/product-catalog.json`, `data/brief-patterns.json` and `data/policies/supply-strategy.json`; `mkt brief` and `mkt supply` could fail after a pip/pipx install because the repository checkout was gone. The wheel now carries `core/*_data.json` as the fallback for those configs, and a regression keeps the packaged copies identical to `data/`.
+
+### Verification
+
+- Built wheel installed into an empty venv: `mkt brief` resolves the shipped product catalog and `mkt supply` resolves the shipped strategy without a repository checkout.
 
 ## 1.3.0 — 2026-11-30
 
