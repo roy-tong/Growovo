@@ -220,6 +220,96 @@ def apply_floors(policy: Dict[str, Any], *, source: str = "file",
     return raised
 
 
+def _hour_span(start: Any, end: Any) -> float:
+    """单窗口小时数；跨零点按环绕计算，起止相同视为整日。"""
+    try:
+        start = int(start)
+        end = int(end)
+    except (TypeError, ValueError):
+        return 0.0
+    if not (0 <= start <= 24 and 0 <= end <= 24):
+        return 0.0
+    return float((end - start) % 24 or 24)
+
+
+def _window_hours(window: Dict[str, Any]) -> float:
+    """执行窗口总小时数：优先多窗口列表，其次单一 start/end。"""
+    spans = [_hour_span((item or {}).get("start_hour"), (item or {}).get("end_hour"))
+             for item in (window.get("windows") or []) if isinstance(item, dict)]
+    total = sum(span for span in spans if span)
+    if total:
+        return total
+    return _hour_span(window.get("start_hour"), window.get("end_hour"))
+
+
+def _capacity_per_hour(spec: Dict[str, Any]) -> float:
+    """动作级每小时产能：`per_hour` 与 `3600/min_gap_sec` 取小。"""
+    if not isinstance(spec, dict):
+        return 0.0
+    capacity = 0.0
+    per_hour = spec.get("per_hour")
+    if isinstance(per_hour, int) and not isinstance(per_hour, bool) and per_hour > 0:
+        capacity = float(per_hour)
+    gap = spec.get("min_gap_sec")
+    if isinstance(gap, int) and not isinstance(gap, bool) and gap > 0:
+        gap_capacity = 3600.0 / gap
+        capacity = gap_capacity if capacity <= 0 else min(capacity, gap_capacity)
+    return capacity
+
+
+def feasibility(policy: Dict[str, Any], *, window_hours: float = 0.0) -> Dict[str, Any]:
+    """计划可行性：按配置产能估算每夜可达动作数，并与供给目标对账。
+
+    产能 = min(per_hour, 3600/min_gap_sec) × 窗口小时数，再以 per_night 封顶；
+    目标 = wave_targets × waves_per_night。两者都是"每夜动作数"。
+    这是配置级估算：真实供给、授权、平台风控与执行回执仍由各自门禁负责，
+    缺口只说明"按当前节奏计划不可达"，不替代执行结论。
+    """
+    window = policy.get("window") if isinstance(policy, dict) else None
+    window = window if isinstance(window, dict) else {}
+    hours = float(window_hours or 0.0) or _window_hours(window)
+    waves = window.get("waves_per_night")
+    if isinstance(waves, bool) or not isinstance(waves, int) or waves <= 0:
+        waves = 1
+    targets = (policy.get("supply") or {}).get("wave_targets") or {}
+    platforms = policy.get("platforms") or {}
+    actions: Dict[str, Dict[str, Any]] = {}
+    gaps: List[Dict[str, Any]] = []
+    for key, target in targets.items():
+        if isinstance(target, bool) or not isinstance(target, int) or target <= 0:
+            continue
+        channel, _, action = str(key).partition("/")
+        spec = (platforms.get(channel) or {}).get(action) or {}
+        hourly = _capacity_per_hour(spec)
+        nightly = hourly * hours if hours > 0 else 0.0
+        per_night = spec.get("per_night")
+        if isinstance(per_night, int) and not isinstance(per_night, bool) and per_night > 0:
+            nightly = min(nightly, float(per_night)) if nightly > 0 else float(per_night)
+        nightly_target = target * waves
+        gap = max(0.0, nightly_target - nightly)
+        actions[key] = {
+            "target_per_wave": target,
+            "waves_per_night": waves,
+            "nightly_target": nightly_target,
+            "hourly_capacity": round(hourly, 2),
+            "nightly_capacity": round(nightly, 2),
+            "gap": round(gap, 2),
+            "coverage": round(nightly / nightly_target, 3) if nightly_target else None,
+            "feasible": gap <= 0,
+        }
+        if gap > 0:
+            gaps.append({"key": key, "target": nightly_target,
+                         "capacity": round(nightly, 2), "gap": round(gap, 2)})
+    return {
+        "schema_version": "growovo.plan-feasibility/1",
+        "window_hours": round(hours, 2),
+        "feasible": not gaps,
+        "actions": actions,
+        "gaps": gaps,
+        "boundary": "配置级产能估算；不替代真实供给、授权、平台风控与执行回执",
+    }
+
+
 def self_check(policy: Dict[str, Any]) -> List[Dict[str, str]]:
     """策略自洽性：配置之间互相矛盾时给出事实，不改值。"""
     facts: List[Dict[str, str]] = []
@@ -251,6 +341,16 @@ def self_check(policy: Dict[str, Any]) -> List[Dict[str, str]]:
                             "按间隔一小时最多 %d 条"
                             % (channel, action, gap, per_hour, 3600 // gap),
                 })
+    plan = feasibility(policy)
+    for gap in plan["gaps"]:
+        facts.append({
+            "code": "TARGET_UNREACHABLE",
+            "fact": "%s 每夜目标 %d 条，但按 per_hour/min_gap 与 %.1f 小时窗口"
+                    "最多 %s 条，缺口 %s 条（覆盖率 %s%%）"
+                    % (gap["key"], gap["target"], plan["window_hours"],
+                       gap["capacity"], gap["gap"],
+                       round(100.0 * gap["capacity"] / gap["target"], 1)),
+        })
     return facts
 
 
@@ -336,6 +436,7 @@ def load(data_dir) -> Dict[str, Any]:
         "defaulted": defaulted,
         "floors_applied": applied,
         "self_check": facts,
+        "feasibility": feasibility(policy),
     }
     return {"policy": policy, "report": report}
 
@@ -380,6 +481,7 @@ def display(data_dir) -> Dict[str, Any]:
         "defaulted": report_in["defaulted"][:12],
         "floors_applied": report_in["floors_applied"],
         "self_check": report_in["self_check"],
+        "feasibility": report_in["feasibility"],
         "effective": {
             "window": {key: window.get(key)
                        for key in ("start_hour", "end_hour", "windows",

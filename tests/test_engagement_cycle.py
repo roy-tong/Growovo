@@ -238,6 +238,69 @@ class PlanTest(unittest.TestCase):
                          {"target_required", "text_empty", "unsupported",
                           "channel_not_allowed"})
 
+    def test_unprioritized_channel_rows_get_an_explicit_rejection(self):
+        """渠道不在 interleave.priority 里也不能静默消失：必须带原因进 skipped。"""
+        got = self.plan([row("reddit", "reply", "r/FinOps#1", actor="a")])
+        self.assertEqual([], got["scheduled"])
+        self.assertEqual([{"channel": "reddit", "action": "reply",
+                           "target": "r/FinOps#1", "reason": "channel_not_in_priority"}],
+                         got["skipped"])
+        self.assertEqual("eligibility", got["effective_policy"]["decisions"][-1]["stage"])
+
+    def test_every_queued_row_reaches_a_terminal_state(self):
+        rows = [
+            row("x", "publish", "", source="x-original"),
+            row("reddit", "reply", "r/FinOps#1", actor="a"),
+            row("x", "publish", "", source="x-original"),
+            row("x", "reply", "", actor="b"),
+        ]
+        got = self.plan(rows)
+        self.assertEqual(len(rows), len(got["scheduled"]) + len(got["skipped"]))
+        reasons = {item["reason"] for item in got["skipped"]}
+        self.assertEqual({"channel_not_in_priority", "duplicate_in_queue",
+                          "target_required"}, reasons)
+
+    def test_gate_records_stage_for_each_rejection(self):
+        rows = [
+            row("x", "publish", "", text="https://example.com/link"),
+            row("x", "engage", "https://x.com/a/status/2"),
+        ]
+        got = self.plan(rows)
+        stages = {item["reason"]: item["stage"]
+                  for item in got["effective_policy"]["decisions"]}
+        self.assertEqual("content", stages["x_link_in_body"])
+        self.assertEqual("eligibility", stages["unsupported"])
+
+    def test_gate_precedence_matches_declared_order(self):
+        """门禁按 PRECEDENCE 生效：安全 > 内容 > 配额，审批 > 内容。"""
+        from core.effective_policy import PRECEDENCE
+        self.assertEqual(("suppress/pause", "identity/approval", "cooldown",
+                          "safety", "content", "quota", "eligibility/ranking"),
+                         PRECEDENCE)
+        # 安全帽缺失 + 正文为空：安全优先于内容
+        policy = json.loads(json.dumps(cycle.DEFAULT_POLICY))
+        policy["quota"] = {"enforce": False,
+                           "safety": {"enforced": True, "per_night": {}}}
+        got = cycle.plan([row("x", "publish", "", text="")], policy,
+                         ledger=self.ledger, now=self.now)
+        self.assertEqual("safety_cap_missing", got["skipped"][0]["reason"])
+        # 内容失败 + 小时配额耗尽：内容优先于配额
+        write_rows(self.data / "ledger.jsonl", [
+            row("x", "publish", "", result="committed",
+                ts="2026-11-20T22:01:00+08:00"),
+        ])
+        policy = json.loads(json.dumps(cycle.DEFAULT_POLICY))
+        policy["platforms"]["x"]["publish"]["per_hour"] = 1
+        got = cycle.plan([row("x", "publish", "", text="https://example.com/link")],
+                         policy, ledger=self.ledger, now=self.now)
+        self.assertEqual("x_link_in_body", got["skipped"][0]["reason"])
+        # 渠道白名单（approval）+ 正文为空：审批优先于内容
+        policy = json.loads(json.dumps(cycle.DEFAULT_POLICY))
+        policy["channels"]["discord_allowed_ids"] = ["1"]
+        got = cycle.plan([row("discord", "publish", "999", text="")], policy,
+                         ledger=self.ledger, now=self.now)
+        self.assertEqual("channel_not_allowed", got["skipped"][0]["reason"])
+
     def test_each_action_uses_its_own_min_gap(self):
         """X 原创 300 秒、回帖 120 秒必须各按自己的间隔排，不能取渠道最大值。
 

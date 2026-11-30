@@ -6,8 +6,9 @@ import hashlib
 import json
 from pathlib import Path
 
-from . import execution_capabilities, growth_runtime
+from . import execution_capabilities, growth_runtime, task_state
 from .growth_goals import compile_goal
+from .runtime import RunContext
 from .ledger import Ledger
 from .storage import AppendOnlyJSONL, AtomicJSONStore
 
@@ -182,6 +183,10 @@ def start(data_dir, goal):
             "blocked_actions": [],
         },
         "evaluations": [],
+        # G-05：与夜间波次、grow-v2 日卡共用同一运行关联契约，
+        # 报告可以按 workspace_id + campaign 连接三层记录。
+        "correlation": RunContext.create(data_dir, service_id, "service").correlation(),
+        "task_state": task_state.normalize("growth_service", "active"),
         "created_at": _now(),
         "updated_at": _now(),
     }

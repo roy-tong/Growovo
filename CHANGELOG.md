@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.5.0 — 2026-11-30
+
+### Changed
+
+- **Gate order (G-01b).** `EffectivePolicy` rejects in `suppress/pause → identity/approval → cooldown → safety → content → quota → eligibility/ranking` order; each rejection records its stage instead of mapping the reason after the fact.
+- **Strategy in the daily card (G-03b).** The daily card carries a read-only `strategy` block (decision id, status, selected card, adjustment, missing inputs). It never changes execution parameters; `continue` / `optimize` remain owner decisions.
+- **Cross-layer correlation (G-05 first slice).** Daily cards and growth-service records carry `correlation` (workspace / run / attempt / campaign / wave), matching engagement waves. The three business lifecycles are not merged.
+- **Plan feasibility (G-02).** `policy_source.feasibility()` compares nightly capacity (`min(per_hour, 3600/min_gap_sec) × window hours`, capped by `per_night`) with `wave_targets × waves_per_night`; unreachable targets emit `TARGET_UNREACHABLE` facts and appear in `load`, `display` and `plan`.
+- **Task-state projection (G-05).** `growovo.task-state/1` projects grow-v2, growth-service and engagement-wave status onto pending / in_progress / waiting_external / waiting_user / completed / blocked / unknown. Unknown stays unknown; no layer's state machine is replaced.
+
+### Verification
+
+- `python3 -m unittest discover -s tests`: **3041 passed**.
+- No real external sends, no performance profiling and no full three-orchestration merge; those remain gated on real-task replay.
+
 ## 1.4.0 — 2026-11-30
 
 ### Added

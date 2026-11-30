@@ -176,14 +176,40 @@ class SelfCheckTest(unittest.TestCase):
         policy["supply"]["wave_targets"] = {"x/publish": 5, "x/reply": 41,
                                             "github/reply": 15, "discord/publish": 0}
         facts = policy_source.self_check(policy)
-        self.assertEqual(["WAVE_TARGETS_EXCEED_CAP"], [row["code"] for row in facts])
+        # 41 条/波的 x/reply 目标在 9 小时窗口内也超出 20 条/小时产能：
+        # 两个事实都要出现，不能只报上限、不报目标不可达。
+        self.assertEqual(["WAVE_TARGETS_EXCEED_CAP", "TARGET_UNREACHABLE"],
+                         [row["code"] for row in facts])
         self.assertIn("61", facts[0]["fact"])
+        self.assertIn("x/reply", facts[1]["fact"])
 
     def test_a_gap_that_makes_per_hour_impossible_is_a_fact(self):
         policy = json.loads(json.dumps(cycle.DEFAULT_POLICY))
         policy["platforms"]["x"]["publish"]["per_hour"] = 20
         facts = policy_source.self_check(policy)
         self.assertIn("MIN_GAP_EXCEEDS_HOURLY_CAP", [row["code"] for row in facts])
+
+    def test_plan_feasibility_flags_target_above_capacity(self):
+        """方案里的模拟：20 条/小时、360 秒间隔、3 小时窗口、每夜目标 60。"""
+        policy = json.loads(json.dumps(cycle.DEFAULT_POLICY))
+        policy["window"] = {"start_hour": 22, "end_hour": 1, "waves_per_night": 1}
+        policy["platforms"] = {"x": {"publish": {"min_gap_sec": 360, "per_hour": 20,
+                                                 "per_night": 500}}}
+        policy["supply"]["wave_targets"] = {"x/publish": 60}
+        plan = policy_source.feasibility(policy)
+        self.assertFalse(plan["feasible"])
+        row = plan["actions"]["x/publish"]
+        self.assertEqual(30.0, row["nightly_capacity"])
+        self.assertEqual(60, row["nightly_target"])
+        self.assertEqual(30.0, row["gap"])
+        self.assertEqual(0.5, row["coverage"])
+        facts = policy_source.self_check(policy)
+        self.assertIn("TARGET_UNREACHABLE", [item["code"] for item in facts])
+
+    def test_plan_feasibility_accepts_a_reachable_target(self):
+        plan = policy_source.feasibility(cycle.DEFAULT_POLICY)
+        self.assertTrue(plan["feasible"])
+        self.assertEqual([], plan["gaps"])
 
     def test_exactly_feasible_pacing_is_not_flagged(self):
         policy = json.loads(json.dumps(cycle.DEFAULT_POLICY))

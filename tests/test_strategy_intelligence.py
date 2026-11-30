@@ -81,6 +81,29 @@ class StrategyIntelligenceTest(unittest.TestCase):
             self.context(), {"id": "volume_probability"}, {"actions": 0})
         self.assertEqual("explore", unknown["action"])
 
+    def test_no_feasible_strategy_returns_an_explicit_state(self):
+        from unittest import mock
+        blocked = {name: dict(meta, required_assets={"missing_everything"})
+                   for name, meta in strategy_intelligence.MECHANISM_META.items()}
+        with mock.patch.dict(strategy_intelligence.MECHANISM_META, blocked, clear=True):
+            decision = strategy_intelligence.recommend(self.context(), {"actions": 0})
+        self.assertEqual("NO_FEASIBLE_STRATEGY", decision["status"])
+        self.assertIsNone(decision["adjustment"])
+        self.assertTrue(decision["blocked_strategy"])
+        self.assertIn("required_asset:missing_everything", decision["missing_inputs"][0])
+
+    def test_recommend_can_skip_corpus_examples_for_daily_cards(self):
+        decision = strategy_intelligence.recommend(
+            self.context(), {"actions": 1}, with_examples=False)
+        self.assertEqual("SELECTED", decision["status"])
+        for card in decision["selected"]:
+            self.assertEqual([], card["corpus_examples"])
+
+    def test_recommend_marks_selected_strategy_explicitly(self):
+        decision = strategy_intelligence.recommend(self.context(), {"actions": 50})
+        self.assertEqual("SELECTED", decision["status"])
+        self.assertTrue(decision["adjustment"]["action"])
+
     def test_strategy_select_and_adjust_cli(self):
         with tempfile.TemporaryDirectory() as tmp:
             context = Path(tmp) / "context.json"
