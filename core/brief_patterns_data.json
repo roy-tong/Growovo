@@ -1,0 +1,151 @@
+{
+  "schema": "growovo.brief-patterns/1",
+  "collected_at": "2026-11-30",
+  "method": "二次分析 580 个公开的 r/SaaS 与 r/startups 帖子，并摘录原帖引语。便利样本，不是流行率估计；不能当作市场规模或需求证明。",
+  "source": {
+    "url": "https://www.dist0.com/blog/get-first-users-no-audience",
+    "posts_read": 580,
+    "communities": [
+      "r/SaaS",
+      "r/startups"
+    ],
+    "note": "原文统计：63 条帖子提到具体痛点，其中 15 条是“上线后没有用户”。"
+  },
+  "patterns": [
+    {
+      "id": "launched-no-users",
+      "phrases": [
+        "没有用户",
+        "没人用",
+        "上线没人",
+        "零用户",
+        "怎么获客",
+        "no users",
+        "zero users",
+        "get first users",
+        "first 100",
+        "种子用户",
+        "第一批用户",
+        "找用户",
+        "获客",
+        "first users",
+        "early users",
+        "beta testers",
+        "beta 用户"
+      ],
+      "goal": "first_users",
+      "shape": "targeted_outreach",
+      "observation": "上线后没有用户是最常见的求助；多数不是产品问题，而是不知道谁有这个问题、这些人聚集在哪里。",
+      "implication": "先定义一个可搜索的买家，再一对一触达；不先用放量掩盖瞄准问题。"
+    },
+    {
+      "id": "wrong-audience",
+      "phrases": [
+        "目标用户",
+        "找错人",
+        "不精准",
+        "人群不对",
+        "wrong audience",
+        "not my audience",
+        "icp"
+      ],
+      "goal": "first_users",
+      "shape": "targeted_outreach",
+      "observation": "有创始人拿到了访问和注册，但来的人不是会使用产品的人；创始人社区的反馈不等于目标用户的反馈。",
+      "implication": "先核验受众资格与触发问题，再决定渠道和话术。"
+    },
+    {
+      "id": "self-promo-blocked",
+      "phrases": [
+        "被删",
+        "被喷",
+        "广告",
+        "社区不让发",
+        "限流",
+        "self promotion",
+        "banned",
+        "spam"
+      ],
+      "goal": "audience",
+      "shape": "community_engagement",
+      "observation": "在买家聚集的社区直接发产品链接，容易被当作广告；有效做法是先回答具体问题，再自然引出产品。",
+      "implication": "先回复和参与，再原创；每条回复解决一个具体问题，不以关注或 Star 作交换。"
+    },
+    {
+      "id": "validate-before-build",
+      "phrases": [
+        "验证需求",
+        "是否值得",
+        "该不该做",
+        "访谈",
+        "调研",
+        "需求是否真实",
+        "validate",
+        "demand",
+        "interview"
+      ],
+      "goal": "validate_demand",
+      "shape": "research",
+      "observation": "有创始人把“很多人抱怨”当成需求，做完才发现抱怨是免费的，改变工作方式才要付代价。",
+      "implication": "先用少量具体对象验证问题、替代方案和付费意愿，再决定是否投入发布。"
+    },
+    {
+      "id": "small-outreach",
+      "phrases": [
+        "冷邮件",
+        "冷启动",
+        "私信",
+        "一对一",
+        "cold email",
+        "outreach",
+        "dm"
+      ],
+      "goal": "first_users",
+      "shape": "targeted_outreach",
+      "observation": "有创始人 24 条一对一触达换来 3 次沟通和 1 个早期客户；少量精准触达比大范围群发更接近结果。",
+      "implication": "每天小批量、逐人核验资格和上下文，记录回复、拒绝和跟进。"
+    },
+    {
+      "id": "followers",
+      "phrases": [
+        "涨粉",
+        "粉丝",
+        "关注者",
+        "followers",
+        "audience"
+      ],
+      "goal": "audience",
+      "shape": "community_engagement",
+      "observation": "泛泛的“我刚发布”帖子通常只得到熟人的点赞；具体问题、真实结果和可复现过程更容易被目标人群回应。",
+      "implication": "用回帖建立相关性，原创每天最多一条，按主题轮换。"
+    },
+    {
+      "id": "stars",
+      "phrases": [
+        "star",
+        "星标",
+        "github",
+        "开源"
+      ],
+      "goal": "audience",
+      "shape": "community_engagement",
+      "observation": "Star 是看见和收藏的信号，不等于使用；买星、互星和抽奖换星不计入增长。",
+      "implication": "在相关 issue 和讨论里提供可运行资产，不批量 @，不把 Star 当需求证据。"
+    },
+    {
+      "id": "launch",
+      "phrases": [
+        "发布",
+        "上线",
+        "launch",
+        "product hunt",
+        "公测",
+        "beta"
+      ],
+      "goal": "launch",
+      "shape": "community_engagement",
+      "observation": "发布本身不是分发；没有明确的受众和承接资产时，发布帖会退化成熟人点赞。",
+      "implication": "先确认受众和可运行资产；只有给出明确时间窗和总量时才排多波次 campaign。"
+    }
+  ]
+}

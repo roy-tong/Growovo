@@ -105,10 +105,12 @@ def load_policy(data_dir=None) -> Dict[str, Any]:
     status, error = "ok", ""
     if not path.is_file() and path != policy_path(packaged_data_dir()):
         packaged = policy_path(packaged_data_dir())
+        if not packaged.is_file():
+            packaged = Path(__file__).resolve().parent / "supply_strategy_data.json"
         if packaged.is_file():
             path = packaged
             status = "fallback_packaged"
-            error = "工作区没有 policies/supply-strategy.json，使用仓库自带策略"
+            error = "工作区没有 policies/supply-strategy.json，使用随包策略"
     stamp = _stamp(path)
     key = ("policy", str(path), stamp, status)
     cached = _CACHE.get(key)

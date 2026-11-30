@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.1 — 2026-11-30
+
+### Fixed
+
+- The published 1.3.0 wheel omitted `data/product-catalog.json`, `data/brief-patterns.json` and `data/policies/supply-strategy.json`; `mkt brief` and `mkt supply` could fail after a pip/pipx install because the repository checkout was gone. The wheel now carries `core/*_data.json` as the fallback for those configs, and a regression keeps the packaged copies identical to `data/`.
+
+### Verification
+
+- Built wheel installed into an empty venv: `mkt brief` resolves the shipped product catalog and `mkt supply` resolves the shipped strategy without a repository checkout.
+
 ## 1.3.0 — 2026-11-30
 
 ### Added
