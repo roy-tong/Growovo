@@ -95,6 +95,7 @@ def load_patterns(path="", data_dir=None):
     if data_dir:
         candidates.append(Path(data_dir) / "brief-patterns.json")
     candidates.append(Path(__file__).resolve().parents[1] / "data" / "brief-patterns.json")
+    candidates.append(Path(__file__).resolve().parent / "brief_patterns_data.json")
     for candidate in candidates:
         if candidate.is_file():
             payload = json.loads(candidate.read_text(encoding="utf-8"))

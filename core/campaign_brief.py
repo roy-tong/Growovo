@@ -52,6 +52,7 @@ def load_catalog(path, *, data_dir=None):
     if data_dir:
         candidates.append(Path(data_dir) / "product-catalog.json")
     candidates.append(Path(__file__).resolve().parents[1] / "data" / "product-catalog.json")
+    candidates.append(Path(__file__).resolve().parent / "product_catalog_data.json")
     for candidate in candidates:
         if candidate.is_file():
             payload = json.loads(candidate.read_text(encoding="utf-8"))
