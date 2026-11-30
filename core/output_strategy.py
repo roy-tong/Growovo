@@ -213,9 +213,12 @@ def compile_strategy(payload):
     if any(not str(accounts.get(platform) or "").strip() for platform in used_platforms):
         raise ValueError("每个使用中的平台都需要具名账号")
     import datetime as dt
+    interval_hours = campaign.get("wave_interval_hours", 1)
+    if type(interval_hours) not in (int, float) or isinstance(interval_hours, bool) or interval_hours <= 0:
+        raise ValueError("campaign.wave_interval_hours 必须是正数")
     waves = []
     for index in range(wave_count):
-        at = start + dt.timedelta(hours=index)
+        at = start + dt.timedelta(hours=index * interval_hours)
         if at >= end:
             raise ValueError("波次数量超出活动窗口")
         allocations = {

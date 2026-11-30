@@ -130,3 +130,14 @@ jobs-tick 的 changes 提供本次新增的状态变化、阻断原因和下一�
 需要目标拆解、对象和正文级策略时，在调度文件顶层增加 `strategy`、`strategy_sha256` 和 `preparation`。每个 wave 自动继承策略引用，审批同时校验策略哈希、波次 item IDs 和原有队列正文哈希。备料在首波前即可开始，缺料波次保持 `blocked / supply_not_ready`，不会进入发送器；快照齐备后仍需 `jobs-approve` 的精确范围批准。成功发送和回读后，后续波次继续备料。
 
 `preparation.enabled=false` 或没有 `strategy` 时保持原有作业行为。`jobs-tick` dry-run 只读返回备料状态，不运行 miner 或 host adapter。具体引导命令、三条备料支线、host 结果合同和生产验收边界见 `docs/growth-service.md` 第 6.1 节。
+
+## 一句话简报生成调度文件
+
+用户只给一句目标时，`mkt brief` 先按目标选择形态：验证需求/反馈→研究计划；种子用户/冷邮件/合作→定向触达；涨粉/Star/泛泛的营销推广→7 天社区互动；只有明确时间窗加总量才排多波次 campaign。前两种只写 `plan.json`/`plan.md`，不建任务；后两种才编译 `growovo.execution-strategy/1` 和策略绑定的 `jobs.json`。缺省值来自 `data/product-catalog.json` 和账号策略，并逐项标注来源。
+
+```bash
+mkt brief "帮我营销推广 ovo" --total 480 \
+  --start 2026-11-30T12:00:00+08:00 --end 2026-12-01T08:00:00+08:00
+```
+
+总量必须按波次和产品闭合：480 条 X 动作在 20 个整点波次里是每波 24 条、每产品 8 条（1 原创 + 6 回帖 + 1 私信），GitHub 回帖另计。不可整除时在 `brief.json` 的 `assumptions` 里留下调整记录，不静默改数。命令只写本地计划，不发送、不审批、不创建定时器；作业备料齐备后仍需 `jobs-approve`。

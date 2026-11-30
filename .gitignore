@@ -3,6 +3,8 @@
 data/*
 !data/schemas.md
 !data/family-facts.json
+!data/product-catalog.json
+!data/brief-patterns.json
 !data/policies/
 !data/policies/supply-strategy.json
 # 运行态：ManagedTabs 等持久化状态；data/state 之外的裸 state/ 同样不入库

@@ -27,6 +27,7 @@
   mkt gtm design "…"      GTM 设计：对象×目标×机制×渠道 + 结果契约（只设计，不执行）
   mkt gtm handoff <json>  设计 → 候选岗位编排 + 目标契约映射（可选 --product）
   mkt optimize              优化建议（需人工决定，不自动改预算或重放）
+  mkt brief "帮我营销推广 ovo"  一句话→研究/触达/互动/多波次计划（不发送、不审批）
   mkt schedule …            持久化排期：add/list/tick/status/resume
   mkt outcome …             效果归因：事件/计数台账 + 漏斗（口径非因果）
   mkt grow events|layers|journey|qualify|goal-exit
@@ -4955,6 +4956,22 @@ def cmd_link(args):
     return 0
 
 
+def cmd_brief(args):
+    from core import brief_route
+    payload = brief_route.run(
+        args.text, data_dir=DATA, out=args.out, now=args.now or None,
+        goal=args.goal, shape=args.shape,
+        start=args.start, end=args.end, total=args.total,
+        originals_per_wave=args.originals_per_wave,
+        products=args.products, channels=args.channels,
+        catalog=args.catalog, campaign_id=args.id, force=args.force)
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, indent=1))
+    else:
+        print(payload["markdown"], end="")
+    return 0
+
+
 def cmd_init(args):
     from core import onboarding
     info = onboarding.init(DATA)
@@ -6286,6 +6303,25 @@ def build_parser():
 
 
 
+
+    sp = sub.add_parser("brief", help="一句话营销简报：意图→研究/触达/互动/campaign（不发送）")
+    sp.add_argument("text", help="一句话目标，例如：帮我营销推广 ovo")
+    sp.add_argument("--start", default="", help="开始时间（带时区）；省略时从简报或默认窗口推断")
+    sp.add_argument("--end", default="", help="结束时间（带时区）")
+    sp.add_argument("--total", type=int, default=None, help="X 发送总量；省略时从简报或默认值推断")
+    sp.add_argument("--goal", default="", help="覆盖目标：validate_demand/first_users/audience/launch")
+    sp.add_argument("--shape", default="", help="覆盖形态：research/targeted_outreach/community_engagement/campaign")
+    sp.add_argument("--originals-per-wave", type=int, default=None,
+                    help="每波每产品原创上限；默认 1")
+    sp.add_argument("--products", default="", help="逗号分隔的产品 id；默认按简报或产品目录")
+    sp.add_argument("--channels", default="", help="逗号分隔：x,github；默认按简报")
+    sp.add_argument("--catalog", default="", help="产品目录 JSON；默认 data/product-catalog.json")
+    sp.add_argument("--out", default="", help="输出目录；默认 data/state/briefs/<形态或 campaign>")
+    sp.add_argument("--id", default="", help="campaign id；默认按产品和开始时间生成")
+    sp.add_argument("--now", default="", help="带时区的当前时间，用于解析「今天/明天」")
+    sp.add_argument("--force", action="store_true", help="覆盖已存在的同名产物")
+    sp.add_argument("--json", action="store_true", help="输出完整 JSON")
+    sp.set_defaults(fn=cmd_brief)
 
     sp = sub.add_parser("strategy", help="策略：主渠道/冷启动/放大/风控/第一周")
     ssub = sp.add_subparsers(dest="action", required=True)
