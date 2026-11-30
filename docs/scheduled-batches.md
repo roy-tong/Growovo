@@ -84,7 +84,16 @@ mkt cycle baseline-rotate --night 2026-11-29 --by <Owner> \
   --reason "<发布版本与原因>" --expected-current <current-sha256>
 ```
 
-定时 agent 不得自行调用 `baseline-rotate`。已过期作业即使还没签署也必须报 `JOB_WINDOW_EXPIRED`，不能显示成待审批。
+定时 agent 不得自行调用 `baseline-rotate`，引擎也拒绝这样用：轮换要求调用方处在交互终端（非交互返回 `baseline_rotation_requires_interactive_owner`），把 `attested_via` 写进历史，并拒绝把基线轮换到与当前相同的指纹（`source_baseline_already_current`）。2026-11-29 的 `drive.py` 正是用 `--by "roy (drive.py auto: ...)"` 替人签过一次，那条旁路已经堵掉。
+
+签过作业的源码变了、内容没变时，不要轮换基线，也不要重新审内容：
+
+```bash
+mkt cycle jobs-status --file <jobs.json>          # 看 approval.rebind_available
+mkt cycle jobs-rebind --file <jobs.json> --by <Owner>
+```
+
+`jobs-rebind` 逐条核对队列路径、行签名与记录内的 `content_sha256`，只替换 `build` 与 `source`，并把旧指纹、新指纹、署名和时间记进审批历史的 `rebinds`。内容、窗口、账号或 `policy_overrides` 有任何变化一律拒绝（`content_changed:queue|items|scope`），那种情况必须重新审批。已过期作业即使还没签署也必须报 `JOB_WINDOW_EXPIRED`，不能显示成待审批。
 
 预检只读。它按账号、当前队列、已知停止记录、窗口、间隔和已有账本列出每个作业的可排量、缺口、准备负责人及截止时间。未来入站、外部配额变化和平台最终回执需要在当波重新观察。负责人复核队列和接单量后执行 jobs-approve，命令会冻结当前程序、作业窗口、账号与各队列项的正文摘要。Python 解释器、已安装的第三方依赖和宿主浏览器沿用部署环境。定时器按到期时刻调用独立 job-id，写前读取实时停止、身份及额度。正常的队列消费可跨进程恢复。包含 GitHub 动作的批次在批准前检查实际 gh 可执行文件，不把缺命令留到发送时。
 

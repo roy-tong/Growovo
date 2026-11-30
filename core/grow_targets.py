@@ -184,16 +184,26 @@ def _discover_bridge(queries: List[str], *, limit: int, max_age_hours: float,
                      min_likes: int, min_replies: int,
                      exclude_handles: Iterable[str], exclude_urls: Iterable[str],
                      pages: int, data_dir: Optional[Path], log) -> List[Dict[str, Any]]:
-    from . import x_read_bridge
+    from . import search_budget, x_read_bridge
     from .bridge import wb
     raw: Dict[str, Dict[str, Any]] = {}
     data_dir = data_dir or Path("data")
     for query in queries:
+        gate = search_budget.check(data_dir)
+        if not gate["ok"]:
+            log("[targets] 搜索预算/冷却（%s），停止本轮搜索" % gate["reason"])
+            break
         encoded = query.replace(" ", "%20").replace('"', "%22")
         search_url = f"https://x.com/search?q={encoded}&src=typed_query&f=live"
         attach, tab = x_read_bridge.open_x(data_dir, search_url)
         x_read_bridge.navigate(tab, search_url)
         x_read_bridge.assert_ready(attach, tab)
+        page_text = x_read_bridge.read_page_text(attach, tab, max_chars=2000)
+        if search_budget.is_rate_limited_text(page_text):
+            search_budget.cooldown(data_dir)
+            log("[targets] 页面被限流，写入冷却并停止本轮搜索")
+            break
+        search_budget.consume(data_dir)
         for page_index in range(max(1, int(pages))):
             rows = x_read_bridge.read_articles(attach, tab)
             for row in rows:

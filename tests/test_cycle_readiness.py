@@ -202,18 +202,57 @@ class BaselineRotationTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 run_manifest.rotate_source_baseline(
                     data, night="2026-11-29", source_dir=source,
-                    by="roy", reason="release", expected_current="wrong")
+                    by="roy", reason="release", expected_current="wrong", interactive=True)
 
             got = run_manifest.rotate_source_baseline(
                 data, night="2026-11-29", source_dir=source,
-                by="roy", reason="v1.0.2 release", expected_current=current)
+                by="roy", reason="v1.0.2 release", expected_current=current,
+                interactive=True)
 
             self.assertEqual("rotated", got["action"])
             self.assertEqual(current, got["source_sha256"])
             self.assertEqual("old-build", got["previous_source_sha256"])
             self.assertEqual("roy", got["history"][-1]["by"])
+            self.assertEqual("tty", got["history"][-1]["attested_via"])
             self.assertEqual(current, run_manifest.assert_source_stable(
                 data, night="2026-11-29", source_dir=source))
+
+    def test_a_script_cannot_rotate_the_baseline_on_the_owner_s_behalf(self):
+        """drive.py 之前就是这么干的：探到源码变更就自动轮换，把门禁推平。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = root / "data"
+            source = _source(root)
+            baseline = data / "state" / "night-source-2026-11-29.json"
+            baseline.parent.mkdir(parents=True)
+            baseline.write_text(json.dumps({"night": "2026-11-29", "source_sha256": "old-build"}),
+                                encoding="utf-8")
+            before = baseline.read_text(encoding="utf-8")
+            current = run_manifest.source_fingerprint(source)["sha256"]
+
+            with self.assertRaisesRegex(ValueError, "interactive"):
+                run_manifest.rotate_source_baseline(
+                    data, night="2026-11-29", source_dir=source,
+                    by="roy (drive.py auto: 恢复波次)", reason="自动轮换",
+                    expected_current=current, interactive=False)
+
+            self.assertEqual(before, baseline.read_text(encoding="utf-8"))
+
+    def test_rotating_to_the_same_fingerprint_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = root / "data"
+            source = _source(root)
+            current = run_manifest.source_fingerprint(source)["sha256"]
+            baseline = data / "state" / "night-source-2026-11-29.json"
+            baseline.parent.mkdir(parents=True)
+            baseline.write_text(json.dumps({"night": "2026-11-29", "source_sha256": current}),
+                                encoding="utf-8")
+
+            with self.assertRaisesRegex(ValueError, "already_current"):
+                run_manifest.rotate_source_baseline(
+                    data, night="2026-11-29", source_dir=source, by="roy",
+                    reason="routine", expected_current=current, interactive=True)
 
     def test_status_is_read_only_when_no_baseline_exists(self):
         with tempfile.TemporaryDirectory() as tmp:

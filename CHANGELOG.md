@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- X read-only search now runs on a persistent budget: 12 queries per hour, a 10 second minimum gap and a 30 minute cooldown when a page contains a rate-limit marker. `supply_mine.mine_x` and `grow_targets` stop instead of scrolling through a 429; the state lives in `state/search-budget-x.json`, so a restarted miner does not immediately hit the limit again. Rate limits apply to search, not only to posting.
+
 ## 1.2.0 — 2026-11-30
 
 ### Changed

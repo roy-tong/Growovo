@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "route": "owner_attested_session",
+  "platform": "discord",
+  "transport": "browser-attach",
+  "approved_by": "roy (user instruction 2026-11-20: 夜间自动化循环)",
+  "approved_at": "2026-11-20T21:00:00+08:00",
+  "window_start": "2026-11-20T22:00:00+08:00",
+  "window_end": "2026-12-04T07:00:00+08:00",
+  "scopes": [
+    "discord:publish"
+  ],
+  "guild_id": "1573250833259171951",
+  "stop_conditions": [
+    "Discord 出现验证码、手机号验证、429 或 slowmode 提示：立即停止 Discord 渠道并写 state 状态文件",
+    "单个频道每波最多 3 条（Owner 2026-11-21 指定 3 个产品频道 × 每频道 3 条）：超出即跳过；出现 slowmode 提示按上一条停止该渠道",
+    "内容是空泛欢迎语、无信息量的打卡：丢弃，不用机器人式发言凑活跃",
+    "浏览器掉线或登录态失效：停止全部外发，等待 Owner 恢复"
+  ],
+  "notes": [
+    "只向 6 个 OVO 频道发帖：start-here、askovo、growovo、verovo、show-your-task、release-feedback。",
+    "不私信成员、不拉人、不制造虚假活跃；成员数与真实发言者如实记录。"
+  ],
+  "revoked": false
+}

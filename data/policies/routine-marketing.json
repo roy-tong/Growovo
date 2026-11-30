@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "enabled": true,
+  "allow_actions": [
+    "email:message",
+    "github:reply",
+    "hn:publish",
+    "hn:reply",
+    "linkedin:message",
+    "reddit:publish",
+    "reddit:reply",
+    "x:engage",
+    "x:message",
+    "x:publish",
+    "x:reply"
+  ],
+  "scope_defaulted": false,
+  "account_identities": {
+    "": [
+      {
+        "platform": "x",
+        "user_id": "868606988279623681",
+        "verified_at": "2026-11-15T13:01:39+00:00"
+      }
+    ]
+  },
+  "require_identity": true,
+  "allow_accounts": [],
+  "authorized_by": "roy (delegated: user instruction 2026-11-15T20:43+08:00)",
+  "authorized_at": "2026-11-15T13:01:39+00:00",
+  "expires_at": null,
+  "revoked": false
+}

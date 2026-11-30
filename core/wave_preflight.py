@@ -6,16 +6,22 @@
 """
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from .browser_attach import BridgeError
+from .browser_attach import (IDENTITY_ATTEMPTS, IDENTITY_RETRY_DELAY,
+                             BridgeError, observe_identity_with_retry)
 
 HOME_URLS = {
     "x": "https://x.com/home",
     "github": "https://github.com/notifications",
     "discord": "https://discord.com/channels/@me",
 }
+
+# 本波跳过、但不需要人处理的原因：下一波重读即可。渠道不能因此停手，
+# 也不能把它记成账号授权失效。
+TRANSIENT_REASONS = {"identity_unverified"}
 
 
 def _page_url(attach, tab: int) -> str:
@@ -26,13 +32,18 @@ def _page_url(attach, tab: int) -> str:
 
 
 def check(policy: Dict[str, Any], *, attach=None, session: Optional[str] = None,
-          log=print, data_dir=None, repair: bool = False) -> Dict[str, Any]:
+          log=print, data_dir=None, repair: bool = False,
+          identity_attempts: int = IDENTITY_ATTEMPTS,
+          identity_delay: float = IDENTITY_RETRY_DELAY,
+          sleep=time.sleep) -> Dict[str, Any]:
     """逐平台检查可用性；返回 {ok, channels: {site: {...}}}。
 
     reason 取值：
-      tab_not_found    浏览器里没有该站点的标签页
-      login_required   页面在登录页，或读不到登录账号
-      identity_error   身份探测的其他失败
+      tab_not_found        浏览器里没有该站点的标签页
+      login_required       页面在登录页，或页面给出未登录的显式证据（要人处理）
+      identity_unverified  身份读不出来但没有任何未登录证据：页面没挂载，属本波
+                           未验证（`transient: True`，下一波重读，不留人工事项）
+      identity_error       身份探测的其他失败
     """
     if attach is None:
         from .browser_attach import BrowserAttach
@@ -93,17 +104,25 @@ def check(policy: Dict[str, Any], *, attach=None, session: Optional[str] = None,
                 last_error = ("login_required", "页面停在登录页：%s" % url[:200])
                 continue
             try:
-                identity = attach.observe_identity(site, tab)
+                identity = observe_identity_with_retry(
+                    attach, site, tab, attempts=identity_attempts,
+                    delay=identity_delay, sleep=sleep,
+                    log=lambda msg: log("[preflight] " + msg))
                 row.update(ok=True, handle=identity.get("handle") or "")
                 break
             except BridgeError as exc:
-                last_error = ("login_required" if exc.code == "identity_unavailable"
-                              else (exc.code or "identity_error"), str(exc)[:200])
+                # 读不到 ≠ 没登录：只有页面给出未登录的显式证据才报 login_required，
+                # 否则记「未验证」——本波不写，但没有人工事项，也不会停渠道。
+                last_error = ("identity_unverified" if exc.code == "identity_unavailable"
+                              else ("login_required" if exc.code == "login_required"
+                                    else (exc.code or "identity_error")),
+                              str(exc)[:200])
             except Exception as exc:  # noqa: BLE001 - 同上
                 last_error = ("identity_error", str(exc)[:200])
         else:
-            reason, detail = last_error or ("login_required", "没有可读的登录账号")
-            row.update(reason=reason, detail=detail)
+            reason, detail = last_error or ("identity_unverified", "没有可读的登录账号")
+            row.update(reason=reason, detail=detail,
+                       transient=reason in TRANSIENT_REASONS)
             out["channels"][site] = row
             out["ok"] = False
             log("[preflight/%s] %s：%s" % (site, reason, row["detail"]))

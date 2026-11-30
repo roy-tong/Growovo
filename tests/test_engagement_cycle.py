@@ -118,11 +118,23 @@ class PlanTest(unittest.TestCase):
             self.assertGreaterEqual(later - earlier, 15)
 
     def test_same_platform_respects_min_gap(self):
+        policy = json.loads(json.dumps(cycle.DEFAULT_POLICY))
+        policy["platforms"]["x"]["reply"]["min_gap_sec"] = 90
         rows = [row("x", "reply", "https://x.com/a/status/%d" % i, actor="u%d" % i)
                 for i in range(3)]
-        got = self.plan(rows)
+        got = self.plan(rows, policy=policy)
         delays = [r["delay_sec"] for r in got["scheduled"]]
         self.assertEqual(delays, [0, 90, 210])
+
+    def test_default_x_pacing_follows_the_429_incident(self):
+        """2026-11-28 04:03 的 429：默认 publish/reply 间隔只有 90 秒。
+
+        事故后线上 policy 抬到 300/120，默认值必须同样保守，否则新检出一用
+        默认策略就会重演同一波风控停批。
+        """
+        x = cycle.DEFAULT_POLICY["platforms"]["x"]
+        self.assertGreaterEqual(x["publish"]["min_gap_sec"], 300)
+        self.assertGreaterEqual(x["reply"]["min_gap_sec"], 120)
 
     def test_same_platform_pauses_after_two_consecutive_actions(self):
         rows = [row("github", "reply", "a/b#%d" % i, actor="u%d" % i)
@@ -251,7 +263,9 @@ class PlanTest(unittest.TestCase):
     def test_wave_budget_rejects_late_rows(self):
         rows = [row("x", "reply", "https://x.com/a/status/%d" % i, actor="u%d" % i)
                 for i in range(3)]
-        got = self.plan(rows, budget_sec=100)
+        policy = json.loads(json.dumps(cycle.DEFAULT_POLICY))
+        policy["platforms"]["x"]["reply"]["min_gap_sec"] = 90
+        got = self.plan(rows, policy=policy, budget_sec=100)
         self.assertEqual(len(got["scheduled"]), 2)
         self.assertEqual([s["reason"] for s in got["skipped"]], ["wave_budget"])
 
@@ -322,6 +336,45 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(supply["gap"], 2)
         self.assertEqual(supply["configured_gap"], 9)
         self.assertEqual(got["budget"]["x/publish"]["day_left"], 3)
+
+    def test_wave_targets_above_the_wave_limit_are_reported_as_capped(self):
+        """wave_targets 之和超过 max_actions_per_wave 时，缺口是上限压的，不是缺货。"""
+        policy = json.loads(json.dumps(cycle.DEFAULT_POLICY))
+        policy["interleave"]["max_actions_per_wave"] = 2
+        policy["supply"] = {"wave_targets": {"x/publish": 4}}
+        got = cycle.plan([row("x", "publish", text="note %d" % i) for i in range(4)],
+                         policy, ledger=self.ledger, now=self.now)
+
+        self.assertEqual(got["planned"].get("x/publish"), 2)
+        self.assertEqual(got["wave_limit"], {"max_actions": 2, "configured_targets": 4,
+                                             "targets_exceed_cap": True,
+                                             "capped_by_wave_limit": True})
+        self.assertTrue(got["supply"]["x/publish"]["capped_by_wave_limit"])
+
+    def test_wave_cap_is_a_config_fact_even_when_supply_is_short(self):
+        """供给不够时仍要报配置超限，但不能说成本波被上限削了。"""
+        policy = json.loads(json.dumps(cycle.DEFAULT_POLICY))
+        policy["interleave"]["max_actions_per_wave"] = 2
+        policy["supply"] = {"wave_targets": {"x/publish": 4}}
+        got = cycle.plan([row("x", "publish", text="only one")],
+                         policy, ledger=self.ledger, now=self.now)
+        self.assertEqual(got["planned"].get("x/publish"), 1)
+        self.assertTrue(got["wave_limit"]["targets_exceed_cap"])
+        self.assertFalse(got["wave_limit"]["capped_by_wave_limit"])
+        self.assertFalse(got["supply"]["x/publish"]["capped_by_wave_limit"])
+
+    def test_wave_limit_is_not_flagged_when_targets_fit(self):
+        policy = json.loads(json.dumps(cycle.DEFAULT_POLICY))
+        policy["supply"] = {"wave_targets": {"x/publish": 1}}
+        got = cycle.plan([row("x", "publish")], policy, ledger=self.ledger, now=self.now)
+        self.assertFalse(got["wave_limit"]["capped_by_wave_limit"])
+        self.assertFalse(got["supply"]["x/publish"]["capped_by_wave_limit"])
+
+    def test_default_policy_targets_fit_its_own_wave_cap(self):
+        """默认策略自己的目标不能超过自己的上限，否则每波静默丢条目。"""
+        targets = cycle.DEFAULT_POLICY["supply"]["wave_targets"]
+        limit = cycle.DEFAULT_POLICY["interleave"]["max_actions_per_wave"]
+        self.assertLessEqual(sum(int(v or 0) for v in targets.values()), int(limit))
 
     def test_night_target_is_reduced_to_platform_daily_cap(self):
         policy = json.loads(json.dumps(cycle.DEFAULT_POLICY))
@@ -646,10 +699,20 @@ class WaveReliabilityTest(unittest.TestCase):
         self.assertEqual(saved[0]["queued_at"], self.now.isoformat(timespec="seconds"))
 
     def test_budget_deadline_defers_without_starting_action(self):
+        # 0 现在是"取策略 window.budget_sec"的哨兵，不再表示"期限已过"。
+        # 这里让单调时钟第一次读数即波次开始、之后每次都越过 1 秒预算，
+        # 验证期限一到就整波延后、一个动作都不启动。
+        ticks = [1000.0]
+
+        def monotonic():
+            ticks.append(ticks[-1] + 10.0)
+            return ticks[-2]
+
         with mock.patch.object(cycle, "_now", return_value=self.now), \
+                mock.patch.object(cycle.time, "monotonic", side_effect=monotonic), \
                 mock.patch("core.action_runner.run_action") as execute:
             got = cycle.run(self.data, go=True, queue_path=self.queue_file,
-                            wave_id="2205", budget_sec=0, log=lambda *_: None)
+                            wave_id="2205", budget_sec=1, log=lambda *_: None)
         execute.assert_not_called()
         self.assertTrue(got["budget_exhausted"])
         self.assertEqual(got["deferred"][0]["reason"], "wave_budget")
@@ -1101,6 +1164,92 @@ class StopRecoveryTest(unittest.TestCase):
         self.assertFalse(got["ok"])
         self.assertEqual(got["reason"], "all_channels_stopped")
         self.assertEqual(got["stop_states"], {"x": "open", "github": "open", "discord": "open"})
+
+
+class StopFrequencyTest(unittest.TestCase):
+    """停手的恢复节奏：平台给了窗口就听平台的，没给就按停过几次翻倍。
+
+    原来只有一常量 1800 秒：不管平台说"15 分钟后再来"，还是同一个账号一周内
+    第四次被拦，都按半小时恢复。频率闭环缺的就是这两条。
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.data = Path(self.tmp.name)
+        self.night = "2026-11-20"
+
+    def write_stop(self, payload, night=None):
+        path = cycle.stop_path(self.data, night or self.night, "github")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        return path
+
+    def state(self, stamp):
+        return cycle.stop_state(self.data, self.night, "github", now=at(stamp))
+
+    def test_platform_reset_time_holds_the_channel_open_even_after_the_cooldown(self):
+        self.write_stop({"channel": "github", "at": "2026-11-20T20:00:00+08:00",
+                         "reset_at": "2026-11-20T22:30:00+08:00"})
+        # 本地冷却早过了，但平台说 22:30 才能再来。
+        self.assertEqual("open", self.state("2026-11-20T22:05:00+08:00"))
+        self.assertEqual("half_open", self.state("2026-11-20T22:31:00+08:00"))
+
+    def test_without_a_reset_hint_the_local_cooldown_still_governs(self):
+        self.write_stop({"channel": "github", "at": "2026-11-20T21:20:00+08:00"})
+        self.assertEqual("half_open", self.state("2026-11-20T22:05:00+08:00"))
+
+    def test_repeated_stops_double_the_cooldown(self):
+        for day in ("2026-11-18", "2026-11-19"):
+            self.write_stop({"channel": "github", "at": "%sT20:00:00+08:00" % day},
+                            night=day)
+        self.write_stop({"channel": "github", "at": "2026-11-20T21:20:00+08:00"})
+        # 两次历史停手：半小时变成两小时，45 分钟还不够。
+        self.assertEqual("open", self.state("2026-11-20T22:05:00+08:00"))
+        self.assertEqual("half_open", self.state("2026-11-20T23:21:00+08:00"))
+
+    def test_escalation_is_capped(self):
+        for day in ("2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19"):
+            self.write_stop({"channel": "github", "at": "%sT20:00:00+08:00" % day},
+                            night=day)
+        self.assertEqual(cycle.STOP_ESCALATION_CAP_SEC,
+                         cycle.escalated_cooldown(self.data, self.night, "github"))
+
+    def test_stops_outside_the_window_do_not_escalate(self):
+        for day in ("2026-10-01", "2026-10-02", "2026-10-03"):
+            self.write_stop({"channel": "github", "at": "%sT20:00:00+08:00" % day},
+                            night=day)
+        self.assertEqual(cycle.STOP_COOLDOWN_SEC,
+                         cycle.escalated_cooldown(self.data, "2026-12-01", "github"))
+
+    def test_another_channels_stops_do_not_escalate_this_one(self):
+        for day in ("2026-11-18", "2026-11-19"):
+            path = cycle.stop_path(self.data, day, "discord")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"channel": "discord", "at": "%sT20:00:00+08:00" % day}),
+                            encoding="utf-8")
+        self.assertEqual(cycle.STOP_COOLDOWN_SEC,
+                         cycle.escalated_cooldown(self.data, self.night, "github"))
+
+    def test_mark_stopped_records_both_the_reset_and_the_history(self):
+        for day in ("2026-11-18", "2026-11-19"):
+            self.write_stop({"channel": "github", "at": "%sT20:00:00+08:00" % day},
+                            night=day)
+        path = cycle.mark_stopped(self.data, self.night, "github", "429 rate limit",
+                                  reset_at="2026-11-20T23:00:00+08:00")
+        record = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual("2026-11-20T23:00:00+08:00", record["reset_at"])
+        self.assertEqual(2, record["repeat_stops"])
+
+    def test_a_rate_limit_still_needs_a_human_even_after_the_platform_window(self):
+        self.write_stop({"channel": "github", "at": "2026-11-20T20:00:00+08:00",
+                         "reason": "429 rate limit", "manual_resume_required": True,
+                         "reset_at": "2026-11-20T22:30:00+08:00"})
+        self.assertEqual("open", self.state("2026-11-20T23:00:00+08:00"))
+
+        cycle.acknowledge_rate_limit(self.data, self.night, "github", by="roy",
+                                     evidence="限额窗口已过，账号可正常读取")
+        self.assertEqual("half_open", self.state("2026-11-20T23:00:00+08:00"))
 
 
 class IndeterminateStopTest(unittest.TestCase):

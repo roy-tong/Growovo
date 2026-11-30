@@ -3432,6 +3432,13 @@ def cmd_cycle(args):
         _emit(got)
         return 0 if got.get("ok") else 2
 
+    if args.action == "policy":
+        # 只读：这一波按哪份文件、哪些键还是代码缺省、哪里自相矛盾。
+        from core import policy_source
+        got = policy_source.display(DATA)
+        _emit(got)
+        return 0 if got.get("status") in ("ok", "missing") else 2
+
     if args.action == "quota":
         return _emit(cycle.quota_snapshot(DATA, now=_when()))
 
@@ -3507,7 +3514,8 @@ def cmd_cycle(args):
             jobs_file=getattr(args, "file", "") or None,
             job_id=str(getattr(args, "job_id", "") or ""),
             wave=str(getattr(args, "wave", "") or ""), now=_when(),
-            budget_sec=int(getattr(args, "budget_sec", 3000) or 3000),
+            # 0 表示"取策略 window.budget_sec"，由 core 统一解析。
+            budget_sec=int(getattr(args, "budget_sec", 0) or 0),
             max_actions=int(getattr(args, "max_actions", 0) or 0))
         if getattr(args, "save", False):
             evidence = cycle_readiness.save_report(DATA, got, now=_when())
@@ -3607,6 +3615,17 @@ def cmd_cycle(args):
         _emit(got)
         return 0 if got.get("ok") else 2
 
+    if args.action == "jobs-rebind":
+        # 只换构建与源码，内容授权原样；内容有任何变化就拒绝，必须重新审批。
+        from core import scheduled_scope
+        try:
+            got = scheduled_scope.rebind(DATA, args.file, by=str(args.by or ""), now=_when())
+        except (ValueError, OSError) as exc:
+            _emit({"ok": False, "reason": str(exc), "writes": 0})
+            return 2
+        _emit(got)
+        return 0
+
     if args.action == "pending-auth":
         from core import browser_write
         return _emit(browser_write.pending_authorization(DATA))
@@ -3669,10 +3688,14 @@ def cmd_cycle(args):
         path = _queue_path()
         got = cycle.plan(cycle.load_queue(path), policy,
                          ledger=Ledger(DATA / "ledger.jsonl"), now=_when(),
-                         budget_sec=int(getattr(args, "budget_sec", 3000) or 3000),
+                         # 0 表示"取策略 window.budget_sec"，由 core 统一解析。
+                         budget_sec=int(getattr(args, "budget_sec", 0) or 0),
                          max_actions=int(getattr(args, "max_actions", 0) or 0),
                          campaign=str(getattr(args, "campaign", "") or ""),
-                         throttle=Throttle(DATA / "state"), data_dir=DATA)
+                         throttle=Throttle(DATA / "state"), data_dir=DATA,
+                         # 计划也要说清用的是哪份策略：不带这份报告时 plan 记为
+                         # injected，事后看不出这一版是读文件还是回落缺省。
+                         policy_load=cycle.policy_load_report(DATA))
         got["queue_path"] = str(path)
         _emit(got)
         return 0
@@ -3681,7 +3704,8 @@ def cmd_cycle(args):
         got = cycle.run(DATA, go=_execution_go(args), queue_path=_queue_path(),
                         max_actions=int(getattr(args, "max_actions", 0) or 0),
                         wave_id=str(getattr(args, "wave", "") or ""),
-                        budget_sec=int(getattr(args, "budget_sec", 3000) or 3000),
+                        # 0 表示"取策略 window.budget_sec"，由 core 统一解析。
+                        budget_sec=int(getattr(args, "budget_sec", 0) or 0),
                         session=getattr(args, "session", "") or "",
                         prefetch=getattr(args, "prefetch", None),
                         auto_inbox=getattr(args, "auto_inbox", None), log=_log, now=_when())
@@ -6440,6 +6464,7 @@ def build_parser():
     sp = sub.add_parser("cycle", help="夜间互动循环：通知优先 → 实时选路 → 额度/间隔 → 回读记账")
     cysub = sp.add_subparsers(dest="action", required=True)
     cysub.add_parser("smoke", help="离线自检窗口、间隔与空队列计划")
+    cysub.add_parser("policy", help="生效策略、来源哈希、缺省键与自洽性问题（只读）")
     a = cysub.add_parser("quota", help="今夜与近一小时已用额度")
     a.add_argument("--now", default="", help="模拟当前时间，ISO 格式")
     cysub.add_parser("notifications", help="列出尚未确认投递的作业状态变化（只读）")
@@ -6477,7 +6502,8 @@ def build_parser():
     a.add_argument("--job-id", default="", help="只评估指定作业")
     a.add_argument("--wave", default="", help="队列预览的波次标签")
     a.add_argument("--now", default="", help="模拟当前时间，ISO 格式")
-    a.add_argument("--budget-sec", type=int, default=3000)
+    a.add_argument("--budget-sec", type=int, default=0,
+                   help="单波最长秒数；0 用策略 window.budget_sec")
     a.add_argument("--max-actions", type=int, default=0)
     a.add_argument("--save", action="store_true", help="保存不可变 readiness 报告和 hash；仍不审批、不发送")
     a = cysub.add_parser("launch", help="统一投影 readiness、审批、回执和四层结果；不发送")
@@ -6510,6 +6536,11 @@ def build_parser():
     add_execution_arguments(a)
     a.add_argument("--max-jobs", type=int, default=1)
     a.add_argument("--job-id", default="", help="只执行指定作业，避免定时触发误跑其他到期作业")
+    a = cysub.add_parser("jobs-rebind",
+                         help="代码变了但审批内容没变时，只重签构建与源码（内容变化会被拒）")
+    a.add_argument("--file", required=True, help="作业配置 JSON")
+    a.add_argument("--by", required=True, help="重签人（记录进审批历史的 rebinds）")
+    a.add_argument("--now", default="", help=argparse.SUPPRESS)
     a = cysub.add_parser("jobs-status", help="查看持久作业与依赖状态（只读）")
     a.add_argument("--file", required=True, help="作业配置 JSON")
     a.add_argument("--now", default="", help="模拟状态时间，ISO 格式")
@@ -6534,14 +6565,16 @@ def build_parser():
     a = cysub.add_parser("plan", help="把队列排成带间隔的执行计划（不发送）")
     a.add_argument("--queue", default="")
     a.add_argument("--now", default="", help="模拟当前时间，ISO 格式")
-    a.add_argument("--budget-sec", type=int, default=3000, help="单波最长秒数")
+    a.add_argument("--budget-sec", type=int, default=0,
+                   help="单波最长秒数；0 用策略 window.budget_sec")
     a.add_argument("--max-actions", type=int, default=0, help="本波最多动作数；0 用策略上限")
     a.add_argument("--campaign", default="")
     a = cysub.add_parser("run", help="执行一波；默认 live，--dry-run 只列计划")
     a.add_argument("--now", default="", help="模拟当前时间，ISO 格式")
     a.add_argument("--queue", default="")
     a.add_argument("--wave", default="", help="波次标签，默认当前 HHMM")
-    a.add_argument("--budget-sec", type=int, default=3000)
+    a.add_argument("--budget-sec", type=int, default=0,
+                   help="单波最长秒数；0 用策略 window.budget_sec")
     a.add_argument("--max-actions", type=int, default=0)
     add_execution_arguments(a)
     a.add_argument("--session", default="", help="WebBridge 会话名；不填用策略值")

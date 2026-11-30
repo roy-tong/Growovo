@@ -9,6 +9,7 @@ Discord 用户面板、GitHub user-login 标记）。
 from __future__ import annotations
 
 import datetime as _dt
+import time
 from typing import Any, Dict, List, Optional
 
 from .bridge import wb
@@ -28,14 +29,26 @@ _JS_X_IDENTITY = r"""
   const b = document.querySelector('[data-testid="SideNav_AccountSwitcher_Button"]');
   const text = b ? (b.innerText || '') : '';
   const m = text.match(/@([A-Za-z0-9_]{1,15})/);
-  return {ok: !!m, screen_name: m ? m[1] : ''};
+  if (m) return {ok: true, screen_name: m[1], logged_out: false, why: 'menu'};
+  // 未登录的显式证据：登录按钮 / 登录入口。没有这些标记时只是菜单还没挂载，
+  // 两种情况的处置不同（见 observe_identity）。
+  const out = document.querySelector('[data-testid="loginButton"]')
+           || document.querySelector('a[href="/login"]')
+           || document.querySelector('a[href^="/i/flow/login"]');
+  return {ok: false, screen_name: '', logged_out: !!out,
+          why: out ? 'login_button' : 'menu_not_mounted'};
 })()
 """
 
 _JS_GH_IDENTITY = r"""
 (() => {
   const m = document.querySelector('meta[name="user-login"]');
-  return {ok: !!m, login: m ? m.getAttribute('content') : ''};
+  const login = m ? (m.getAttribute('content') || '') : '';
+  if (login) return {ok: true, login: login, logged_out: false, why: 'meta'};
+  const out = document.querySelector('a[href="/login"]')
+           || document.querySelector('form[action="/session"]');
+  return {ok: false, login: '', logged_out: !!out,
+          why: out ? 'sign_in_link' : 'header_not_ready'};
 })()
 """
 
@@ -45,7 +58,13 @@ _JS_DC_IDENTITY = r"""
           || document.querySelector('[class*="nameTag"]');
   const lines = el ? (el.innerText || '').split('\n').map(s => s.trim()).filter(Boolean) : [];
   const handle = lines.find(s => /^[a-z0-9._]{2,32}$/.test(s)) || '';
-  return {ok: !!handle, username: handle, text: lines.join('|').slice(0, 80)};
+  if (handle) return {ok: true, username: handle, logged_out: false,
+                      text: lines.join('|').slice(0, 80), why: 'name_tag'};
+  const out = document.querySelector('[class*="authBox"]')
+           || document.querySelector('form[action*="login"]');
+  return {ok: false, username: '', logged_out: !!out,
+          text: lines.join('|').slice(0, 80),
+          why: out ? 'auth_box' : 'panel_not_ready'};
 })()
 """
 
@@ -61,6 +80,19 @@ _JS_ROUTE_SPA = r"""
 
 IDENTITY_JS = {"x": _JS_X_IDENTITY, "github": _JS_GH_IDENTITY, "discord": _JS_DC_IDENTITY}
 
+# 页面刚跳转时账号菜单可能还没挂载；一次读不到不等于未登录。2026-11-28 15:00
+# 那波就是这样：计划 13 条，第 3 条前报 identity_unavailable，其余 11 条被整
+# 渠道跳过，而 15:34 重新读就正常。
+#
+# 「读不到」和「没登录」原来是同一个错误码，于是两种处置混在一起：一次未挂载
+# 就报成需要人工登录。现在拆成两个码——
+#   identity_unavailable：页面没挂载 / 读不出来，可重试，本波该渠道记未验证；
+#   login_required     ：页面给出未登录的显式证据（登录按钮 / 登录表单），
+#                        重试没有意义，要人去登录。
+# 两者都仍然 fail closed（不写），区别在谁该处理、要不要留痕成人工事项。
+IDENTITY_ATTEMPTS = 3
+IDENTITY_RETRY_DELAY = 1.0
+
 
 class BridgeError(RuntimeError):
     """结构化桥接失败；code 供上层决定停渠道还是重试。"""
@@ -69,6 +101,44 @@ class BridgeError(RuntimeError):
         super().__init__("%s: %s" % (code, message))
         self.code = code
         self.message = message
+
+
+def _identity_failure(site: str, got: Dict[str, Any], missing: str) -> BridgeError:
+    """把一次身份观测的失败分成「要人登录」和「页面还没好」。
+
+    页面给出登录按钮 / 登录表单这类显式证据时才判 `login_required`：反复重试
+    一个真的没登录的页面只是在浪费一波的预算。没有这些证据就是没挂载，`why`
+    里带上选择器状态，便于判断是选择器失效还是加载慢。
+    """
+    why = str(got.get("why") or "")
+    if got.get("logged_out"):
+        return BridgeError("login_required",
+                           "%s 页面未登录（%s）：%s" % (site, why or "显式登录入口", got))
+    return BridgeError("identity_unavailable",
+                       "%s 页面%s（%s）：%s" % (site, missing, why or "未就绪", got))
+
+
+def observe_identity_with_retry(attach, site: str, tab, *,
+                                attempts: int = IDENTITY_ATTEMPTS,
+                                delay: float = IDENTITY_RETRY_DELAY,
+                                sleep=time.sleep, log=None) -> Dict[str, Any]:
+    """读身份，只对 identity_unavailable 重试；其他错误立刻抛出。"""
+    attempts = max(1, int(attempts))
+    last = None
+    for attempt in range(attempts):
+        try:
+            return attach.observe_identity(site, tab)
+        except BridgeError as exc:
+            if exc.code != "identity_unavailable":
+                raise
+            last = exc
+            if attempt + 1 < attempts:
+                if log:
+                    log("[identity/%s] identity_unavailable，%.1fs 后重试 %d/%d"
+                        % (site, delay, attempt + 2, attempts))
+                if delay:
+                    sleep(delay)
+    raise last  # type: ignore[misc]
 
 
 def _now() -> str:
@@ -308,7 +378,9 @@ class BrowserAttach:
     def observe_identity(self, site: str, tab: int) -> Dict[str, Any]:
         """在页面内读当前登录账号；返回固定五字段 + enforced/mode。
 
-        找不到可读身份就抛 identity_unavailable，让调用方 fail closed。
+        读不到时按页面给出的证据分两种失败：
+        `login_required`（显式未登录，重试无意义）与 `identity_unavailable`
+        （页面还没挂载，可重试）。两者都不写，调用方照旧 fail closed。
         """
         code = IDENTITY_JS.get(site)
         if not code:
@@ -316,16 +388,15 @@ class BrowserAttach:
         got = wb.js(tab, code) or {}
         if site == "x":
             if not (got.get("ok") and got.get("screen_name")):
-                raise BridgeError("identity_unavailable",
-                                  "X 页面未登录或账号菜单不可读：%s" % (got,))
+                raise _identity_failure(site, got, "账号菜单不可读")
             pid, handle = "x:%s" % got["screen_name"], str(got["screen_name"])
         elif site == "github":
             if not got.get("ok") or not got.get("login"):
-                raise BridgeError("identity_unavailable", "GitHub 页面未登录（无 user-login 标记）")
+                raise _identity_failure(site, got, "无 user-login 标记")
             pid, handle = "github:%s" % got["login"], str(got["login"])
         else:
             if not (got.get("ok") and got.get("username")):
-                raise BridgeError("identity_unavailable", "Discord 页面未登录或用户面板不可读")
+                raise _identity_failure(site, got, "用户面板不可读")
             pid, handle = "discord:%s" % got["username"], str(got["username"])
         if not handle:
             raise BridgeError("identity_unavailable", "身份观测缺少 handle；拒绝在账号不明时执行")

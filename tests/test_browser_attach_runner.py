@@ -328,12 +328,20 @@ class CliSessionTest(unittest.TestCase):
 
 
 class CliParserTest(unittest.TestCase):
-    def test_cycle_defaults_leave_ten_minutes_before_next_wave(self):
+    def test_cycle_defaults_take_the_wave_budget_from_the_policy(self):
+        """`--budget-sec` 缺省 0：单波预算由策略 window.budget_sec 决定。
+
+        以前缺省写死 3000，策略文件里的 `window.budget_sec: 3600` 没有任何代码
+        读它——每波排到 25–30 条就撞 wave_budget。策略没写这个键时仍回到 3000
+        秒（给下一波留十分钟）。
+        """
         import mkt
+        from core import policy_source
         parser = mkt.build_parser()
-        for action in ("plan", "run"):
+        for action in ("plan", "run", "readiness"):
             args = parser.parse_args(["cycle", action])
-            self.assertEqual(args.budget_sec, 3000)
+            self.assertEqual(args.budget_sec, 0)
+            self.assertEqual(3000, policy_source.wave_budget_sec({}, args.budget_sec))
 
     def test_action_and_queue_accept_explicit_browser_attach(self):
         import mkt

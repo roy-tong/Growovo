@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 from urllib.parse import quote
 
-from . import grow_fit, supply_pool, supply_strategy
+from . import grow_fit, search_budget, supply_pool, supply_strategy
 
 GH_WINDOW_DAYS = 14
 
@@ -352,9 +352,27 @@ def mine_x(data_dir, *, queries: Optional[Sequence[str]] = None,
         return {"ok": False, "skipped": True, "reason": "wave_active", "detail": guard,
                 "identity": identity, "tab": tab, "queries": [], "rows": 0}
 
+    budget = search_budget.check(data_dir, now=now)
+    if not budget["ok"]:
+        return {"ok": False, "skipped": True, "reason": budget["reason"],
+                "identity": identity, "tab": tab, "queries": [], "rows": 0,
+                "search_budget": budget}
+
     report: List[Dict[str, Any]] = []
     all_rows: List[Dict[str, Any]] = []
+    stop_reason = ""
+    clock = now
     for index, query in enumerate(queries):
+        gate = search_budget.check(data_dir, now=clock)
+        if gate.get("wait_sec"):
+            # 最小间隔要等；把等待时间推进到本地时钟，后续预算判断才准。
+            pause = float(gate["wait_sec"])
+            sleep(pause)
+            clock = clock + timedelta(seconds=pause)
+            gate = search_budget.check(data_dir, now=clock)
+        if not gate["ok"]:
+            stop_reason = gate["reason"]
+            break
         if index and gap:
             sleep(float(gap))
         url = "https://x.com/search?q=%s&f=live" % quote(query)
@@ -363,6 +381,17 @@ def mine_x(data_dir, *, queries: Optional[Sequence[str]] = None,
         except Exception as exc:
             report.append({"query": query[:80], "ok": False, "error": str(exc)[:200]})
             continue
+        try:
+            page_text = bridge.eval(
+                tab, "document.body ? document.body.innerText.slice(0, 4000) : ''")
+        except Exception:
+            page_text = ""
+        if search_budget.is_rate_limited_text(page_text):
+            search_budget.cooldown(data_dir, now=now)
+            report.append({"query": query[:80], "ok": False, "error": "rate_limited"})
+            stop_reason = "rate_limited"
+            break
+        search_budget.consume(data_dir, now=clock)
         posts: List[Dict[str, Any]] = []
         seen = set()
         for attempt in range(8):
@@ -411,7 +440,9 @@ def mine_x(data_dir, *, queries: Optional[Sequence[str]] = None,
         tab_reset = "failed: %s" % str(exc)[:200]
     return {"ok": bool(merged.get("ok")), "tab_reset": tab_reset,
             "identity": identity, "tab": tab, "strategy": _strategy_brief(strat),
-            "merge": merged, "rows": len(all_rows), "koc": koc, "queries": report}
+            "merge": merged, "rows": len(all_rows), "koc": koc, "queries": report,
+            "stop_reason": stop_reason,
+            "search_budget": search_budget.check(data_dir, now=now)}
 
 
 # ---- 内容角度卡 -----------------------------------------------------------
