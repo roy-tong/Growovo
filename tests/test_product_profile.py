@@ -201,6 +201,12 @@ class HandoffTests(unittest.TestCase):
             got = json.loads(result.stdout)
             self.assertTrue(got["service_id"].startswith("svc-"))
             self.assertEqual("target", got["mandate"]["mode"])
+            advanced = subprocess.run(
+                [sys.executable, "mkt.py", "--workspace", str(workspace),
+                 "growth", "advance", got["service_id"], "--by", "tester", "--json"],
+                cwd=BASE, capture_output=True, text=True, timeout=120)
+            self.assertEqual(0, advanced.returncode, advanced.stderr)
+            self.assertEqual(got["service_id"], json.loads(advanced.stdout)["service_id"])
 
 
 if __name__ == "__main__":
