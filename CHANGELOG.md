@@ -1,10 +1,30 @@
 # Changelog
 
-## Unreleased
+## 1.3.0 — 2026-11-30
+
+### Added
+
+- **One-line growth briefs choose a shape before they choose a schedule.** `mkt brief "帮我营销推广 ovo"` routes a free-form request into a research plan, a 30-person targeted outreach plan, a seven-day community engagement plan or a multi-wave campaign. Research and outreach write `plan.json`/`plan.md` and create no jobs; engagement uses daily waves (`campaign.wave_interval_hours=24`); only an explicit time window plus volume produces hourly campaign jobs. Product facts come from `data/product-catalog.json`, and `data/brief-patterns.json` records eight request patterns from a 580-thread public post sample with its source and convenience-sample boundary.
+- **One policy source.** `core/policy_source.py` is now the only place that merges `data/policies/engagement-cycle.json` with code defaults. It reports defaulted leaves, applied floors, `file_sha256` and `effective_sha256`; `cycle policy` and `cycle readiness` expose the result, including `POLICY_FILE_MISSING`, `POLICY_BELOW_FLOOR` and `WAVE_TARGETS_EXCEED_CAP`.
+- **Persistent X search budget.** Read-only search is capped at 12 queries per hour with a 10-second minimum gap and a 30-minute cooldown after a rate-limit page; the budget survives restarts in `state/search-budget-x.json`.
+- **Approval rebind.** `cycle jobs-rebind` re-signs only the build and source of an already approved schedule after `content_sha256` proves the job, queue rows, accounts, window and policy overrides are unchanged.
+
+### Changed
+
+- Wave duration now comes from policy (`window.budget_sec`) unless a signed job or an explicit `--budget-sec` wins; the default action cap equals its configured wave targets, and the operator's live file raised `max_actions_per_wave` to 61.
+- Default X pacing carries the post-429 values (publish 300 s, reply 120 s) instead of 90 s. Identity reads retry only transient `identity_unavailable` up to three times, while a real logged-out page still fails closed.
+- Channel recovery honours a platform reset hint (`try again in 15 minutes`, `retry after 900`) and escalates repeated stops instead of a flat 1800 seconds.
 
 ### Fixed
 
-- X read-only search now runs on a persistent budget: 12 queries per hour, a 10 second minimum gap and a 30 minute cooldown when a page contains a rate-limit marker. `supply_mine.mine_x` and `grow_targets` stop instead of scrolling through a 429; the state lives in `state/search-budget-x.json`, so a restarted miner does not immediately hit the limit again. Rate limits apply to search, not only to posting.
+- Copying an approved queue outside the workspace no longer dispatches the batch through the unscoped path: the approval gate matches the full row-signature set and returns `scheduled_queue_requires_job` before the source check.
+- Source-baseline rotation refuses non-interactive callers; the driver script runs `cycle jobs-tick --job-id` and has no rotation or queue-copy path.
+- Risk keywords only stop a channel when they appear in signal fields; echoed content no longer triggers a stop. Ambiguous words isolate the target first and need three distinct targets before stopping a channel.
+- Wave-limit reporting separates `targets_exceed_cap` (policy error) from `capped_by_wave_limit` (this wave ran out of slots), and a policy skip stays deferred instead of blocking preparation.
+
+### Verification
+
+- Full offline suite and `mkt demo` pass; `cycle policy`/`readiness` self-checks and the approval, policy, search-budget and brief-routing regressions are included. PyPI and wheel smoke are verified by the release workflow.
 
 ## 1.2.0 — 2026-11-30
 
