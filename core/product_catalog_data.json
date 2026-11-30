@@ -2,8 +2,8 @@
   "schema": "growovo.product-catalog/1",
   "family": {
     "id": "ovo",
-    "name": "ovo family",
-    "aliases": ["ovo", "ovo family", "ovo 家族", "家族"]
+    "name": "OVO Lab",
+    "aliases": ["ovo", "ovo lab", "OVO Lab", "ovo family", "ovo 家族", "家族"]
   },
   "accounts": {
     "x": "@elliwoodtong",

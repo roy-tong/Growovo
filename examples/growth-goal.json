@@ -2,9 +2,9 @@
   "schema": "growovo.growth-goal/1",
   "mode": "autopilot",
   "product": {
-    "name": "ovo family",
+    "name": "OVO Lab",
     "url": "https://github.com/roy-tong/Growovo",
-    "what": "Open-source research, execution and verification tools for agent-era products"
+    "what": "Open-source research, execution, content and verification tools for agent-era products"
   },
   "window": {
     "start": "2026-11-23T22:00:00+08:00",

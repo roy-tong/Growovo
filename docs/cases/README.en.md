@@ -1,6 +1,6 @@
 # Growovo Cases
 
-> The first wave of cases comes from the ovo family itself: Growovo became its own client first, then served family products. **Every case separates "platform actions" from "business outcomes", labels in-progress / killed / verified, and never rewrites status for marketing.** [中文版](README.md)
+> The first wave of cases comes from OVO Lab itself: Growovo became its own client first, then served products in the OVO Lab portfolio. **Every case separates "platform actions" from "business outcomes", labels in-progress / killed / verified, and never rewrites status for marketing.** [中文版](README.md)
 
 | Case | Role | Status | One line |
 |---|---|---|---|

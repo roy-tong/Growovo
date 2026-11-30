@@ -11,9 +11,9 @@
 
 Growovo 是一项 AI 原生增长服务，面向独立开发者、开源维护者和缺少专职运营的小团队。给出产品事实、目标受众和授权范围，Growovo 发现真实机会、处理日常运营、跟进用户关系，并分别记录执行回执、互动、激活和留存。日常运营由服务承接，你只需要给出目标、授权并验收业务结果。
 
-[OVO 统一官网](https://roy-tong.github.io/ovo/) · [受控执行示例](https://roy-tong.github.io/Growovo/examples/controlled-run.html) · [当前能力](docs/feature-status.md) · [English README](README.en.md)
+[OVO Lab 统一官网](https://roy-tong.github.io/ovo/) · [受控执行示例](https://roy-tong.github.io/Growovo/examples/controlled-run.html) · [当前能力](docs/feature-status.md) · [English README](README.en.md)
 
-**关注进展：** [X @elliwoodtong](https://x.com/elliwoodtong) · [加入 OVO Discord](https://discord.gg/UqrM8MCXb)
+**关注进展：** [X @elliwoodtong](https://x.com/elliwoodtong) · [加入 OVO Lab Discord](https://discord.gg/UqrM8MCXb)
 
 ```bash
 # 稳定版
