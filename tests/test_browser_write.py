@@ -433,6 +433,145 @@ class ChannelTargetFailureTest(unittest.TestCase):
         self.assertEqual(len(rows), 1)
 
 
+class StopWordScopeTest(unittest.TestCase):
+    """风控词只认页面信号，不认回读到的正文。
+
+    2026-11-29 的 Discord 停手记录是误判：引擎结果里带着被回复那条消息的正文，
+    整包扫一遍关键字，正文里出现 "verification" 就把整条渠道停了，当时只能
+    手工删 stop 记录才能继续跑。扫描范围必须限定在信号字段。
+    """
+
+    def test_echoed_content_does_not_trigger_a_channel_stop(self):
+        engine = {"ok": False, "err": "no new message row after Enter",
+                  "content": "the verification code never arrived",
+                  "readback": {"lastText": "still stuck on verification"}}
+        self.assertEqual(browser_write._hit_stop_word(
+            "discord", browser_write._signal_text(engine)), "")
+        # 反向保证：旧实现整包扫，正文里的词会命中。
+        self.assertEqual(browser_write._hit_stop_word(
+            "discord", __import__("json").dumps(engine)), "verification")
+
+    def test_a_real_page_signal_still_stops_the_channel(self):
+        engine = {"ok": False, "err": "captcha required before continuing",
+                  "content": "hello"}
+        self.assertEqual(browser_write._hit_stop_word(
+            "discord", browser_write._signal_text(engine)), "captcha")
+
+    def test_nested_signal_lists_are_scanned(self):
+        engine = {"ok": True, "hits": ["rate limit"], "text": "rate limit"}
+        self.assertEqual(browser_write._hit_stop_word(
+            "x", browser_write._signal_text(engine)), "rate limit")
+
+    def test_failed_discord_post_with_verification_in_content_runs_on(self):
+        fake = mock.Mock()
+        fake.ensure_managed_tab.return_value = 11
+        fake.observe_identity.return_value = {"handle": "owner"}
+        engine = {"ok": False, "err": "no new message row after Enter",
+                  "content": "verification code 1234",
+                  "readback": {"lastText": "verification code 1234"}}
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(browser_write, "BrowserAttach", return_value=fake), \
+                mock.patch.object(browser_write, "require_owner_attested_browser_write",
+                                  return_value={"route": "test"}), \
+                mock.patch("core.throttle.Throttle.reserve", return_value=None), \
+                mock.patch.object(browser_write.discord_engine, "post",
+                                  return_value=engine):
+            got = browser_write.execute("discord", "publish", Path(tmp),
+                                        text="answer", target="111",
+                                        go=True, log=lambda *_: None)
+        self.assertEqual(got["ledger_result"], "failed")
+
+
+class ResetHintTest(unittest.TestCase):
+    """平台自己给的恢复时间要读得出来；读不出来就返回空，不猜。"""
+
+    now = dt.datetime(2026, 11, 20, 22, 0, tzinfo=dt.timezone(dt.timedelta(hours=8)))
+
+    def hint(self, text):
+        return browser_write.reset_hint(text, now=self.now)
+
+    def test_minutes_hours_and_seconds(self):
+        self.assertEqual("2026-11-20T22:15:00+08:00", self.hint("Try again in 15 minutes."))
+        self.assertEqual("2026-11-21T00:00:00+08:00", self.hint("please try again in 2 hours"))
+        self.assertEqual("2026-11-20T22:01:30+08:00", self.hint("retry after 90"))
+
+    def test_retry_after_header_shape(self):
+        self.assertEqual("2026-11-20T22:15:00+08:00", self.hint("x-ratelimit-reset: retry_after=900"))
+
+    def test_a_vague_message_yields_nothing(self):
+        self.assertEqual("", self.hint("You are over the daily limit. Please try again later."))
+        self.assertEqual("", self.hint("429 Too Many Requests"))
+        self.assertEqual("", self.hint(""))
+
+    def test_absurd_values_are_ignored(self):
+        self.assertEqual("", self.hint("try again in 0 seconds"))
+        self.assertEqual("", self.hint("try again in 999999 minutes"))
+
+    def test_stop_channel_carries_the_hint(self):
+        exc = browser_write.StopChannel("x", "429 rate limit",
+                                        reset_at="2026-11-20T22:15:00+08:00")
+        self.assertEqual("2026-11-20T22:15:00+08:00", exc.reset_at)
+        self.assertEqual("", browser_write.StopChannel("x", "429").reset_at)
+
+
+class StopCorroborationTest(unittest.TestCase):
+    """渠道停止是二值判决，输入不该是一次页面观察（根因 C）。
+
+    通用风控词（verification / automation / unusual activity / slowmode）可以是
+    这一条目标自己的问题：单个目标出现一次只隔离目标，要窗口内多个不同目标都
+    命中才升级成渠道停止。平台级信号（429 / rate limit / captcha / suspended）
+    不需要佐证，出现即停。
+    """
+
+    def _attach(self):
+        fake = mock.Mock()
+        fake.ensure_managed_tab.return_value = 11
+        fake.probe_visibility.return_value = "visible"
+        fake.observe_identity.return_value = {"handle": "owner"}
+        return fake
+
+    def _run(self, tmp, fake, engine, target):
+        with mock.patch.object(browser_write, "BrowserAttach", return_value=fake), \
+                mock.patch.object(browser_write, "require_owner_attested_browser_write",
+                                  return_value={"route": "test"}), \
+                mock.patch("core.throttle.Throttle.reserve", return_value=None), \
+                mock.patch.object(browser_write.x_engine, "reply_native",
+                                  return_value=engine):
+            return browser_write.execute("x", "reply", Path(tmp), text="hi",
+                                         target=target, go=True, log=lambda *_: None)
+
+    def test_one_generic_stop_word_isolates_the_target_only(self):
+        engine = {"ok": False, "err": "page says automation is not allowed"}
+        with tempfile.TemporaryDirectory() as tmp:
+            got = self._run(tmp, self._attach(), engine, "https://x.com/a/status/1")
+        self.assertEqual(got["ledger_result"], "target_rejected")
+        self.assertTrue(got["target_isolated"])
+
+    def test_the_same_generic_word_across_distinct_targets_stops_the_channel(self):
+        engine = {"ok": False, "err": "page says automation is not allowed"}
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = self._attach()
+            for index in (1, 2):
+                got = self._run(tmp, fake, engine, "https://x.com/a/status/%d" % index)
+                self.assertEqual(got["ledger_result"], "target_rejected")
+            with self.assertRaises(browser_write.StopChannel):
+                self._run(tmp, fake, engine, "https://x.com/a/status/3")
+
+    def test_a_platform_signal_stops_on_the_first_target(self):
+        engine = {"ok": False, "err": "429 Too Many Requests"}
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(browser_write.StopChannel):
+                self._run(tmp, self._attach(), engine, "https://x.com/a/status/1")
+
+    def test_target_isolation_still_accumulates_channel_evidence(self):
+        """隔离一个目标不能让渠道级佐证归零，否则永远凑不到 CHANNEL_STOP_DISTINCT。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(1, browser_write._bump_fail(tmp, "x", "https://x.com/a/status/1")["distinct"])
+            self.assertEqual(2, browser_write._bump_fail(tmp, "x", "https://x.com/a/status/2")["distinct"])
+            # 同一目标重复失败不加渠道证据：那本来就是"这一条的问题"。
+            self.assertEqual(2, browser_write._bump_fail(tmp, "x", "https://x.com/a/status/2")["distinct"])
+
+
 class DiscordReplyRouteTest(unittest.TestCase):
     """Discord 原生回复：target 必须编码 channel_id:message_id，回执带 reply_to。"""
 

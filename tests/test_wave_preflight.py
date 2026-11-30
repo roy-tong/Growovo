@@ -44,8 +44,9 @@ class FakeAttach:
 
 
 class PreflightTest(unittest.TestCase):
-    def check(self, attach, policy=POLICY):
-        return wave_preflight.check(policy, attach=attach, log=lambda *_: None)
+    def check(self, attach, policy=POLICY, **kwargs):
+        kwargs.setdefault("identity_delay", 0)
+        return wave_preflight.check(policy, attach=attach, log=lambda *_: None, **kwargs)
 
     def test_all_logged_in(self):
         got = self.check(FakeAttach())
@@ -68,10 +69,21 @@ class PreflightTest(unittest.TestCase):
         self.assertEqual(got["channels"]["github"]["reason"], "tab_not_found")
         self.assertFalse(got["ok"])
 
-    def test_unreadable_identity_is_login_required(self):
+    def test_unreadable_identity_is_unverified_not_login_required(self):
+        """读不到 ≠ 没登录：没有未登录证据时记未验证，不记人工事项。"""
         attach = FakeAttach(errors={"x": BridgeError("identity_unavailable", "账号菜单不可读")})
         got = self.check(attach)
-        self.assertEqual(got["channels"]["x"]["reason"], "login_required")
+        row = got["channels"]["x"]
+        self.assertEqual(row["reason"], "identity_unverified")
+        self.assertTrue(row["transient"])
+        self.assertFalse(got["ok"])
+
+    def test_explicit_logged_out_evidence_is_login_required(self):
+        attach = FakeAttach(errors={"x": BridgeError("login_required", "页面有登录按钮")})
+        got = self.check(attach)
+        row = got["channels"]["x"]
+        self.assertEqual(row["reason"], "login_required")
+        self.assertFalse(row.get("transient"))
 
     def test_other_identity_error_keeps_code(self):
         attach = FakeAttach(errors={"github": BridgeError("identity_unsupported", "no js")})
@@ -110,6 +122,68 @@ class PreflightTest(unittest.TestCase):
         attach = FakeAttach()
         got = self.check(attach, policy={"platforms": {"x": {"publish": {}}}})
         self.assertEqual(set(got["channels"]), {"x"})
+
+
+class TransientIdentityTest(unittest.TestCase):
+    """2026-11-28 15:00：页面刚跳转时账号菜单没挂载，一次读不到就整渠道跳过。
+
+    主动重试只覆盖 identity_unavailable；真的没登录仍然 fail closed。
+    """
+
+    class FlakyAttach(FakeAttach):
+        def __init__(self, *, fail_times, code="identity_unavailable", **kwargs):
+            super().__init__(**kwargs)
+            self.fail_times = fail_times
+            self.code = code
+            self.calls = {}
+
+        def observe_identity(self, site, tab):
+            seen = self.calls.get(site, 0) + 1
+            self.calls[site] = seen
+            self.identity_calls.append(site)
+            if seen <= self.fail_times:
+                raise BridgeError(self.code, "账号菜单不可读")
+            return {"handle": "%s_user" % site}
+
+        def x_calls(self):
+            return self.calls.get("x", 0)
+
+    def check(self, attach):
+        return wave_preflight.check(POLICY, attach=attach, log=lambda *_: None,
+                                    identity_delay=0)
+
+    def test_menu_that_mounts_late_is_recovered(self):
+        attach = self.FlakyAttach(fail_times=2)
+        got = self.check(attach)
+        self.assertTrue(got["channels"]["x"]["ok"])
+        self.assertEqual(got["channels"]["x"]["handle"], "x_user")
+        self.assertEqual(attach.x_calls(), 3)
+
+    def test_persistent_unreadable_identity_still_fails_closed(self):
+        """用完重试仍然不写，但结论是「本波未验证」而不是「要人登录」。"""
+        attach = self.FlakyAttach(fail_times=99)
+        got = self.check(attach)
+        self.assertFalse(got["ok"])
+        self.assertEqual(got["channels"]["x"]["reason"], "identity_unverified")
+        self.assertTrue(got["channels"]["x"]["transient"])
+        self.assertEqual(attach.x_calls(), wave_preflight.IDENTITY_ATTEMPTS)
+
+    def test_logged_out_page_is_not_retried(self):
+        """页面给出登录按钮时重试无意义：一次就报 login_required，交给人。"""
+        attach = self.FlakyAttach(fail_times=99, code="login_required")
+        got = self.check(attach)
+        self.assertEqual(got["channels"]["x"]["reason"], "login_required")
+        self.assertEqual(attach.x_calls(), 1)
+
+    def test_other_identity_errors_are_not_retried(self):
+        attach = self.FlakyAttach(fail_times=99, code="identity_unsupported")
+        self.check(attach)
+        self.assertEqual(attach.x_calls(), 1)
+
+    def test_retry_does_not_run_past_the_side_effect_budget(self):
+        # 重试次数与间隔都从 module 常量来，避免有人调高后整波被拖长。
+        self.assertLessEqual(wave_preflight.IDENTITY_ATTEMPTS, 3)
+        self.assertLessEqual(wave_preflight.IDENTITY_RETRY_DELAY, 1.5)
 
 
 if __name__ == "__main__":

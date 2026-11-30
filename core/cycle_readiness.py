@@ -6,7 +6,7 @@ import datetime as dt
 import hashlib
 import json
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from . import engagement_cycle, run_manifest, scheduled_scope
 
@@ -83,6 +83,12 @@ def _jobs_file(data_dir: Path, jobs_file, job_id: str, now: dt.datetime,
                 "JOB_WINDOW_EXPIRED",
                 "job %s expired at %s" % (row.get("id"), end.isoformat(timespec="seconds"))))
     approved = all(scheduled_scope.has_approval(data_dir, config_path, row) for row in jobs)
+    if any(row.get("policy_overrides") for row in jobs):
+        warnings.append({
+            "code": "JOB_POLICY_OVERRIDE",
+            "fact": "选中的作业带 policy_overrides，执行时优先于策略文件；"
+                    "顶层 policy.effective 显示的是文件口径",
+        })
     planned = 0
     action_counts: Counter = Counter()
     for item in selected.values():
@@ -112,6 +118,7 @@ def _queue_only(data_dir: Path, queue_path, wave: str, now: dt.datetime,
     source["applies_to"] = "manual_unsigned_wave"
     queue = Path(queue_path) if queue_path else data_dir / "state" / "engagement-queue.json"
     blockers = []
+    warnings = []
     if source["status"] != "current":
         code = {"changed": "SOURCE_BASELINE_CHANGED",
                 "invalid": "SOURCE_BASELINE_INVALID"}.get(
@@ -149,6 +156,16 @@ def _queue_only(data_dir: Path, queue_path, wave: str, now: dt.datetime,
     if planned == 0:
         blockers.append(_blocker("NO_ELIGIBLE_ACTIONS",
                                  "the queue preview contains no eligible action"))
+    wave_limit = preview.get("wave_limit") or {}
+    if wave_limit.get("targets_exceed_cap"):
+        warnings.append({
+            "code": "WAVE_LIMIT_CAPPED",
+            "fact": "configured wave targets total %s but max_actions_per_wave is %s, "
+                    "so %s eligible actions per wave cannot be scheduled"
+                    % (wave_limit.get("configured_targets"), wave_limit.get("max_actions"),
+                       max(0, int(wave_limit.get("configured_targets") or 0)
+                           - int(wave_limit.get("max_actions") or 0))),
+        })
     return _result(
         "BLOCKED" if blockers else "READY_FOR_CANARY",
         source, {"required": False, "present": False},
@@ -216,6 +233,29 @@ def save_report(data_dir, report: Dict[str, Any], *, now=None) -> Dict[str, Any]
             "saved_at": now.isoformat(timespec="seconds"), "writes": 1}
 
 
+def _policy_block(data_dir: Path, warnings: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """生效节奏与来源哈希：这一波究竟按哪份策略、哪几个键还是代码缺省。"""
+    from . import policy_source
+    block = policy_source.display(data_dir)
+    if block["status"] in ("invalid", "unreadable"):
+        warnings.append({
+            "code": "POLICY_FILE_UNUSABLE",
+            "fact": "策略文件读不出来，本波按内置下限跑：%s" % block["path"],
+        })
+    if block["defaults"]:
+        warnings.append({
+            "code": "POLICY_FILE_MISSING",
+            "fact": "没有策略文件，全部节奏取内置下限：%s" % block["path"],
+        })
+    for row in block["floors_applied"]:
+        warnings.append({
+            "code": "POLICY_BELOW_FLOOR",
+            "fact": "%s=%s 低于事故下限 %s，已抬到下限" % (
+                row["key"], row["was"], row["floor"]),
+        })
+    return block
+
+
 def assess(data_dir, *, queue_path=None, jobs_file=None, job_id: str = "",
            wave: str = "", now=None, budget_sec: int = 3000,
            max_actions: int = 0, source_dir=None) -> Dict[str, Any]:
@@ -223,9 +263,21 @@ def assess(data_dir, *, queue_path=None, jobs_file=None, job_id: str = "",
     data_dir = Path(data_dir)
     now = now or dt.datetime.now().astimezone()
     source_dir = Path(source_dir) if source_dir else Path(__file__).resolve().parents[1]
+    warnings: List[Dict[str, Any]] = []
+    policy = _policy_block(data_dir, warnings)
     if jobs_file:
         night = now.date().isoformat()
         source = run_manifest.source_baseline_status(data_dir, night=night, source_dir=source_dir)
         source["applies_to"] = "signed_job"
-        return _jobs_file(data_dir, jobs_file, job_id, now, source)
-    return _queue_only(data_dir, queue_path, wave, now, budget_sec, max_actions, source_dir)
+        got = _jobs_file(data_dir, jobs_file, job_id, now, source)
+    else:
+        got = _queue_only(data_dir, queue_path, wave, now, budget_sec, max_actions, source_dir)
+    out: Dict[str, Any] = {}
+    for key, value in got.items():
+        out[key] = value
+        if key == "source":
+            out["policy"] = policy
+    out.setdefault("policy", policy)
+    if warnings:
+        out["warnings"] = list(out.get("warnings") or []) + warnings
+    return out

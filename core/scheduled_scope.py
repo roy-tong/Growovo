@@ -48,6 +48,19 @@ def _signature(row):
     return digest([item[k] for k in ("id", "channel", "action", "target", "text", "actor")])
 
 
+# 内容授权 = 发什么（items）、以谁的身份发（accounts）、什么时候发（窗口）、
+# 按什么例外发（policy_overrides）、依据哪份计划（plan_*）与策略（strategy_*）。
+# 构建与源码指纹不在其中：代码变了不等于这批内容被重新批准过。
+CONTENT_KEYS = ("job", "queue", "items", "accounts", "start", "end",
+                "policy_overrides", "plan_id", "plan_sha256", "plan_spec", "strategy_sha256")
+
+
+def content_sha256(scope):
+    """只对内容授权取指纹，用于「代码变了但内容没变」的判定。"""
+    payload = {key: (scope or {}).get(key) for key in CONTENT_KEYS}
+    return digest(payload)
+
+
 def _strategy_item_id(row):
     return str(row.get("strategy_item_id") or row.get("id") or "")
 
@@ -122,6 +135,9 @@ def effective_policy(data, job=None):
                 target[key] = value
 
     merge(policy, overrides)
+    # `policy_overrides` 故意不过事故下限：它是 Owner 对单个作业签下的例外
+    # （见 tests/test_scheduled_stability.py 的 signed immediate window），
+    # 已随队列内容、账号、窗口一起绑进审批记录。下限守的是长期策略文件的漂移。
     return policy
 
 
@@ -252,12 +268,14 @@ def approve(data, config, *, by="", preview=False):
         capacities[job["id"]] = dict(targets=targets, eligible=dict(eligible), blockers=dict(blockers),
                                      preparation={"shortfall": gaps, "due_at": job["at"],
                                                   "owner": job.get("owner") or by or None} if gaps else None)
-        scopes[job["id"]] = dict(job=digest(job_spec(job)), queue=str(path), items=items,
-                                 accounts=accounts, plan_id=job.get("plan_id"), plan_sha256=plan_fp,
-                                 capacity=capacities[job["id"]], plan_spec=plan_spec,
-                                 policy_overrides=overrides,
-                                 strategy_sha256=(binding or {}).get("sha256"),
-                                 start=when.isoformat(), end=end.isoformat())
+        scope = dict(job=digest(job_spec(job)), queue=str(path), items=items,
+                     accounts=accounts, plan_id=job.get("plan_id"), plan_sha256=plan_fp,
+                     capacity=capacities[job["id"]], plan_spec=plan_spec,
+                     policy_overrides=overrides,
+                     strategy_sha256=(binding or {}).get("sha256"),
+                     start=when.isoformat(), end=end.isoformat())
+        scope["content_sha256"] = content_sha256(scope)
+        scopes[job["id"]] = scope
     if preview:
         return {"ok": True, "writes": 0, "capacity": capacities}
     from . import scheduled_build
@@ -268,6 +286,67 @@ def approve(data, config, *, by="", preview=False):
     atomic_write_text(_record(data, config), json.dumps(record, ensure_ascii=False, sort_keys=True))
     return {"ok": True, "approved_jobs": len(scopes), "source_sha256": record["source"],
             "capacity": capacities}
+
+
+def rebind(data, config, *, by="", now=None):
+    """只重签「构建 + 源码」这一半，内容授权原样不动。
+
+    审批记录原来是同一个指纹既管内容又管代码：工作树被后续迭代改了两行，
+    十几个已经审过的作业全部作废，只能重新审一遍内容——而内容一个字都没变。
+    拆开以后这件事变成「换一份可执行的构建，重放同一份内容授权」：这里逐条
+    核对行的签名、账号、窗口和 policy_overrides 仍是原样，只有 `build` 与
+    `source` 被换掉，并留下是谁、什么时候重签的痕迹。内容有任何变化就拒绝，
+    那种情况必须重新审批（`approve`），不能靠重签混过去。
+
+    仍然要人给 `--by`：这不是自动动作，也不会由调度器自己触发。
+    """
+    from .cycle_scheduler import _load_config
+    from .engagement_cycle import _normalize, load_queue
+    from . import scheduled_build
+    data = Path(data).resolve()
+    if not str(by).strip():
+        raise ScopeError("schedule_approver_required")
+    path = _record(data, config)
+    if not path.is_file():
+        raise ScopeError("schedule_approval_required")
+    record = json.loads(path.read_text())
+    if record.get("workspace") != str(data):
+        raise ScopeError("scheduled_workspace_changed")
+    settings = _load_config(config)
+    if digest(settings["jobs"]) != record.get("schedule"):
+        raise ScopeError("scheduled_job_changed")
+    checked = []
+    for job in settings["jobs"]:
+        if job.get("kind") != "wave":
+            continue
+        scope = (record.get("jobs") or {}).get(job["id"])
+        if not scope:
+            raise ScopeError("scheduled_job_missing:%s" % job["id"])
+        queue = _queue(config, job)
+        if str(scope.get("queue")) != str(queue):
+            raise ScopeError("content_changed:queue:%s" % job["id"])
+        items = {}
+        for row in load_queue(queue):
+            row = _normalize(row)
+            items[str(row["id"])] = _signature(row)
+        if items != (scope.get("items") or {}):
+            # 内容变了：行的签名不同就是另一批工作，必须重新审批。
+            raise ScopeError("content_changed:items:%s" % job["id"])
+        recorded = scope.get("content_sha256")
+        if recorded and recorded != content_sha256(scope):
+            # 记录自己被改过（账号、窗口、覆盖项）：不是同一次授权。
+            raise ScopeError("content_changed:scope:%s" % job["id"])
+        checked.append(job["id"])
+    current = source_fingerprint(Path(__file__).resolve().parents[1])["sha256"]
+    history = list(record.get("rebinds") or [])
+    history.append({"by": by, "at": (now or datetime.now().astimezone()).isoformat(),
+                    "from_source": record.get("source"), "from_build": record.get("build"),
+                    "to_source": current})
+    record.update(build=scheduled_build.freeze(data), source=current, rebinds=history)
+    atomic_write_text(path, json.dumps(record, ensure_ascii=False, sort_keys=True))
+    return {"ok": True, "rebound_jobs": checked, "source_sha256": current,
+            "build": record["build"], "content_unchanged": True,
+            "approved_by": record.get("by"), "rebound_by": by}
 
 
 def _frozen_build_matches(data, record):
@@ -396,12 +475,32 @@ def has_approval(data, config, job):
     return approval_state(data, config, job)["status"] == "valid"
 
 
+def _content_unchanged(config, job, scope):
+    """内容授权是否仍是审批时那一份（行签名、队列位置、记录内指纹）。"""
+    try:
+        from .engagement_cycle import _normalize, load_queue
+        queue = _queue(config, job)
+        if str(scope.get("queue")) != str(queue):
+            return False
+        items = {}
+        for row in load_queue(queue):
+            row = _normalize(row)
+            items[str(row["id"])] = _signature(row)
+        if items != (scope.get("items") or {}):
+            return False
+        recorded = scope.get("content_sha256")
+        return not recorded or recorded == content_sha256(scope)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def approval_state(data, config, job):
     """Readable approval/build state; never approves or mutates."""
     base = {"id": str(job.get("id") or ""), "status": "missing", "approved_by": None,
             "approved_at": None, "start": None, "end": None, "build": None,
             "source_sha256": None, "current_source_sha256": None, "queue": None,
-            "live_source_changed": None, "execution_mode": None}
+            "live_source_changed": None, "execution_mode": None,
+            "content_unchanged": None, "rebind_available": None}
     try:
         approval_path = _record(data, config)
         if not approval_path.is_file():
@@ -436,12 +535,20 @@ def approval_state(data, config, job):
             # 只有构建也验不过时才判 source_changed，否则按冻结构建执行。
             base["live_source_changed"] = True
             if not build_ok:
+                # 代码变了、构建也不可用：内容授权仍然可能是有效的。分开报，
+                # 让人看到「内容没变，重签构建即可」而不是「重新审一遍内容」。
+                unchanged = _content_unchanged(config, job, scope)
+                base["content_unchanged"] = unchanged
+                base["rebind_available"] = unchanged
                 return dict(base, status="source_changed")
             base["execution_mode"] = "frozen_build"
         else:
             base["live_source_changed"] = False
             base["execution_mode"] = "live_tree"
         if not build_ok:
+            unchanged = _content_unchanged(config, job, scope)
+            base["content_unchanged"] = unchanged
+            base["rebind_available"] = unchanged
             return dict(base, status="build_missing")
         return dict(base, status="valid")
     except (OSError, ValueError, KeyError, json.JSONDecodeError):
@@ -454,13 +561,75 @@ def schedule_issue(data, config, settings):
         return "scheduled_job_changed"
     return ""
 
+def _approved_records(data):
+    """所有审批记录；读不出来的跳过（读坏不等于没有审批）。"""
+    out = []
+    for path in sorted((Path(data) / "approvals").glob("schedule-*.json")):
+        try:
+            record = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        for job_id, scope in (record.get("jobs") or {}).items():
+            items = scope.get("items") or {}
+            if isinstance(items, dict) and items:
+                out.append((str(job_id), items, str(scope.get("queue") or "")))
+    return out
+
+
+def _row_signatures(queue):
+    """队列文件里每一行的签名（id → signature）；读不出来时返回 None。"""
+    from .engagement_cycle import load_queue
+    try:
+        rows = load_queue(queue)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    out = {}
+    for row in rows:
+        try:
+            out[str(row["id"])] = _signature(row)
+        except (KeyError, TypeError, ValueError):
+            return None
+    return out
+
+
+def approval_binding(data, queue):
+    """这份队列内容归哪个已批准作业管；不属于任何审批时返回空串。
+
+    授权原来只比路径（`str(Path(queue).resolve())` 有没有出现在审批记录里），
+    所以把已批准的队列复制到 `/tmp` 再 `cycle run --queue` 就能整批走无范围
+    路径：账号、窗口、`policy_overrides`、源码与冻结构建绑定全部跳过，审批
+    形同虚设（2026-11-29 的 drive.py 正是这么跑的）。
+
+    授权要绑的是内容：行的 id 与正文签名没变，换到哪个路径都还是同一个已批准
+    作业的工作，不能因为"路径没出现在审批里"就降级成无范围派发。
+    """
+    if _active.get():
+        return ""
+    target = str(Path(queue).resolve())
+    signatures = _row_signatures(queue)
+    if not signatures:
+        return ""
+    for job_id, items, bound_queue in _approved_records(data):
+        if bound_queue and bound_queue == target:
+            return job_id
+        if all(items.get(key) == value for key, value in signatures.items()):
+            return job_id
+    return ""
+
+
+def bound_items(data):
+    """所有已批准作业绑定过的行签名（id → signature）。
+
+    在审批范围内执行时返回空：本作业的行本来就在自己名下，不必再拦。
+    """
+    if _active.get():
+        return {}
+    out = {}
+    for _job_id, items, _queue_path in _approved_records(data):
+        out.update(items)
+    return out
+
+
 def requires_job(data, queue):
     """A previously bound queue cannot be dispatched by the legacy unscoped wave path."""
-    if _active.get():
-        return False
-    target = str(Path(queue).resolve())
-    for path in (Path(data) / "approvals").glob("schedule-*.json"):
-        record = json.loads(path.read_text())
-        if any(job.get("queue") == target for job in record.get("jobs", {}).values()):
-            return True
-    return False
+    return bool(approval_binding(data, queue))

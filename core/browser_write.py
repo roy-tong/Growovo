@@ -15,7 +15,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from .browser_attach import BridgeError, BrowserAttach
+from .browser_attach import (BridgeError, BrowserAttach,
+                             observe_identity_with_retry)
 from .bridge import discord_engine, gh_post, x_engine
 from .protected_content import is_target_suppressed, mark_protected
 from .ledger import Ledger, TARGET_BLOCKED
@@ -38,6 +39,18 @@ TARGET_FAIL_WORDS = {
           "this post is unavailable", "tweet unavailable"),
 }
 # 渠道级退避条件：窗口内不同目标连续失败到该数量，才判定平台在拒绝整批写。
+# 平台级信号：一旦出现在页面信号字段里，说明平台在拒绝整个渠道（限流、封控），
+# 不需要别的目标佐证，立刻停渠道。其余风控词（verification、automation、
+# unusual activity、slowmode）可以是这一条目标自己的问题，要多个不同目标都
+# 命中才升级成渠道停止，见 execute() 的 stop-word 分支。
+PLATFORM_SIGNALS = {
+    "x": ("429", "rate limit", "captcha", "suspended", "verify your identity"),
+    # 403 在开放目标上出现过，就是账号层被拒（无权评论 / 被风控），不是目标问题；
+    # 锁定或关闭的目标已经在前面按目标级隔离，走不到这里。
+    "github": ("429", "rate limit", "abuse", "403"),
+    "discord": ("429", "rate limit", "captcha"),
+}
+
 CHANNEL_STOP_DISTINCT = 3
 FAIL_WINDOW_SEC = 900
 
@@ -51,12 +64,50 @@ class ActionBlocked(RuntimeError):
 
 
 class StopChannel(RuntimeError):
-    """平台风控信号：停该渠道，不重试、不绕行。"""
+    """平台风控信号：停该渠道，不重试、不绕行。
 
-    def __init__(self, channel: str, reason: str):
+    `reset_at` 是平台自己说的时间（"try again in 15 minutes"、"retry after 900"），
+    能读出来就带上：恢复该听平台的，而不是事后手改一个冷却常量。
+    """
+
+    def __init__(self, channel: str, reason: str, reset_at: str = ""):
         super().__init__("%s 停手：%s" % (channel, reason))
         self.channel = channel
         self.reason = reason
+        self.reset_at = reset_at
+
+
+_RESET_PATTERNS = (
+    (re.compile(r"(?:try again|retry|please wait|wait)\D{0,20}?(\d+)\s*(?:seconds?|secs?|s)\b",
+                re.I), 1),
+    (re.compile(r"(?:try again|retry|please wait|wait)\D{0,20}?(\d+)\s*(?:minutes?|mins?|m)\b",
+                re.I), 60),
+    (re.compile(r"(?:try again|retry|please wait|wait)\D{0,20}?(\d+)\s*(?:hours?|hrs?|h)\b",
+                re.I), 3600),
+    (re.compile(r"retry[-_ ]after\W{0,4}(\d+)\b", re.I), 1),
+)
+
+
+def reset_hint(text: str, *, now: Optional[_dt.datetime] = None) -> str:
+    """从页面/接口信号里读出平台给的恢复时间；读不出就返回空串。
+
+    只认「多久之后可以再来」这种明确表述。X 的日限额页只写"try again later"，
+    没有数字，那就返回空——猜一个时间等于把常量换个地方藏。
+    """
+    low = str(text or "")
+    for pattern, unit in _RESET_PATTERNS:
+        match = pattern.search(low)
+        if not match:
+            continue
+        try:
+            seconds = int(match.group(1)) * unit
+        except (TypeError, ValueError):
+            continue
+        if seconds <= 0 or seconds > 7 * 24 * 3600:
+            continue
+        moment = (now or _dt.datetime.now().astimezone()) + _dt.timedelta(seconds=seconds)
+        return moment.isoformat(timespec="seconds")
+    return ""
 
 
 def _now() -> str:
@@ -69,6 +120,29 @@ def _hit_stop_word(channel: str, text: str) -> str:
         if word in low:
             return word
     return ""
+
+
+# 风控词只许在「页面信号」字段里找。引擎结果同时带回读到的正文（`content`、
+# `readback.lastText`、`text`、`permalink` 等），若整包扫一遍，被回复的那条
+# 消息里写了 "verification" 或有人在吐槽 "rate limit"，一次普通的回读未命中
+# 就会把整条渠道停掉——2026-11-29 的 Discord 停手记录就是这么误判出来的，
+# 当时只能手工删掉 stop 记录才能继续跑。
+SIGNAL_KEYS = frozenset({
+    "err", "error", "reason", "detail", "signal", "hits", "banner", "toast",
+    "stop", "blocked", "code",
+})
+
+
+def _signal_text(value, signal: bool = False) -> str:
+    """只取引擎结果里信号字段下的文本；回读到的正文一律不进风控词判定。"""
+    if isinstance(value, dict):
+        parts = (_signal_text(item, signal or str(key) in SIGNAL_KEYS)
+                 for key, item in value.items())
+        return "\n".join(part for part in parts if part)
+    if isinstance(value, (list, tuple, set)):
+        parts = (_signal_text(item, signal) for item in value)
+        return "\n".join(part for part in parts if part)
+    return str(value) if signal and value not in (None, "") else ""
 
 
 def _github_issue_ref(target: str):
@@ -277,7 +351,7 @@ def execute(channel: str, action: str, data_dir, *, text: str, target: Optional[
                     "X 标签页 visibilityState=%r（后台或屏幕锁定），焦点模拟不可用："
                     "本条不发送、不占额度" % visibility)
             focus["used"] = True
-    identity = attach.observe_identity(channel, tab)
+    identity = observe_identity_with_retry(attach, channel, tab, log=log)
     from . import scheduled_scope
     try:
         scheduled_scope.check_identity(channel, identity.get("handle"))
@@ -418,7 +492,7 @@ def execute(channel: str, action: str, data_dir, *, text: str, target: Optional[
                       ref=ref, detail="平台风控信号：%s" % exc,
                       identity_handle=identity["handle"], actor=actor)
         action_claims.finish(data_dir, key=claim_key, result="rejected")
-        raise StopChannel(channel, str(exc)) from exc
+        raise StopChannel(channel, str(exc), reset_at=reset_hint(str(exc))) from exc
     except BridgeError as exc:
         # The adapter has been called. Losing its response cannot prove no write.
         result.update(error=str(exc), dispatch_unknown=True)
@@ -438,7 +512,9 @@ def execute(channel: str, action: str, data_dir, *, text: str, target: Optional[
                     result="skipped", ledger_result="skipped")
 
     engine_text = json.dumps(result.get("engine") or {}, ensure_ascii=False)
-    stop_word = _hit_stop_word(channel, engine_text if not result["ok"] else "")
+    # 风控词只看信号字段：回读到的正文里出现同样的词不代表平台在拦我们。
+    stop_word = _hit_stop_word(channel, _signal_text(result.get("engine"))
+                               if not result["ok"] else "")
     if stop_word and not result["ok"]:
         detail = "页面出现风控关键词 %r" % stop_word
         if channel == "github" and stop_word == "403" and \
@@ -476,12 +552,35 @@ def execute(channel: str, action: str, data_dir, *, text: str, target: Optional[
                 raise StopChannel(channel, "窗口内 %d 个不同目标连续 422，判定平台拒绝整批写"
                                   % bump["distinct"])
             return result
+        # 到这里是「通用风控词」：它可能是平台在拒绝整批写，也可能只是这一条
+        # 目标自己的问题。判据不能是一次读取——平台级信号（429、rate limit、
+        # captcha、suspended）出现即停；其余风控词要窗口内多个不同目标都命中
+        # 才停渠道，第一个目标先隔离。渠道停止是二值判决，输入不该是一次页面
+        # 观察（根因 C：读侧被当成布尔事实）。
+        bump = _bump_fail(data_dir, channel, str(target or ""))
+        if stop_word not in PLATFORM_SIGNALS.get(channel, ()) \
+                and bump["distinct"] < CHANNEL_STOP_DISTINCT:
+            ledger.append(channel=channel, transport="browser-attach", action=action,
+                          campaign=campaign, target=str(target or "-"),
+                          result="target_rejected", ref=ref,
+                          detail="%s（单目标，%d 个不同目标内未复现）" % (detail, bump["distinct"]),
+                          identity_handle=identity["handle"], actor=actor)
+            action_claims.finish(data_dir, key=claim_key, result="target_rejected")
+            result["ledger_result"] = "target_rejected"
+            result["result"] = "target_rejected"
+            result["target_isolated"] = True
+            result["error"] = ("本目标出现风控词 %r，窗口内不同目标仅 %d 个：先隔离这个目标，"
+                               "不停渠道；再出现 %d 个不同目标才算平台级"
+                               % (stop_word, bump["distinct"], CHANNEL_STOP_DISTINCT))
+            log("[%s/%s] target_rejected %s" % (channel, action, result["error"]))
+            return result
         ledger.append(channel=channel, transport="browser-attach", action=action,
                       campaign=campaign, target=str(target or "-"), result="rejected",
                       ref=ref, detail=detail,
                       identity_handle=identity["handle"], actor=actor)
         action_claims.finish(data_dir, key=claim_key, result="rejected")
-        raise StopChannel(channel, "页面出现 %r" % stop_word)
+        raise StopChannel(channel, "页面出现 %r" % stop_word,
+                          reset_at=reset_hint(_signal_text(result.get("engine"))))
 
     engine = result.get("engine") or {}
     render_lost = (not result["ok"] and channel in TARGET_FAIL_WORDS

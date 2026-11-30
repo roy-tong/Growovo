@@ -84,7 +84,16 @@ mkt cycle baseline-rotate --night 2026-11-29 --by <Owner> \
   --reason "<发布版本与原因>" --expected-current <current-sha256>
 ```
 
-定时 agent 不得自行调用 `baseline-rotate`。已过期作业即使还没签署也必须报 `JOB_WINDOW_EXPIRED`，不能显示成待审批。
+定时 agent 不得自行调用 `baseline-rotate`，引擎也拒绝这样用：轮换要求调用方处在交互终端（非交互返回 `baseline_rotation_requires_interactive_owner`），把 `attested_via` 写进历史，并拒绝把基线轮换到与当前相同的指纹（`source_baseline_already_current`）。2026-11-29 的 `drive.py` 正是用 `--by "roy (drive.py auto: ...)"` 替人签过一次，那条旁路已经堵掉。
+
+签过作业的源码变了、内容没变时，不要轮换基线，也不要重新审内容：
+
+```bash
+mkt cycle jobs-status --file <jobs.json>          # 看 approval.rebind_available
+mkt cycle jobs-rebind --file <jobs.json> --by <Owner>
+```
+
+`jobs-rebind` 逐条核对队列路径、行签名与记录内的 `content_sha256`，只替换 `build` 与 `source`，并把旧指纹、新指纹、署名和时间记进审批历史的 `rebinds`。内容、窗口、账号或 `policy_overrides` 有任何变化一律拒绝（`content_changed:queue|items|scope`），那种情况必须重新审批。已过期作业即使还没签署也必须报 `JOB_WINDOW_EXPIRED`，不能显示成待审批。
 
 预检只读。它按账号、当前队列、已知停止记录、窗口、间隔和已有账本列出每个作业的可排量、缺口、准备负责人及截止时间。未来入站、外部配额变化和平台最终回执需要在当波重新观察。负责人复核队列和接单量后执行 jobs-approve，命令会冻结当前程序、作业窗口、账号与各队列项的正文摘要。Python 解释器、已安装的第三方依赖和宿主浏览器沿用部署环境。定时器按到期时刻调用独立 job-id，写前读取实时停止、身份及额度。正常的队列消费可跨进程恢复。包含 GitHub 动作的批次在批准前检查实际 gh 可执行文件，不把缺命令留到发送时。
 
@@ -121,3 +130,14 @@ jobs-tick 的 changes 提供本次新增的状态变化、阻断原因和下一�
 需要目标拆解、对象和正文级策略时，在调度文件顶层增加 `strategy`、`strategy_sha256` 和 `preparation`。每个 wave 自动继承策略引用，审批同时校验策略哈希、波次 item IDs 和原有队列正文哈希。备料在首波前即可开始，缺料波次保持 `blocked / supply_not_ready`，不会进入发送器；快照齐备后仍需 `jobs-approve` 的精确范围批准。成功发送和回读后，后续波次继续备料。
 
 `preparation.enabled=false` 或没有 `strategy` 时保持原有作业行为。`jobs-tick` dry-run 只读返回备料状态，不运行 miner 或 host adapter。具体引导命令、三条备料支线、host 结果合同和生产验收边界见 `docs/growth-service.md` 第 6.1 节。
+
+## 一句话简报生成调度文件
+
+用户只给一句目标时，`mkt brief` 先按目标选择形态：验证需求/反馈→研究计划；种子用户/冷邮件/合作→定向触达；涨粉/Star/泛泛的营销推广→7 天社区互动；只有明确时间窗加总量才排多波次 campaign。前两种只写 `plan.json`/`plan.md`，不建任务；后两种才编译 `growovo.execution-strategy/1` 和策略绑定的 `jobs.json`。缺省值来自 `data/product-catalog.json` 和账号策略，并逐项标注来源。
+
+```bash
+mkt brief "帮我营销推广 ovo" --total 480 \
+  --start 2026-11-30T12:00:00+08:00 --end 2026-12-01T08:00:00+08:00
+```
+
+总量必须按波次和产品闭合：480 条 X 动作在 20 个整点波次里是每波 24 条、每产品 8 条（1 原创 + 6 回帖 + 1 私信），GitHub 回帖另计。不可整除时在 `brief.json` 的 `assumptions` 里留下调整记录，不静默改数。命令只写本地计划，不发送、不审批、不创建定时器；作业备料齐备后仍需 `jobs-approve`。

@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 from typing import Any, Dict
 
 
@@ -166,25 +167,44 @@ def assert_source_stable(data_dir, *, night, source_dir):
     return status["source_sha256"]
 
 
-def rotate_source_baseline(data_dir, *, night, source_dir, by, reason, expected_current):
-    """Owner-attested baseline rotation; never called by a scheduled agent."""
+def rotate_source_baseline(data_dir, *, night, source_dir, by, reason, expected_current,
+                           interactive=None):
+    """Owner-attested baseline rotation; never called by a scheduled agent.
+
+    轮换的含义是「我看过这次源码变更，它是可接受的」。--by 只是署名，脚本也能
+    填一个人名——之前正是这样：驱动器在探测到 ``source_version_changed`` 之后
+    自动调用 ``baseline-rotate --by "roy (drive.py auto: ...)"``，把源码变更
+    门禁推平，然后用一个没审过的队列副本继续发。所以这里要求调用方处在交互
+    终端里，并把「怎么被署名的」写进历史：非交互调用只能被拒绝。
+
+    同一晚基线已经等于当前指纹时也拒绝——那时轮换不改变任何东西，只会在历史
+    里留下一条「又一次看过」，让真正的变更混在噪声里。
+    """
     from .storage import atomic_write_text
     operator = str(by or "").strip()
     detail = str(reason or "").strip()
     expected = str(expected_current or "").strip()
     if not operator or not detail:
         raise ValueError("source baseline rotation requires by and reason")
+    if interactive is None:
+        interactive = sys.stdin.isatty()
     status = source_baseline_status(data_dir, night=night, source_dir=source_dir)
     if status["status"] == "not_initialized":
         raise ValueError("source_baseline_not_initialized")
+    if not interactive:
+        raise ValueError(
+            "baseline_rotation_requires_interactive_owner（轮换要在终端里由人执行；"
+            "脚本自动轮换等于替人签署一次没被看过的源码变更）")
     current = status["source_sha256"]
     if expected != current:
         raise ValueError("expected_current does not match the current source fingerprint")
+    if status["status"] == "current":
+        raise ValueError("source_baseline_already_current")
     now = dt.datetime.now().astimezone().isoformat(timespec="seconds")
     history = list(status.get("history") or [])
     history.append({"previous_source_sha256": status["baseline_sha256"],
                     "source_sha256": current, "by": operator, "reason": detail,
-                    "rotated_at": now})
+                    "rotated_at": now, "attested_via": "tty" if interactive else "declared"})
     atomic_write_text(Path(status["path"]), json.dumps({
         "schema_version": "growovo.source-baseline/1", "night": night,
         "source_sha256": current, "history": history,

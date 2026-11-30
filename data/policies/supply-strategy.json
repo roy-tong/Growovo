@@ -126,6 +126,61 @@
         "nvda",
         "etf"
       ]
+    },
+    "family-all": {
+      "why": "三产品通用的只读挖掘预设：Askovo 的研究/决策、Growovo 的内容运营、Verovo 的 AI 成本都能进入候选；仍由后续产品分类和内容门禁筛选。",
+      "gh_topics": [
+        "\"customer discovery\" product",
+        "\"product roadmap\" evidence",
+        "\"content operations\"",
+        "\"social media\" workflow",
+        "\"llm cost\" tracking",
+        "\"ai invoice\" reconciliation"
+      ],
+      "x_queries": [
+        "\"customer discovery\" lang:en",
+        "\"user research\" product lang:en",
+        "\"product discovery\" lang:en",
+        "\"roadmap prioritization\" lang:en",
+        "\"churn analysis\" product lang:en",
+        "\"content strategy\" founders lang:en",
+        "\"social media\" growth lang:en",
+        "\"content calendar\" lang:en",
+        "\"community growth\" lang:en",
+        "\"creator workflow\" lang:en",
+        "\"llm cost\" lang:en",
+        "\"ai spend\" lang:en",
+        "\"token usage\" lang:en",
+        "\"agent observability\" lang:en",
+        "\"ai invoice\" lang:en"
+      ],
+      "on_topic_markers": [
+        "agent",
+        "llm",
+        "ai",
+        "model",
+        "product",
+        "research",
+        "customer",
+        "user",
+        "content",
+        "social",
+        "growth",
+        "creator",
+        "community",
+        "cost",
+        "token",
+        "spend",
+        "pricing",
+        "roadmap",
+        "evidence",
+        "discovery",
+        "churn",
+        "workflow",
+        "invoice",
+        "billing"
+      ],
+      "off_topic_markers": []
     }
   },
   "default_why": "当前对外产品是 Verovo（AI 成本与账单核验），默认沿用它的领域搜索词；产品换领域时把 default 改成 product-facts（从 family-facts 派生），或给 supply mine 传 --strategy。代码里不再有任何领域常量。"

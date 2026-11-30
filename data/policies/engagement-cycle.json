@@ -1,0 +1,160 @@
+{
+  "version": 2,
+  "suite": "ovo-nightly",
+  "timezone": "Asia/Shanghai",
+  "window": {
+    "windows": [
+      {
+        "start_hour": 15,
+        "end_hour": 18
+      },
+      {
+        "start_hour": 20,
+        "end_hour": 8
+      }
+    ],
+    "waves_per_night": 11,
+    "budget_sec": 3600,
+    "note": "常规执行窗口：15:00–18:00 与 20:00–次日08:00；六篇技术文章的临时例外已于 2026-11-26 发布后撤销。2026-11-28：每波预算从 1800 秒提高到 3600 秒，避免 min_gap_sec 增加后执行条目过少"
+  },
+  "platforms": {
+    "x": {
+      "publish": {
+        "min_gap_sec": 300,
+        "per_hour": 12,
+        "per_night": 500,
+        "basis": "Owner 2026-11-25：账号为 X Premium，每日 500 条额度；48 条/日是普通账号口径，已作废。夜间 9 波 × 10 条 = 90 条，远低于额度；effective_per_night 由 quota 层派生，报告按可达目标算缺口。2026-11-28：min_gap_sec 从 90 提高到 300，避免与 reply 叠加触发 429",
+        "confidence": "Owner 账号口径（X Premium 500/日）"
+      },
+      "reply": {
+        "min_gap_sec": 120,
+        "per_hour": 30,
+        "per_night": 500,
+        "basis": "Owner 2026-11-25：publish 与 reply 共用账号 500 硬上限；活动计划 480，预留 20。每小时最多 30 个回帖子批，超出按 30＋余量拆批，X 冷却插入 GitHub。2026-11-28：04:03 触发 429，min_gap_sec 从 90 提高到 120，降低累计频率",
+        "confidence": "Owner 账号口径 + shared_daily_caps"
+      }
+    },
+    "github": {
+      "reply": {
+        "min_gap_sec": 45,
+        "per_hour": 15,
+        "per_night": 110,
+        "basis": "官方文档对内容生成类请求的二级限流口径约为 80 次/分钟、500 次/小时；15 次/小时仅占 3%，技术额度不是瓶颈。Owner 2026-11-27：同平台最多连续 2 条，之后等待 rotation_gap 或插入其他平台；GitHub 最小间隔从 20 秒提高到 45 秒，避免快速连发。仍受「同一仓库每夜 1 条」与「每条必须针对具体问题」的自设纪律约束。",
+        "confidence": "官方限流口径 + 本地预算 110"
+      }
+    },
+    "discord": {
+      "publish": {
+        "min_gap_sec": 60,
+        "per_hour": 20,
+        "per_night": 108,
+        "basis": "每频道每波最多 3 条、3 个产品频道（askovo/growovo/verovo），按 Owner 2026-11-21 指定口径；Discord 对正常人类发帖无公开日限，风险来自连发与 slowmode，故按频道级间隔控制。2026-11-28：min_gap_sec 从 25 提高到 60，减少验证码和 slowmode 触发",
+        "confidence": "自设纪律"
+      },
+      "reply": {
+        "min_gap_sec": 25,
+        "per_hour": 6,
+        "per_night": 60,
+        "basis": "只回复允许频道里真实的 @ 提及；与频道发帖分开计数，日预算 60 低于 publish 的 120，因为入站对象有限且优先回复、不制造对话；原生回复路径尚未 live 验证，失败按单目标隔离",
+        "confidence": "自设纪律 + 平台 slowmode"
+      }
+    }
+  },
+  "interleave": {
+    "priority": [
+      "x",
+      "github",
+      "discord"
+    ],
+    "min_gap_sec": 10,
+    "rule": "任意两条动作之间至少间隔 10 秒；同一平台另受 min_gap_sec 约束；同一平台最多连续 2 条，达到上限后优先插入其他平台，没有其他平台可插时等待 rotation_gap_sec（120 秒）再继续；每波最多 61 条（5+41+15+0，2026-11-30 Owner 决定抬到与 wave_targets 合计一致；此前 54 让每波静默少排 7 条）。",
+    "max_actions_per_wave": 61,
+    "max_consecutive_per_channel": 2,
+    "rotation_gap_sec": 120,
+    "gap_rule": "2026-11-29：间隔按动作类型各自计时。原创 300 秒、回帖 120 秒互不占用，渠道内最低间隔取该渠道各动作的最小值（X 为 120 秒），全局 min_gap 继续生效。此前取渠道最大值，会让回帖继承原创的 300 秒，一小时只剩 12 条，与 per_hour(12/30) 冲突。"
+  },
+  "inbox": {
+    "auto_collect": true,
+    "per_actor_cap": 2,
+    "lookback_hours": 36,
+    "order": [
+      "x",
+      "github",
+      "discord"
+    ],
+    "rule": "每波第一段只处理通知里别人给我的回复；入站回复不受每人每夜 2 次上限限制（对方先开口的对话不应被配额挡住），挖掘类回复仍按同一对象每夜最多 2 次动作；已成功回复过的线程不重复"
+  },
+  "queue": {
+    "max_age_hours": 876000,
+    "rule": "Owner 2026-11-24：忽略保鲜期，旧草稿可继续使用，staleness 不再拦截业务；按 content_key/目标账本去重仍生效，已发过的不会重发；通知回复行永不超龄；缺 queued_at 的行按新鲜处理，不删用户草稿"
+  },
+  "quota": {
+    "hour_mode": "calendar",
+    "enforce": true,
+    "rule": "Owner 2026-11-25：所有平台任务严格按账号额度计算；共享池同步扣减，小时／夜间／日上限与单次拆批共同生效。渠道最小间隔、全局间隔、授权、内容和平台停止条件继续生效"
+  },
+  "supply": {
+    "wave_targets": {
+      "x/publish": 5,
+      "x/reply": 41,
+      "github/reply": 15,
+      "discord/publish": 0
+    },
+    "prefetch": {
+      "enabled": false,
+      "lookahead_waves": 2,
+      "sources": [
+        "github",
+        "content"
+      ],
+      "max_queries": 3,
+      "per_query": 10,
+      "gap_sec": 15,
+      "days": 14,
+      "note": "Owner 2026-11-24：挖掘前置完成，波次内不再现挖；供给不足时在波次前单独运行 supply mine，波次只消费已备好的队列"
+    },
+    "rule": "按配置的每波目标度量供给缺口，但每波与整夜的可达目标再受平台日额度与夜间上限压减；报告同时给出 configured 与 effective，配置目标不可达时标 capped_by_daily_budget，不用虚假缺口倒逼凑数"
+  },
+  "content_rules": {
+    "note": "Owner 2026-11-22：配额不改，只调内容规则。原创正文不带外链（链接放首条自回复）；回复必须先有对方正文；回复动作优先落在集中目标上，读数按回复行统计。2026-11-29：短句附和（Exactly / Great point 且无数字、追问或工件）直接拒绝；通知回读显示这类回复被真实用户点名为 bot reply。",
+    "x_publish": {
+      "links_in_body": false,
+      "artifact_min_per_wave": 1
+    },
+    "reply": {
+      "require_context": true,
+      "artifact_min_per_wave": 3,
+      "artifact_min_ratio": 0.1,
+      "reject_generic": true
+    },
+    "focus": {
+      "min_share": 0.5,
+      "targets_file": "state/focus-targets.json"
+    }
+  },
+  "channels": {
+    "discord_allowed_ids": [
+      "1573251023500476427",
+      "1573251156744863786",
+      "1573251185480306709"
+    ],
+    "note": "三个产品频道 askovo/growovo/verovo；入站回读只用这三个，队列只允许发往这三个"
+  },
+  "bridge": {
+    "session": "ovo-night-run",
+    "note": "cycle attach 与 cycle run 必须共用同一 WebBridge 会话，否则执行时看不到 attach 检查过的那组标签页；改名要同时确认该会话里有可见 X、GitHub、Discord 页"
+  },
+  "wave_preflight": {
+    "enabled": true,
+    "rule": "每波开始前只读检查各平台标签页与登录状态；tab_not_found 或 login_required 时本波跳过该渠道，不计发送失败、不触发熔断，原因写入波次摘要的 preflight_skipped"
+  },
+  "wave_stops": {
+    "cooldown_sec": 1800,
+    "probe_actions": 1,
+    "rule": "渠道熔断后冷却 30 分钟，再由下一波放 1 条试探：成功清除停止文件恢复正常排程，失败重新计时；试探失败不改用其他渠道代发，未发的行留在队列"
+  },
+  "channel_holds": {
+    "discord": "2026-11-25T23:59:00+08:00"
+  },
+  "channel_holds_note": "Owner 2026-11-25 07:12：今早只做 X 和 GitHub。Discord 原停用到 10:00，但补跑在 10:21 时 hold 已到期，误发 1 条并再次 indeterminate；现延长停用到今日 23:59，停止文件保留待人工核实。"
+}

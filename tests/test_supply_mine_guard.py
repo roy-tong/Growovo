@@ -108,3 +108,57 @@ class WriteWindowGuardTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SearchBudgetIntegrationTest(unittest.TestCase):
+    """搜索也会触发 429：预算耗尽/限流页必须停止，而不是继续翻页。"""
+
+    def _attach(self):
+        attach = mock.Mock()
+        attach.attach_site.return_value = 11
+        attach.observe_identity.return_value = {"screen_name": "elliwoodtong"}
+        attach.route_spa.return_value = "spa"
+        return attach
+
+    def test_exhausted_budget_skips_without_navigation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            now = datetime.now().astimezone()
+            (data / "state").mkdir()
+            (data / "state" / "search-budget-x.json").write_text(json.dumps({
+                "window_start": now.isoformat(timespec="seconds"),
+                "count": 12,
+                "last_query_at": now.isoformat(timespec="seconds"),
+            }), encoding="utf-8")
+            attach = self._attach()
+            got = supply_mine.mine_x(data, queries=["q"], attach=attach, now=now)
+            self.assertTrue(got.get("skipped"))
+            self.assertEqual("search_budget_exhausted", got["reason"])
+            attach.route_spa.assert_not_called()
+
+    def test_rate_limited_page_sets_cooldown_and_stops(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            now = datetime.now().astimezone()
+            attach = self._attach()
+
+            def dispatch(*args):
+                code = args[-1] if args else ""
+                if "document.body" in str(code):
+                    return "Rate limit exceeded. Please try again later."
+                return []
+
+            attach.eval.side_effect = dispatch
+            got = supply_mine.mine_x(data, queries=["q1", "q2"], attach=attach,
+                                     now=now, sleep=lambda *_: None)
+            self.assertEqual("rate_limited", got.get("stop_reason"))
+            state = json.loads((data / "state" / "search-budget-x.json").read_text())
+            self.assertIn("cooldown_until", state)
+
+            attach.route_spa.reset_mock()
+            blocked = supply_mine.mine_x(data, queries=["q3"], attach=attach,
+                                         now=now + timedelta(minutes=5),
+                                         sleep=lambda *_: None)
+            self.assertTrue(blocked.get("skipped"))
+            self.assertEqual("search_cooldown", blocked["reason"])
+            attach.route_spa.assert_not_called()

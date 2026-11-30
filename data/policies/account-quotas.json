@@ -1,0 +1,104 @@
+{
+  "version": 1,
+  "accounts": [
+    {
+      "account_id": "x-elliwoodtong",
+      "platform": "x",
+      "handle": "@elliwoodtong",
+      "account_tier": "premium",
+      "subscription_tier": "premium",
+      "daily_caps": {
+        "publish": 500
+      },
+      "shared_daily_caps": [
+        {
+          "actions": [
+            "publish",
+            "reply"
+          ],
+          "cap": 500
+        }
+      ],
+      "source": "owner_declared",
+      "updated_at": "2026-11-25",
+      "note": "Owner 确认该账号为 X Premium，原创每日额度 500；其他动作未在此覆盖时沿用系统默认。只覆盖日额度，小时节奏、内容门禁和平台停止条件不变。"
+    },
+    {
+      "account_id": "email-default",
+      "platform": "email",
+      "account_tier": "unknown",
+      "daily_caps": {
+        "publish": 100,
+        "reply": 100,
+        "message": 100
+      },
+      "source": "system_default",
+      "updated_at": "2026-11-25",
+      "note": "当前日预算迁移自 INTERVALS；实际账号等级与平台额度待账号证据更新。"
+    },
+    {
+      "account_id": "reddit-default",
+      "platform": "reddit",
+      "account_tier": "unknown",
+      "daily_caps": {
+        "publish": 3,
+        "reply": 20,
+        "message": 10
+      },
+      "source": "system_default",
+      "updated_at": "2026-11-25",
+      "note": "当前日预算迁移自 INTERVALS；实际账号等级与平台额度待账号证据更新。"
+    },
+    {
+      "account_id": "linkedin-default",
+      "platform": "linkedin",
+      "account_tier": "unknown",
+      "daily_caps": {
+        "message": 10,
+        "reply": 20
+      },
+      "source": "system_default",
+      "updated_at": "2026-11-25",
+      "note": "当前日预算迁移自 INTERVALS；实际账号等级与平台额度待账号证据更新。"
+    },
+    {
+      "account_id": "github-roy-tong",
+      "platform": "github",
+      "handle": "@roy-tong",
+      "account_tier": "unknown",
+      "daily_caps": {
+        "reply": 110,
+        "publish": 10,
+        "search": 500
+      },
+      "source": "account_observed",
+      "updated_at": "2026-11-25",
+      "note": "2026-11-25 cycle attach 观测 github:roy-tong；日预算沿用原默认值，账号等级仍 unknown。"
+    },
+    {
+      "account_id": "discord-default",
+      "platform": "discord",
+      "account_tier": "unknown",
+      "daily_caps": {
+        "publish": 120,
+        "reply": 60
+      },
+      "source": "system_default",
+      "updated_at": "2026-11-25",
+      "note": "当前日预算迁移自 INTERVALS；实际账号等级与平台额度待账号证据更新。"
+    },
+    {
+      "account_id": "hn-default",
+      "platform": "hn",
+      "account_tier": "unknown",
+      "daily_caps": {
+        "publish": 1,
+        "reply": 30,
+        "search": 500
+      },
+      "source": "system_default",
+      "updated_at": "2026-11-25",
+      "note": "当前日预算迁移自 INTERVALS；实际账号等级与平台额度待账号证据更新。"
+    }
+  ]
+}

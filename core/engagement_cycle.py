@@ -34,37 +34,14 @@ from .ledger import Ledger, TARGET_BLOCKED
 from .throttle import Throttle
 from . import content_rules
 from . import supply_pool
-
-DEFAULT_POLICY = {
-    "window": {"start_hour": 22, "end_hour": 7, "waves_per_night": 9},
-    "platforms": {
-        "x": {
-            "publish": {"min_gap_sec": 90, "per_hour": 10, "per_night": 90},
-            "reply": {"min_gap_sec": 90, "per_hour": 20, "per_night": 180},
-        },
-        "github": {"reply": {"min_gap_sec": 45, "per_hour": 15, "per_night": 135}},
-        "discord": {"publish": {"min_gap_sec": 25, "per_hour": 9, "per_night": 108},
-                    "reply": {"min_gap_sec": 25, "per_hour": 6, "per_night": 60}},
-    },
-    "interleave": {"priority": ["x", "github", "discord"], "min_gap_sec": 15,
-                   "max_actions_per_wave": 51,
-                   "max_consecutive_per_channel": 2,
-                   "rotation_gap_sec": 120},
-    "inbox": {"per_actor_cap": 2, "lookback_hours": 36, "auto_collect": False,
-              "order": ["x", "github", "discord"]},
-    "queue": {"max_age_hours": 12},
-    "quota": {"hour_mode": "rolling"},
-    "supply": {
-        "wave_targets": {"x/publish": 10, "x/reply": 20,
-                         "github/reply": 15, "discord/publish": 9},
-        "prefetch": {"enabled": False, "lookahead_waves": 2,
-                     "sources": ["github", "content"], "max_queries": 3,
-                     "per_query": 10, "gap_sec": 15, "days": 14},
-    },
-    "channels": {"discord_allowed_ids": []},
-    "bridge": {"session": ""},
-    "wave_stops": {"cooldown_sec": 1800, "probe_actions": 1},
-}
+# 策略单源在 policy_source：`DEFAULT_POLICY` 是代码给的保守缺省与结构，
+# 实际节奏值以 data/policies/engagement-cycle.json 为准，来源逐键可查。
+from .policy_source import (DEFAULT_POLICY, DEFAULT_WAVE_BUDGET_SEC, FLOORS,
+                            POLICY_LOAD_INVALID, POLICY_LOAD_MISSING,
+                            POLICY_LOAD_OK, POLICY_LOAD_UNREADABLE,
+                            load as _policy_source_load,
+                            report as _policy_source_report,
+                            wave_budget_sec)
 
 
 TEXT_REQUIRED_ACTIONS = {"publish", "reply", "message"}
@@ -136,39 +113,23 @@ def _parse(value: Any, tz: Optional[_dt.tzinfo] = None) -> Optional[_dt.datetime
     return got
 
 
-POLICY_LOAD_OK = "ok"
-POLICY_LOAD_MISSING = "missing"
-POLICY_LOAD_INVALID = "invalid"
-POLICY_LOAD_UNREADABLE = "unreadable"
-
+# `POLICY_LOAD_*` 与 `DEFAULT_POLICY` 都从 policy_source 导入并在此转出，
+# 保持 `cycle.POLICY_LOAD_INVALID` 这类既有调用面不变。
 _WARNED_POLICY_LOADS: set = set()
 
 
 def policy_load_report(data_dir) -> Dict[str, Any]:
-    """这份策略文件到底是怎么来的：读到了、没有、还是读坏了。
+    """这份策略文件到底是怎么来的：读到了、没有、还是读坏了；哪些键来自文件。
 
-    为什么需要这个：`load_policy` 在文件写坏时会静默回落到 `DEFAULT_POLICY`。
+    为什么需要这个：`load_policy` 在文件写坏时会回落到 `DEFAULT_POLICY`。
     回落本身是对的（不能因为配置写坏就整晚不干活），但**不能说都不说**——
     默认节奏和用户配的节奏可以差很远，降级跑完的报告看起来和正常跑完一模一样。
     `effective_policy.sha256` 还会给这次降级盖一个"确定性"的章，反而更像正常。
 
     所以降级必须留痕：报告里有 `status`，人能看到 `error`，测试能断言它。
+    合并本身在 `policy_source`；这里只保留既有字段名和告警节奏。
     """
-    path = Path(data_dir) / "policies" / "engagement-cycle.json"
-    if not path.is_file():
-        return {"status": POLICY_LOAD_MISSING, "path": str(path),
-                "defaults": True,
-                "error": "policies/engagement-cycle.json 不存在，全部使用内置缺省"}
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        return {"status": POLICY_LOAD_INVALID if isinstance(exc, ValueError)
-                else POLICY_LOAD_UNREADABLE,
-                "path": str(path), "defaults": True, "error": str(exc)}
-    if not isinstance(payload, dict):
-        return {"status": POLICY_LOAD_INVALID, "path": str(path), "defaults": True,
-                "error": "顶层不是 JSON 对象，整份策略被忽略"}
-    return {"status": POLICY_LOAD_OK, "path": str(path), "defaults": False, "error": ""}
+    return _policy_source_report(data_dir)
 
 
 def _warn_policy_degraded(report: Dict[str, Any]) -> None:
@@ -193,30 +154,13 @@ def _warn_policy_degraded(report: Dict[str, Any]) -> None:
 def load_policy(data_dir) -> Dict[str, Any]:
     """读 data/policies/engagement-cycle.json；缺失字段回落到保守缺省。
 
-    回落时通过 `policy_load_report()` 留痕并向 stderr 警告一次——
-    静默降级会让定时任务在错误前提下正常跑完，这是不能接受的。
+    合并规则、逐键来源、下限抬升都在 `policy_source.load()`，本函数只负责
+    按既有节奏告警：文件在但用不了时向 stderr 说一次。静默降级会让定时任务
+    在错误前提下正常跑完，这是不能接受的。
     """
-    path = Path(data_dir) / "policies" / "engagement-cycle.json"
-    got: Dict[str, Any] = {}
-    if path.is_file():
-        try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(payload, dict):
-                got = payload
-        except (OSError, json.JSONDecodeError):
-            got = {}
-    _warn_policy_degraded(policy_load_report(data_dir))
-    policy = json.loads(json.dumps(DEFAULT_POLICY))
-    for key, value in got.items():
-        if isinstance(value, dict) and isinstance(policy.get(key), dict):
-            for sub, sub_value in value.items():
-                if isinstance(sub_value, dict) and isinstance(policy[key].get(sub), dict):
-                    policy[key][sub].update(sub_value)
-                else:
-                    policy[key][sub] = sub_value
-        else:
-            policy[key] = value
-    return policy
+    loaded = _policy_source_load(data_dir)
+    _warn_policy_degraded(loaded["report"])
+    return loaded["policy"]
 
 
 def bridge_session(policy: Dict[str, Any]) -> str:
@@ -701,7 +645,10 @@ def plan(queue: List[Dict[str, Any]], policy: Dict[str, Any], *, ledger: Ledger,
     data_dir 传数据目录时读取集中目标清单，命中的行优先排程。
     policy_load 传 `policy_load_report()` 的结果时，这份计划会记录策略是读到的
     还是回落的；不传则记为 injected（调用方自备策略对象）。
+    budget_sec 传 0 表示"取策略 window.budget_sec"；显式正数优先（签名作业
+    的预算已绑进审批，不能被策略文件改大）。
     """
+    budget_sec = wave_budget_sec(policy, budget_sec)
     start = night_start(now, policy)
     from .effective_policy import EffectivePolicy
     effective_policy = EffectivePolicy.compile(policy, now, data_dir=data_dir)
@@ -960,6 +907,15 @@ def plan(queue: List[Dict[str, Any]], policy: Dict[str, Any], *, ledger: Ledger,
                    for channel, actions in (policy.get("platforms") or {}).items()
                    for action in (actions or {})]
     budget = budget_rows(policy, used=used, throttle=throttle)
+    # 每波总条数上限也是一层压减：配置的 wave_targets 之和超过
+    # max_actions_per_wave 时，无论供给多足都排不进来。以前这层压减不出现在
+    # 报告里，缺口和额度压减混在一起，看起来像「供给不足」而一直补货。
+    #
+    # 两件事要分开：targets_exceed_cap 是配置本身对不上（该改策略），
+    # capped_by_wave_limit 是本波真的被上限削掉了条目（该知道少了多少）。
+    configured_total = sum(int(value or 0) for value in targets.values())
+    targets_exceed_cap = bool(limit and configured_total > limit)
+    wave_capped = bool(targets_exceed_cap and sum(planned.values()) >= limit)
     supply = {}
     for key in sorted(set(action_keys) | set(targets)):
         target = int(targets.get(key) or 0)
@@ -979,6 +935,8 @@ def plan(queue: List[Dict[str, Any]], policy: Dict[str, Any], *, ledger: Ledger,
                 day_left is not None and int(day_left) < target),
             "capped_by_night_budget": bool(
                 night_left is not None and int(night_left) < target),
+            "capped_by_wave_limit": bool(
+                wave_capped and scheduled_count < effective),
             "queued": queued, "scheduled": scheduled_count,
             "rejected": rejected_by_key.get(key, 0),
             "gap": max(0, effective - scheduled_count),
@@ -1016,6 +974,9 @@ def plan(queue: List[Dict[str, Any]], policy: Dict[str, Any], *, ledger: Ledger,
                   for key, value in used["night"].items()},
         "planned": planned,
         "supply": supply,
+        "wave_limit": {"max_actions": limit, "configured_targets": configured_total,
+                       "targets_exceed_cap": targets_exceed_cap,
+                       "capped_by_wave_limit": wave_capped},
         "budget": budget,
         "safety": safety,
         "effective_policy": effective_policy.explain(),
@@ -1343,6 +1304,50 @@ def stop_path(data_dir, night: str, channel: str) -> Path:
 
 STOP_COOLDOWN_SEC = 1800
 STOP_PROBE_ACTIONS = 1
+# 同一个渠道反复被停，冷却按次翻倍（1h、2h、4h，封顶 6h），并最多回溯一周。
+# 一次性平台抖动和「这个账号这周一直在被拦」需要不同的恢复节奏；原来两者都
+# 走同一个手写常量 1800 秒。
+STOP_ESCALATION_WINDOW_NIGHTS = 7
+STOP_ESCALATION_CAP_SEC = 6 * 3600
+
+
+def _recent_stop_count(data_dir, night: str, channel: str,
+                       window: int = STOP_ESCALATION_WINDOW_NIGHTS) -> int:
+    """同一渠道在最近若干天里被停过几次（不含当晚，同账号才算）。"""
+    try:
+        anchor = _dt.date.fromisoformat(night)
+    except ValueError:
+        return 0
+    from . import scheduled_scope
+    account = scheduled_scope.account(channel)
+    count = 0
+    for path in stop_path(data_dir, night, channel).parent.glob("????-??-??-%s.json" % channel):
+        try:
+            day = _dt.date.fromisoformat(path.name[:10])
+        except ValueError:
+            continue
+        if day >= anchor or (anchor - day).days > window:
+            continue
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(record, dict):
+            continue
+        if account and record.get("account") not in {None, account}:
+            continue
+        count += 1
+    return count
+
+
+def escalated_cooldown(data_dir, night: str, channel: str,
+                       cooldown: int = STOP_COOLDOWN_SEC) -> int:
+    """本次停手该冷却多久：基础冷却 × 2^历史停手次数，封顶 6 小时。"""
+    base = max(0, int(cooldown))
+    repeats = _recent_stop_count(data_dir, night, channel)
+    if not repeats:
+        return base
+    return min(STOP_ESCALATION_CAP_SEC, base * (2 ** min(repeats, 8)))
 
 
 def is_stopped(data_dir, night: str, channel: str) -> bool:
@@ -1408,7 +1413,13 @@ def stop_state(data_dir, night: str, channel: str, *, now: Optional[_dt.datetime
     if at is None:
         return "open"
     when = now or _now()
-    if (when - at).total_seconds() >= max(0, int(cooldown)):
+    reset = _parse(record.get("reset_at"))
+    if reset is not None:
+        # 平台自己说了什么时候可以再来（页面上的 "try again in N minutes"、
+        # 接口的 retry-after）：之前一律 open，过了就放一条试探。用平台的时间
+        # 而不是本地常量，恢复节奏才跟得上真实限流窗口。
+        return "open" if when < reset else "half_open"
+    if (when - at).total_seconds() >= escalated_cooldown(data_dir, night, channel, cooldown):
         return "half_open"
     return "open"
 
@@ -1439,7 +1450,8 @@ def clear_stopped(data_dir, night: str, channel: str) -> bool:
 
 
 def mark_stopped(data_dir, night: str, channel: str, reason: str,
-                 requires_human_resolution: bool = False, unresolved_ref: str = "") -> Path:
+                 requires_human_resolution: bool = False, unresolved_ref: str = "",
+                 reset_at: str = "") -> Path:
     path = stop_path(data_dir, night, channel)
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {"channel": channel, "night": night, "reason": reason,
@@ -1447,6 +1459,10 @@ def mark_stopped(data_dir, night: str, channel: str, reason: str,
     from . import scheduled_scope
     if scheduled_scope.account(channel):
         payload["account"] = scheduled_scope.account(channel)
+    if reset_at:
+        # 平台给的恢复时间：只记录不解释，stop_state 用它决定什么时候可以试探。
+        payload["reset_at"] = str(reset_at)
+    payload["repeat_stops"] = _recent_stop_count(data_dir, night, channel)
     if re.search(r"\b429\b", reason):
         payload["manual_resume_required"] = True
     if requires_human_resolution:
@@ -1507,6 +1523,8 @@ def _run(data_dir, *, go: bool = False, queue_path=None, max_actions: int = 0,
     policy = scheduled_scope.effective_policy(data_dir)
     if scheduled_scope.targets():
         policy.setdefault("supply", {})["wave_targets"] = scheduled_scope.targets()
+    # 0/未给时按策略 window.budget_sec；签名作业显式传自己的预算。
+    budget_sec = wave_budget_sec(policy, budget_sec)
     used_session = _use_session(session or bridge_session(policy))
     now = now or _now()
     start = night_start(now, policy)
@@ -1515,6 +1533,17 @@ def _run(data_dir, *, go: bool = False, queue_path=None, max_actions: int = 0,
     night = night_key(start)
     wave = wave_id or now.strftime("%H%M")
     campaign = "night-%s-w%s" % (night, wave)
+    queue_file = queue_path or (data_dir / "state" / "engagement-queue.json")
+    bound_job = scheduled_scope.approval_binding(data_dir, queue_file)
+    if bound_job:
+        # 授权绑内容不绑路径：这份队列的行属于某个已批准作业，复制到别的路径
+        # 也还是它的工作，只能在它的窗口、账号与 policy_overrides 里执行。
+        # 先于源码版本检查判定——越权派发不该等着构建对齐才被拒；dry-run 也
+        # 一样拒，否则预览会报出这条路径其实跑不了的排程。
+        return {"ok": False, "reason": "scheduled_queue_requires_job",
+                "approved_job": bound_job,
+                "next": "这份队列内容已绑进作业 %s 的审批；用 cycle jobs-tick 在该作业的"
+                        "窗口与账号范围内执行，不要复制队列文件绕过审批" % bound_job}
     from .run_manifest import SourceVersionChanged, assert_source_stable, source_fingerprint
     source_dir = Path(__file__).resolve().parents[1]
     approved_source = scheduled_scope.approved_source_sha256()
@@ -1534,9 +1563,6 @@ def _run(data_dir, *, go: bool = False, queue_path=None, max_actions: int = 0,
     from .runtime import RunContext
     context = RunContext.create(data_dir, campaign, wave, now=now,
                                 metadata={"bridge_session": used_session})
-    queue_file = queue_path or (data_dir / "state" / "engagement-queue.json")
-    if go and scheduled_scope.requires_job(data_dir, queue_file):
-        return {"ok": False, "reason": "scheduled_queue_requires_job"}
     if go and bool((policy.get("business") or {}).get("require_baseline", False)):
         from . import business_observations
         if not business_observations.has_baseline(data_dir, night):
@@ -1684,6 +1710,7 @@ def _run(data_dir, *, go: bool = False, queue_path=None, max_actions: int = 0,
                    "target": row["target"],
                    "age_hours": _age_hours(row, now=now)} for row in stale],
         "usage": prepared["usage"], "supply": prepared["supply"],
+        "wave_limit": prepared["wave_limit"],
         "content": prepared["content"], "content_text": prepared["content_text"],
         "content_gate": prepared["content_gate"], "safety": prepared["safety"],
         # 策略是读到的还是回落的，必须出现在每一波的结果里：静默降级会让
@@ -1766,6 +1793,18 @@ def _run(data_dir, *, go: bool = False, queue_path=None, max_actions: int = 0,
                     _defer(item, "stop_probe_pending")
                     continue
                 probes_left[item["channel"]] -= 1
+            kept.append(item)
+        pending = kept
+    bound = scheduled_scope.bound_items(data_dir)
+    if bound:
+        kept = []
+        for item in pending:
+            if bound.get(item["id"]) == scheduled_scope._signature(item):
+                # 这一行已经被某个作业的审批绑定。同一条内容不能从无范围路径派发，
+                # 否则审批签的账号、窗口和 policy_overrides 全被跳过。复制队列也
+                # 换不掉这层绑定——绑的是内容，不是文件路径。
+                _defer(item, "approval_required")
+                continue
             kept.append(item)
         pending = kept
     inbox_tracking.mark_planned(data_dir, pending, wave=wave, now=now)
@@ -1918,7 +1957,8 @@ def _run(data_dir, *, go: bool = False, queue_path=None, max_actions: int = 0,
                     summary["stopped"][row["channel"]] = "indeterminate_pending_review"
                     log("[%s] 结果未知：本渠道停批，人工裁决前不再发送" % row["channel"])
             except StopChannel as exc:
-                mark_stopped(data_dir, night, row["channel"], exc.reason)
+                mark_stopped(data_dir, night, row["channel"], exc.reason,
+                             reset_at=str(getattr(exc, "reset_at", "") or ""))
                 dropped.add(row["channel"])
                 summary["stopped"][row["channel"]] = exc.reason
                 if row["channel"] in half_open:
@@ -2095,7 +2135,10 @@ def smoke() -> Dict[str, Any]:
         "window_evening": night_start(_dt.datetime(2026, 11, 20, 22, 2, tzinfo=tz), policy) is not None,
         "window_morning": night_start(_dt.datetime(2026, 11, 21, 6, 59, tzinfo=tz), policy) is not None,
         "window_outside": night_start(_dt.datetime(2026, 11, 21, 12, 0, tzinfo=tz), policy) is None,
-        "x_gap": channel_gap(policy, "x") == 90,
-        "discord_gap": channel_gap(policy, "discord") == 25,
+        # 自检断言的是事故下限，不是某个具体数字：把 90 写成硬编码会跟着
+        # 缺省值一起过期（2026-11-28 抬到 300/120 之后这里静默失真）。
+        "x_gap": (action_gap(policy, "x", "publish") >= FLOORS["platforms.x.publish.min_gap_sec"]
+                  and action_gap(policy, "x", "reply") >= FLOORS["platforms.x.reply.min_gap_sec"]),
+        "discord_gap": channel_gap(policy, "discord") >= 25,
     }
     return {"ok": all(checks.values()), "checks": checks}
