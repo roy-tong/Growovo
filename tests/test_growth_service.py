@@ -30,6 +30,11 @@ class GrowthServiceTest(unittest.TestCase):
     def test_start_is_idempotent_and_next_action_follows_dependencies(self):
         again = growth_service.start(self.data, goal())
         self.assertEqual(self.sid, again["id"])
+        self.assertEqual(self.sid, self.service["correlation"]["campaign"])
+        self.assertEqual(str(Path(self.data).resolve()),
+                         self.service["correlation"]["workspace_id"])
+        self.assertTrue(self.service["correlation"]["run_id"].startswith("run:"))
+        self.assertEqual("in_progress", self.service["task_state"]["state"])
         self.assertEqual("diagnose-product", growth_service.next_action(self.data, self.sid)["id"])
         self.complete("diagnose-product")
         self.assertEqual("baseline-observe", growth_service.next_action(self.data, self.sid)["id"])

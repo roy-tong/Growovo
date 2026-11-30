@@ -46,6 +46,15 @@ class EffectivePolicy:
             return self._decision(False, "content", reason)
         return self._decision(True, "allowed", "allowed")
 
+    def reject(self, row: Dict[str, Any], stage: str, reason: str) -> str:
+        """记录一次带阶段的拒绝并返回原因，供门禁链直接 `return` 消费。
+
+        `stage` 由调用方显式给出（与 `PRECEDENCE` 同名），不再经过
+        `from_legacy_reason` 事后猜层；拒绝原因保持原字符串，既有报告不变。
+        """
+        self.record(row, self._decision(False, stage, reason))
+        return reason
+
     def from_legacy_reason(self, reason: str) -> Dict[str, Any]:
         reason = str(reason or "unknown")
         if reason in {"suppressed", "paused", "global_pause"}:

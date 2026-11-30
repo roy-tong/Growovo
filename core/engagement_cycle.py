@@ -39,6 +39,7 @@ from . import supply_pool
 from .policy_source import (DEFAULT_POLICY, DEFAULT_WAVE_BUDGET_SEC, FLOORS,
                             POLICY_LOAD_INVALID, POLICY_LOAD_MISSING,
                             POLICY_LOAD_OK, POLICY_LOAD_UNREADABLE,
+                            feasibility as _policy_source_feasibility,
                             load as _policy_source_load,
                             report as _policy_source_report,
                             wave_budget_sec)
@@ -684,10 +685,19 @@ def plan(queue: List[Dict[str, Any]], policy: Dict[str, Any], *, ledger: Ledger,
     planned: Dict[str, int] = {}
     actors: Dict[str, int] = dict(used["actors"])
 
-    def _reject(row: Dict[str, Any], reason: str) -> None:
+    def _reject(row: Dict[str, Any], reason: str, stage: str = "") -> str:
+        """记录一次明确的拒绝：先写 skipped，再落策略决策。
+
+        `stage` 给出时按该阶段记录（门禁链用）；不给时沿用既有原因映射，
+        供内容门禁等事后拒绝使用。返回原因，方便调用方直接 `return`。
+        """
         skipped.append({"channel": row["channel"], "action": row["action"],
                         "target": row["target"], "reason": reason})
-        effective_policy.record(row, effective_policy.from_legacy_reason(reason))
+        if stage:
+            effective_policy.reject(row, stage, reason)
+        else:
+            effective_policy.record(row, effective_policy.from_legacy_reason(reason))
+        return reason
 
     def _candidate_rows() -> List[Dict[str, Any]]:
         inbox: List[Dict[str, Any]] = []
@@ -698,6 +708,9 @@ def plan(queue: List[Dict[str, Any]], policy: Dict[str, Any], *, ledger: Ledger,
                 inbox.append(row)
             elif row["channel"] in rest:
                 rest[row["channel"]].append(row)
+            else:
+                # 渠道不在排程优先级里也不能静默消失：每个候选都要有明确去向。
+                _reject(row, "channel_not_in_priority", "eligibility")
         order = [str(x) for x in ((policy.get("inbox") or {}).get("order") or priority)]
         by_channel: Dict[str, List[Dict[str, Any]]] = {}
         for row in inbox:
@@ -750,111 +763,125 @@ def plan(queue: List[Dict[str, Any]], policy: Dict[str, Any], *, ledger: Ledger,
                 runtime_blockers[channel] = "channel_stopped"
             elif not platform_compliance.owner_attested_active(data_dir, channel, now=now):
                 runtime_blockers[channel] = "account_authorization_required"
-    for row in _candidate_rows():
+    def _gate(row: Dict[str, Any]) -> str:
+        """单行的唯一门禁：按 PRECEDENCE 返回第一个拒绝原因，不做排程。
+
+        阶段顺序与 `effective_policy.PRECEDENCE` 一致：suppress/pause →
+        identity/approval → cooldown → safety → content → quota →
+        eligibility/ranking。安全与配额只在动作本身受支持时生效，
+        未配置的动作留到 eligibility 统一报 `unsupported`。
+        排程状态（planned/seen/actors）只在通过门禁后更新，所以每个候选
+        要么被排程，要么带原因进 skipped。
+        """
         channel = row["channel"]
-        if channel in runtime_blockers:
-            _reject(row, runtime_blockers[channel])
-            continue
+        lookup = "%s/%s" % (channel, row["action"])
+        spec = action_spec(policy, channel, row["action"])
         account = channel_accounts.get(channel) or scheduled_scope.account(channel)
         row_throttle = throttle
         if account and data_dir is not None:
             if channel not in scoped_throttles:
                 scoped_throttles[channel] = Throttle(Path(data_dir) / "state", account=account, strict=True)
             row_throttle = scoped_throttles[channel]
-            try:
-                row_throttle.validate_identity(channel, row["action"])
-            except ThrottleError as exc:
-                _reject(row, str(exc).split("：")[0])
-                continue
-        hold_until = holds.get(row["channel"])
-        if hold_until and now < hold_until:
-            _reject(row, "channel_hold")
-            continue
-        if _stale(row, tz=now.tzinfo, now=now, limit_sec=_stale_limit(policy)):
-            _reject(row, "stale_row")
-            continue
+
+        # 1. suppress / pause
+        if channel in runtime_blockers:
+            reason = runtime_blockers[channel]
+            stage = "identity" if reason == "account_authorization_required" else "suppress"
+            return _reject(row, reason, stage)
         if data_dir is not None and channel == "x" and row["target"]:
             from .protected_content import is_target_suppressed
             if is_target_suppressed(data_dir, row["target"]):
-                _reject(row, "protected_account")
-                continue
-        spec = action_spec(policy, row["channel"], row["action"])
-        if not spec:
-            _reject(row, "unsupported")
-            continue
-        if not row["text"]:
-            _reject(row, "text_empty")
-            continue
-        bad_content = content_rules.check_row(row, policy)
-        if bad_content:
-            _reject(row, bad_content)
-            continue
-        if row["action"] == "reply" and not row["target"]:
-            _reject(row, "target_required")
-            continue
-        if row["channel"] == "discord":
+                return _reject(row, "protected_account", "suppress")
+        if row["action"] == "reply" and row["target"] and ledger_index.blocked(
+                channel, row["target"]):
+            return _reject(row, "target_isolated", "suppress")
+        if row["action"] == "reply" and ledger_index.committed(channel, row["target"]):
+            # 已提交是幂等终态，不是「额度不够」：先于配额判断，避免把
+            # 已处理的线程误报成小时额度耗尽。
+            return _reject(row, "already_done", "suppress")
+
+        # 2. identity / approval
+        if account and data_dir is not None:
+            try:
+                row_throttle.validate_identity(channel, row["action"])
+            except ThrottleError as exc:
+                return _reject(row, str(exc).split("：")[0], "identity")
+        if channel == "discord":
             # 原生回复的 target 是 channel_id:message_id，按频道 ID 判白名单。
             dc_id = str(row.get("channel_id") or str(row["target"]).split(":")[0])
             if allowed_dc and dc_id not in allowed_dc:
-                _reject(row, "channel_not_allowed")
-                continue
-        key = _candidate_key(row)
-        if key in seen:
-            _reject(row, "duplicate_in_queue")
-            continue
-        seen.add(key)
+                return _reject(row, "channel_not_allowed", "approval")
 
-        lookup = "%s/%s" % (row["channel"], row["action"])
-        if row["action"] == "reply" and row["target"] and ledger_index.blocked(
-                row["channel"], row["target"]):
-            _reject(row, "target_isolated")
-            continue
-        if row["action"] == "reply" and ledger_index.committed(row["channel"], row["target"]):
-            _reject(row, "already_done")
-            continue
-        night_used = used["night"].get(lookup, 0) + planned.get(lookup, 0)
-        if (enforced or account) and night_used >= int(spec.get("per_night") or 0):
-            _reject(row, "night_quota_exhausted")
-            continue
-        hour_used = used["hour"].get(lookup, 0) + planned.get(lookup, 0)
-        if (enforced or account) and hour_used >= int(spec.get("per_hour") or 0):
-            _reject(row, "hour_quota_exhausted")
-            continue
-        if (enforced or account) and row_throttle is not None:
-            left = row_throttle.remaining(row["channel"], row["action"])
-            quota_actions = getattr(row_throttle, "quota_actions", None)
-            shared_actions = (quota_actions(row["channel"], row["action"])
-                              if callable(quota_actions) else [row["action"]])
-            if not isinstance(shared_actions, (list, tuple, set)):
-                shared_actions = [row["action"]]
-            planned_shared = sum(
-                planned.get("%s/%s" % (row["channel"], item), 0)
-                for item in shared_actions)
-            if left is not None and left - planned_shared <= 0:
-                _reject(row, "daily_quota_exhausted")
-                continue
-        safety_row = safety.get(lookup) or {"status": "missing", "left": None}
-        if safety_row["status"] == "missing":
-            _reject(row, "safety_cap_missing")
-            continue
-        if safety_row["status"] == "enforced" and \
-                int(safety_row["left"]) - planned.get(lookup, 0) <= 0:
-            _reject(row, "safety_cap_exhausted")
-            continue
-        wave_target = int(targets.get(lookup) or 0)
-        if wave_target and planned.get(lookup, 0) >= wave_target:
-            # 波次构成目标（10/20/15/9），不是配额上限：先保证每个动作键拿到
-            # 自己的份额，X 的渠道间隔才不会把 GitHub/Discord 挤出预算。
-            _reject(row, "wave_target_met")
-            continue
+        # 3. cooldown
+        hold_until = holds.get(channel)
+        if hold_until and now < hold_until:
+            return _reject(row, "channel_hold", "cooldown")
+
+        # 4. safety（只对已配置的动作生效）
+        if spec:
+            safety_row = safety.get(lookup) or {"status": "missing", "left": None}
+            if safety_row["status"] == "missing":
+                return _reject(row, "safety_cap_missing", "safety")
+            if safety_row["status"] == "enforced" and \
+                    int(safety_row["left"]) - planned.get(lookup, 0) <= 0:
+                return _reject(row, "safety_cap_exhausted", "safety")
+
+        # 5. content
+        if not row["text"]:
+            return _reject(row, "text_empty", "content")
+        bad_content = content_rules.check_row(row, policy)
+        if bad_content:
+            return _reject(row, bad_content, "content")
+        if row["action"] == "reply" and not row["target"]:
+            return _reject(row, "target_required", "content")
+
+        # 6. quota
+        if spec:
+            night_used = used["night"].get(lookup, 0) + planned.get(lookup, 0)
+            if (enforced or account) and night_used >= int(spec.get("per_night") or 0):
+                return _reject(row, "night_quota_exhausted", "quota")
+            hour_used = used["hour"].get(lookup, 0) + planned.get(lookup, 0)
+            if (enforced or account) and hour_used >= int(spec.get("per_hour") or 0):
+                return _reject(row, "hour_quota_exhausted", "quota")
+            if (enforced or account) and row_throttle is not None:
+                left = row_throttle.remaining(channel, row["action"])
+                quota_actions = getattr(row_throttle, "quota_actions", None)
+                shared_actions = (quota_actions(channel, row["action"])
+                                  if callable(quota_actions) else [row["action"]])
+                if not isinstance(shared_actions, (list, tuple, set)):
+                    shared_actions = [row["action"]]
+                planned_shared = sum(
+                    planned.get("%s/%s" % (channel, item), 0)
+                    for item in shared_actions)
+                if left is not None and left - planned_shared <= 0:
+                    return _reject(row, "daily_quota_exhausted", "quota")
+            wave_target = int(targets.get(lookup) or 0)
+            if wave_target and planned.get(lookup, 0) >= wave_target:
+                # 波次构成目标（10/20/15/9），不是配额上限：先保证每个动作键拿到
+                # 自己的份额，X 的渠道间隔才不会把 GitHub/Discord 挤出预算。
+                return _reject(row, "wave_target_met", "quota")
         actor_key = row["actor"].lower() if row["action"] == "reply" else ""
         if actor_key and row.get("source") != "inbox" and actors.get(actor_key, 0) >= cap:
-            _reject(row, "actor_cap")
-            continue
+            return _reject(row, "actor_cap", "quota")
         if limit and len(scheduled) >= limit:
-            _reject(row, "wave_cap")
-            continue
+            return _reject(row, "wave_cap", "quota")
 
+        # 7. eligibility / ranking
+        if _stale(row, tz=now.tzinfo, now=now, limit_sec=_stale_limit(policy)):
+            return _reject(row, "stale_row", "eligibility")
+        if not spec:
+            return _reject(row, "unsupported", "eligibility")
+        key = _candidate_key(row)
+        if key in seen:
+            return _reject(row, "duplicate_in_queue", "eligibility")
+        seen.add(key)
+        return ""
+
+    for row in _candidate_rows():
+        if _gate(row):
+            continue
+        lookup = "%s/%s" % (row["channel"], row["action"])
+        actor_key = row["actor"].lower() if row["action"] == "reply" else ""
         if row["channel"] != streak_channel:
             streak = 0
         blocked = bool(max_consec and row["channel"] == streak_channel
@@ -980,6 +1007,7 @@ def plan(queue: List[Dict[str, Any]], policy: Dict[str, Any], *, ledger: Ledger,
         "budget": budget,
         "safety": safety,
         "effective_policy": effective_policy.explain(),
+        "feasibility": _policy_source_feasibility(policy),
         "policy_load": dict(policy_load or {"status": "injected", "path": "",
                                             "defaults": False, "error": ""}),
         "content": content,

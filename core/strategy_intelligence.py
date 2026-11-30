@@ -72,7 +72,7 @@ def _examples(card, rows):
     return examples[:5]
 
 
-def strategy_cards(rows=None):
+def strategy_cards(rows=None, *, with_examples: bool = True):
     rows = list(experience.load() if rows is None else rows)
     cards = []
     for mechanism, principle in tactics.MECHANISMS.items():
@@ -91,7 +91,9 @@ def strategy_cards(rows=None):
                               "docs/playbooks/战术/非常规增长战术总表.md#" + mechanism,
                               "docs/playbooks/经验库/experience.jsonl"],
         }
-        card["corpus_examples"] = _examples(card, rows)
+        # 日卡只需要选择结果，不需要逐条语料匹配：606 行经验 × 20 张卡
+        # 每次调用都是纯开销，`with_examples=False` 跳过。
+        card["corpus_examples"] = _examples(card, rows) if with_examples else []
         strategy_eligible = sum(row["strategy_eligible"] for row in card["corpus_examples"])
         card["usage_boundary"] = "conditional_strategy" if strategy_eligible else "experiment_only"
         cards.append(card)
@@ -146,9 +148,9 @@ def _missing(card, context):
     return missing
 
 
-def select_strategy(context):
+def select_strategy(context, *, with_examples: bool = True):
     candidates = []
-    for card in strategy_cards():
+    for card in strategy_cards(with_examples=with_examples):
         score, reasons = _score(card, context)
         missing = _missing(card, context)
         candidates.append(dict(card, eligible=not missing, missing_inputs=missing,
@@ -204,7 +206,24 @@ def adjust_strategy(context, card, outcomes):
             "evidence_status": "observed_context_not_causal_proof"}
 
 
-def recommend(context, outcomes):
-    selection = select_strategy(context)
-    card = selection["selected"][0] if selection["selected"] else selection["candidates"][0]
-    return dict(selection, adjustment=adjust_strategy(context, card, outcomes))
+STATUS_SELECTED = "SELECTED"
+STATUS_NO_FEASIBLE = "NO_FEASIBLE_STRATEGY"
+
+
+def recommend(context, outcomes, *, with_examples: bool = True):
+    """选择并调整策略；没有可执行策略时给出显式状态，不拿候选凑数。
+
+    以前所有策略都缺输入时仍会取评分最高的候选进入调整，产出"基于不可执行
+    策略的规划"。现在把这种情况标成 `NO_FEASIBLE_STRATEGY`，返回缺失输入，
+    让上游先补资产/授权/事件，再谈调整。
+    """
+    selection = select_strategy(context, with_examples=with_examples)
+    if not selection["selected"]:
+        top = selection["candidates"][0] if selection["candidates"] else {}
+        return dict(selection, status=STATUS_NO_FEASIBLE,
+                    blocked_strategy=str(top.get("id") or ""),
+                    missing_inputs=list(top.get("missing_inputs") or []),
+                    adjustment=None,
+                    next_action="补齐缺失输入后再调整；不基于不可执行策略做规划")
+    return dict(selection, status=STATUS_SELECTED,
+                adjustment=adjust_strategy(context, selection["selected"][0], outcomes))

@@ -25,7 +25,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .grow_lock import locked, run_lock
 from . import grow_schedule as gs
-from . import platform_caps, result_card
+from . import platform_caps, result_card, task_state
 from .attribution import OutcomeLedger
 from .grow_compile import SCHEMA, CompileError, compile_run
 from .ledger import Ledger
@@ -1161,6 +1161,10 @@ class GrowRunV2:
                                  readings=(data.get("telemetry", {})
                                            .get("days", {}).get(on, {})
                                            .get("readings") or {}))
+        # G-05：日卡与 growth-service、夜间波次共用同一运行关联契约。
+        from .runtime import RunContext
+        card["correlation"] = RunContext.create(
+            data_dir, str(data["id"]), str(on)).correlation()
         self.save(data)
         return card
 
@@ -1239,7 +1243,7 @@ class GrowRunV2:
             "suppressed": sum(int(v.get("suppressed") or 0) for v in counts.values()),
         }
         decisions = [d for d in data.get("decisions") or [] if d.get("on") == on]
-        return {
+        card = {
             "schema": "growovo.daily-card/1",
             "run": data["id"],
             "date": on,
@@ -1257,6 +1261,58 @@ class GrowRunV2:
                          "last": decisions[-1] if decisions else None},
             "go": bool(data.get("go")),
             "status": data.get("status"),
+            "task_state": task_state.normalize("grow_v2", data.get("status")),
+        }
+        card["strategy"] = self._strategy_decision(data, card)
+        return card
+
+    @staticmethod
+    def _strategy_decision(data: Dict[str, Any], card: Dict[str, Any]) -> Dict[str, Any]:
+        """把日结果卡映射成策略上下文并给出只读建议。
+
+        上下文只取显式字段：没有质量分就记 0，缺的输入由
+        `strategy_intelligence.recommend` 的 `missing_inputs` 暴露，不猜。
+        建议不自动修改执行参数——`continue` / `optimize` 仍由负责人决定。
+        """
+        from . import strategy_intelligence
+        learning = data.get("learning") or {}
+        published = card.get("published") or {}
+        readings = card.get("readings") or {}
+        channels = sorted({
+            str(key).split("/")[0]
+            for key in ((data.get("quota") or {}).get("action_weights") or {})
+            if key
+        })
+        context = {
+            "intent": str(data.get("intent") or "scale"),
+            "stage": str(data.get("stage") or "early"),
+            "channels": channels,
+            "quality_score": float(learning.get("quality_score") or 0),
+            "accepted_results": int(learning.get("accepted_results") or 0),
+            "product_assets": list(data.get("product_assets") or []),
+            "paid_allowed": bool(data.get("paid_allowed")),
+            "event": data.get("event"),
+        }
+        outcomes = {
+            "actions": int(published.get("total") or 0),
+            "qualified_interactions": int(readings.get("interactions") or 0),
+            "first_runs": int(readings.get("first_runs") or 0),
+            "accepted_results": context["accepted_results"],
+            "second_use": int(learning.get("second_use") or 0),
+            "quality_score": context["quality_score"],
+            "channel_stop": learning.get("channel_stop"),
+        }
+        decision = strategy_intelligence.recommend(context, outcomes,
+                                                   with_examples=False)
+        return {
+            "decision_id": decision.get("decision_id"),
+            "status": decision.get("status"),
+            "selected": [row.get("id") for row in decision.get("selected") or []],
+            "adjustment": decision.get("adjustment"),
+            "blocked_strategy": decision.get("blocked_strategy"),
+            "missing_inputs": decision.get("missing_inputs") or [],
+            "evidence_status": decision.get("evidence_status"),
+            "basis": "日结果卡显式字段；未自动修改执行参数，由负责人决定 continue/optimize",
         }
 
     @staticmethod
@@ -1365,6 +1421,18 @@ class GrowRunV2:
             if learning.get("error"):
                 lines.append(f"采集异常：{learning['error']}")
             lines.extend(f"- {c.get('detail', '')}" for c in learning.get("changes") or [])
+        strategy = card.get("strategy") or {}
+        if strategy:
+            lines += ["", "## 策略建议（只读）",
+                      f"- 状态：{strategy.get('status') or 'UNKNOWN'}"]
+            adjustment = strategy.get("adjustment") or {}
+            if adjustment:
+                lines.append(f"- 下一步：{adjustment.get('action')}"
+                             f"（{adjustment.get('reason') or '按当前结果调整'}）")
+            elif strategy.get("missing_inputs"):
+                lines.append("- 缺失输入：" + "、".join(
+                    str(item) for item in strategy["missing_inputs"]))
+            lines.append(f"- 边界：{strategy.get('basis')}")
         decision = card.get("decision") or {}
         lines += ["", "## 今天要不要调整",
                   "默认继续。看完上面的数，你也可以决定优化策略：",
