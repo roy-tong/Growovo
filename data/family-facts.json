@@ -1,7 +1,7 @@
 {
   "product": {
-    "name": "ovo family (Askovo / Growovo / Verovo)",
-    "what": "Three MIT open-source tools for the agent era. Askovo: product and business research with evidence grades E0-E5, customer discovery, need validation and an auditable research chain. Growovo: agent-native GTM operator that plans and runs replies, posts and email with approval gates and a reviewable ledger. Verovo: buyer-side AI cost and invoice reconciliation, token accounting, FinOps, task economics, cost per verified success and delivery verification.",
+    "name": "OVO Lab (Askovo / Growovo / Verovo / Folovo)",
+    "what": "Four MIT open-source tools for the agent era. Askovo: product and business research with evidence grades E0-E5, customer discovery, need validation and an auditable research chain. Growovo: agent-native GTM operator that plans and runs replies, posts and email with approval gates and a reviewable ledger. Verovo: buyer-side AI cost and invoice reconciliation, token accounting, FinOps, task economics, cost per verified success and delivery verification. Folovo: evidence-first content and document production from any signal.",
     "url": "https://github.com/roy-tong/Verovo",
     "stage": "launched",
     "product_type": "devtool",

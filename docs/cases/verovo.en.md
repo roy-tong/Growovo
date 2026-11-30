@@ -1,6 +1,6 @@
 # Case: Verovo — what one full GTM cycle taught Growovo
 
-> **Role**: the "verification layer" of the ovo family (LLM output verification). What makes this case special: it predates Growovo, and the holes it fell into became Growovo's defaults directly.
+> **Role**: the "verification layer" of the OVO Lab product line (LLM output verification). What makes this case special: it predates Growovo, and the holes it fell into became Growovo's defaults directly.
 > **Period**: 2026-08-16 → 2026-10-31 (~2.5-month full-cycle retrospective) · current phase executing · data as of 2026-11-02
 > **[中文版](verovo.md)**
 
@@ -50,7 +50,7 @@ This is not "we learned from failure" rhetoric — it is a line-by-line price→
 
 ## Current phase (×10 aggressive targets, preregistered)
 
-Since 2026-10-31, Verovo instantiates the ovo family growth methodology in its own execution master: targets up an order of magnitude (stars ≥2,200, ≥20 paying customers, ≥$25,000, deadline 2026-12-31), launch week 11/09–13, **mid-check 11/14: if the launch doesn't happen or adds <300 stars → year-end targets drop one tier**, trigger data on record. The master opens with an honesty preamble: at current measured coefficients (delivery chain ~1–3 stars/week, two cold rounds at 0 conversion), ×10 is not reachable in 9 weeks; the plausibly reachable path (launch pulse × scaled distribution × free-task funnel) is unverified for this project — if it doesn't run, downgrade per the rules; no forcing, no silent target edits.
+Since 2026-10-31, Verovo instantiates the OVO Lab growth methodology in its own execution master: targets up an order of magnitude (stars ≥2,200, ≥20 paying customers, ≥$25,000, deadline 2026-12-31), launch week 11/09–13, **mid-check 11/14: if the launch doesn't happen or adds <300 stars → year-end targets drop one tier**, trigger data on record. The master opens with an honesty preamble: at current measured coefficients (delivery chain ~1–3 stars/week, two cold rounds at 0 conversion), ×10 is not reachable in 9 weeks; the plausibly reachable path (launch pulse × scaled distribution × free-task funnel) is unverified for this project — if it doesn't run, downgrade per the rules; no forcing, no silent target edits.
 
 ## Launch-week ledger (from 2026-11-02; operator and human separate)
 

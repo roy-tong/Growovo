@@ -6,7 +6,7 @@
 
 ## Background and goal
 
-[Askovo](https://github.com/roy-tong/askovo) is the "judgment layer" of the ovo family: a SURE evidence engine that grounds product and business reasoning in verifiable evidence chains. Its relationship with Growovo is upstream/downstream — Askovo answers "what should be done", Growovo answers "where do users come from".
+[Askovo](https://github.com/roy-tong/askovo) is the "judgment layer" of the OVO Lab product line: a SURE evidence engine that grounds product and business reasoning in verifiable evidence chains. Its relationship with Growovo is upstream/downstream — Askovo answers "what should be done", Growovo answers "where do users come from".
 
 This case runs Askovo as Growovo's **first dogfood client**: no new capabilities, no demo data — one end-to-end pass through the four GTM phases.
 

@@ -11,9 +11,9 @@ Open-source AI go-to-market and growth operator. Find users, execute growth work
 
 Growovo is an AI-native growth service for independent developers, open-source maintainers and small teams without a dedicated operations function. Provide product facts, a target audience and authorized channels. Growovo finds qualified opportunities, handles routine operations, follows up relationships, and keeps execution, engagement, activation and retention on separate evidence layers.
 
-[OVO unified website](https://roy-tong.github.io/ovo/en.html) · [Controlled-run example](https://roy-tong.github.io/Growovo/examples/controlled-run.en.html) · [Current capabilities](docs/feature-status.md) · [中文 README](README.md)
+[OVO Lab unified website](https://roy-tong.github.io/ovo/en.html) · [Controlled-run example](https://roy-tong.github.io/Growovo/examples/controlled-run.en.html) · [Current capabilities](docs/feature-status.md) · [中文 README](README.md)
 
-**Follow the build:** [X @elliwoodtong](https://x.com/elliwoodtong) · [Join the OVO Discord](https://discord.gg/UqrM8MCXb)
+**Follow the build:** [X @elliwoodtong](https://x.com/elliwoodtong) · [Join the OVO Lab Discord](https://discord.gg/UqrM8MCXb)
 
 ```bash
 # Stable

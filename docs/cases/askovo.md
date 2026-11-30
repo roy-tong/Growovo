@@ -6,7 +6,7 @@
 
 ## 背景与目标
 
-[Askovo](https://github.com/roy-tong/askovo) 是 ovo 家族的「判断层」：SURE 证据引擎，把产品与业务推理落在可核验的证据链上。它与 Growovo 的关系是上下游——Askovo 回答「该做什么」，Growovo 回答「用户从哪来」。
+[Askovo](https://github.com/roy-tong/askovo) 是 OVO Lab 产品线的「判断层」：SURE 证据引擎，把产品与业务推理落在可核验的证据链上。它与 Growovo 的关系是上下游——Askovo 回答「该做什么」，Growovo 回答「用户从哪来」。
 
 本次案例把 Askovo 作为 Growovo 的 **首个 dogfood 客户**：不开新能力、不写演示数据，端到端跑一遍 GTM 四阶段。
 
