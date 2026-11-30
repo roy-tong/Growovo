@@ -243,7 +243,9 @@ def register(parser):
     item.add_argument("--handle", required=True)
     item.add_argument("--by", required=True)
     item = sub.add_parser("delegate", help="一句话建立长期增长业务委托")
-    item.add_argument("--objective", required=True)
+    item.add_argument("--objective", default="")
+    item.add_argument("--from-brief", default="",
+                      help="从 mkt brief 产出的 handoff.json 建立委托")
     item.add_argument("--repo", default=".")
     item.add_argument("--slug", default="")
     item.add_argument("--channel", action="append", default=[])
@@ -353,12 +355,31 @@ def handle(args, data_dir):
     try:
         if args.growth_action == "delegate":
             from . import growth_mandate
+            objective, repo_path = args.objective, args.repo
+            channels, mode, success = args.channel or None, args.mode, args.success
+            authorization_ref = args.authorization_ref
+            if args.from_brief:
+                payload = json.loads(Path(args.from_brief).read_text(encoding="utf-8"))
+                if payload.get("schema") != "growovo.brief-handoff/1":
+                    raise ValueError("--from-brief 需要 growovo.brief-handoff/1")
+                product = payload.get("product") or {}
+                repo_path = str(product.get("repo_path") or "")
+                if not repo_path:
+                    raise ValueError("handoff 缺少 repo_path；先运行 mkt brief --repo ... --save-profile")
+                objective = str(payload.get("objective") or "")
+                channels = list(payload.get("channels") or channels or [])
+                mode = str(payload.get("mode") or mode)
+                success = list(payload.get("success_criteria") or success or [])
+                authorization_ref = str((payload.get("authorization") or {}).get("ref")
+                                        or authorization_ref)
+            if not objective.strip():
+                raise ValueError("delegate 需要 --objective 或 --from-brief")
             payload = growth_mandate.delegate(
-                data_dir, objective=args.objective, repo_path=args.repo,
-                slug=args.slug, channels=args.channel or None,
-                human_minutes=args.minutes, mode=args.mode,
-                success_criteria=args.success,
-                authorization_ref=args.authorization_ref,
+                data_dir, objective=objective, repo_path=repo_path,
+                slug=args.slug, channels=channels,
+                human_minutes=args.minutes, mode=mode,
+                success_criteria=success,
+                authorization_ref=authorization_ref,
                 budget_ref=args.budget_ref,
                 reporting={"cadence": args.reporting}, by=args.by)
             if args.json:

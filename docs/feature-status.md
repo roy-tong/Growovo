@@ -1,5 +1,15 @@
 # Growovo: implementation status
 
+## Zero-config product identity and brief handoff (working tree, 2026-11-30)
+
+- `core/product_profile.py` resolves the product a brief serves from `data/product-profile.json`, `--profile`, `--repo`, a public link, or a catalog match. An unmatched product returns `needs_product_context` and an intake plan; it never falls back to Askovo, Growovo or Verovo.
+- `mkt brief --repo PATH --save-profile` writes a draft profile from the repository README. Missing audience, outcome or asset fields downgrade campaign, engagement and outreach requests to a research plan instead of scheduling work against empty fields.
+- Every brief writes `handoff.json`. `mkt growth delegate --from-brief handoff.json --by NAME` starts the existing Growth Service with the objective, product, success criteria and authorization reference; it reuses the current preparation and worker path and does not add a second execution engine.
+- `mkt brief --intent FILE` accepts `growovo.brief-intent/1` from the host agent. Activation and retention intents produce a diagnosis plan (funnel definition, existing-data check, five user interviews, breakpoint and next action); channel and pricing intents produce research plans. Keyword routing remains the fallback, not the only semantic layer.
+- Supply discovery resolves search terms from the workspace profile first. `data/policies/supply-strategy.json` now defaults to `product-facts` instead of the Verovo preset; the OVO workspace selects `verovo-ai-cost` explicitly in its local profile, so the choice is a product binding rather than a shipped default.
+- Research samples and outreach pools scale by business context (`niche-dev`, `high-acv`, `consumer`, `default`); the plan labels these as experiment starting points, not professional judgment.
+- Verification: three non-OVO domains (photo editor, 3D print farm, time-series database) get their own product identity and never mention OVO; unknown-product intake, repo profile, profile-driven supply queries, host intent diagnosis and the brief-to-service handoff have focused regressions. The full offline suite passes 3027 tests (2 skipped). A read-only public-link probe identified `darktable`, `OctoPrint` and `TimescaleDB` from their GitHub URLs without a product profile; none fell back to OVO, `第一批真实用户` routed to first-user research and `采用率` routed to activation diagnosis.
+
 ## One-line campaign brief (working tree, 2026-11-30)
 
 - `mkt brief "帮我营销推广 ovo"` resolves products, channels, metrics, window, X volume and the per-wave original cap from one sentence. Missing fields come from `data/product-catalog.json` and the account policy; every default or adjustment is recorded with its source in `brief.json`.

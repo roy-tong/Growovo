@@ -137,12 +137,22 @@ class PresetIsAPolicyChoice(unittest.TestCase):
             space.close()
 
     def test_workspace_without_policy_uses_the_shipped_one(self):
-        """临时工作区没有策略文件时回落仓库自带策略，而不是回落到「没有搜索词」。"""
-        space = Workspace()
+        """临时工作区没有策略文件时回落仓库自带策略，并按自己的事实派生搜索词。"""
+        space = Workspace(fact_pack=facts("print farm", ("print farm queue", "filament drying")))
         try:
             strat = supply_strategy.resolve(space.data)
             self.assertEqual("fallback_packaged", strat["load"]["status"])
             self.assertTrue(strat["gh_topics"])
+            self.assertIn("print farm queue", " ".join(strat["gh_topics"]))
+        finally:
+            space.close()
+
+    def test_no_profile_and_no_facts_fails_loudly(self):
+        """没有产品档案、也没有事实包时，不静默回落到别的产品。"""
+        space = Workspace()
+        try:
+            with self.assertRaises(supply_strategy.StrategyError):
+                supply_strategy.resolve(space.data)
         finally:
             space.close()
 

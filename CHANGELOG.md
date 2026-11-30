@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Zero-config product identity: `data/product-profile.json`, `--profile`, `--repo` and public links resolve the product a brief serves; an unmatched product becomes `product_intake` instead of defaulting to OVO.
+- `mkt brief` writes `handoff.json`; `mkt growth delegate --from-brief` starts the existing Growth Service without a second execution engine.
+- Host intent contract `growovo.brief-intent/1` adds activation/retention diagnosis and channel/pricing research on top of the keyword fallback.
+- Supply strategy derives from profile keywords; the shipped default is now `product-facts`, not the Verovo preset.
+- The product catalog, brief patterns and supply strategy ship inside the wheel (`core/*_data.json`), so `mkt brief` and `mkt supply` work in a pip/pipx install without a repository checkout. A regression keeps the packaged copies identical to `data/`.
+
 ## 1.3.0 — 2026-11-30
 
 ### Added

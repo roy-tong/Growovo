@@ -52,6 +52,7 @@ def load_catalog(path, *, data_dir=None):
     if data_dir:
         candidates.append(Path(data_dir) / "product-catalog.json")
     candidates.append(Path(__file__).resolve().parents[1] / "data" / "product-catalog.json")
+    candidates.append(Path(__file__).resolve().parent / "product_catalog_data.json")
     for candidate in candidates:
         if candidate.is_file():
             payload = json.loads(candidate.read_text(encoding="utf-8"))
@@ -235,12 +236,12 @@ def _wave_count_for(total, hours, product_count):
 def interpret(text, *, now=None, catalog_path="", data_dir=None, start="", end="",
               total=None, originals_per_wave=None, products="", channels="",
               wave_count=None, wave_interval_hours=None, message_share=None,
-              assumptions_extra=None):
+              assumptions_extra=None, catalog_doc=None):
     brief_text = _text(text)
     if not brief_text:
         raise BriefError("简报不能为空；例如：mkt brief \"帮我营销推广 ovo\"")
     current = _instant(now, "--now") if now else dt.datetime.now().astimezone()
-    catalog = load_catalog(catalog_path, data_dir=data_dir)
+    catalog = catalog_doc or load_catalog(catalog_path, data_dir=data_dir)
     assumptions = []
 
     if start or end:
@@ -589,7 +590,7 @@ def _gates(interpretation, plan, jobs):
 def run(text, *, data_dir, out="", now=None, start="", end="", total=None,
         originals_per_wave=None, products="", channels="", catalog="",
         campaign_id="", force=False, wave_count=None, wave_interval_hours=None,
-        message_share=None, assumptions_extra=None):
+        message_share=None, assumptions_extra=None, catalog_doc=None):
     directory = Path(out) if out else None
     interpretation = interpret(text, now=now, catalog_path=catalog, data_dir=data_dir,
                                start=start, end=end, total=total,
@@ -598,8 +599,9 @@ def run(text, *, data_dir, out="", now=None, start="", end="", total=None,
                                wave_count=wave_count,
                                wave_interval_hours=wave_interval_hours,
                                message_share=message_share,
-                               assumptions_extra=assumptions_extra)
-    catalog_doc = load_catalog(catalog, data_dir=data_dir)
+                               assumptions_extra=assumptions_extra,
+                               catalog_doc=catalog_doc)
+    catalog_doc = catalog_doc or load_catalog(catalog, data_dir=data_dir)
     campaign = build_campaign(interpretation, catalog_doc, campaign_id=campaign_id)
     campaign_id = campaign["campaign"]["id"]
     plan = compile_plan(campaign)

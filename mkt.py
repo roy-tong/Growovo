@@ -4964,7 +4964,10 @@ def cmd_brief(args):
         start=args.start, end=args.end, total=args.total,
         originals_per_wave=args.originals_per_wave,
         products=args.products, channels=args.channels,
-        catalog=args.catalog, campaign_id=args.id, force=args.force)
+        catalog=args.catalog, campaign_id=args.id, force=args.force,
+        repo=args.repo, profile_path=args.profile, save_profile=args.save_profile,
+        intent=(json.loads(Path(args.intent).read_text(encoding="utf-8"))
+                if args.intent else None))
     if args.json:
         print(json.dumps(payload, ensure_ascii=False, indent=1))
     else:
@@ -6316,6 +6319,10 @@ def build_parser():
     sp.add_argument("--products", default="", help="逗号分隔的产品 id；默认按简报或产品目录")
     sp.add_argument("--channels", default="", help="逗号分隔：x,github；默认按简报")
     sp.add_argument("--catalog", default="", help="产品目录 JSON；默认 data/product-catalog.json")
+    sp.add_argument("--repo", default="", help="本地产品仓库；从中建立产品档案")
+    sp.add_argument("--profile", default="", help="产品档案 JSON；优先于工作区档案")
+    sp.add_argument("--save-profile", action="store_true", help="把 --repo 建立的产品档案写入工作区")
+    sp.add_argument("--intent", default="", help="宿主语义决策 JSON（growovo.brief-intent/1）")
     sp.add_argument("--out", default="", help="输出目录；默认 data/state/briefs/<形态或 campaign>")
     sp.add_argument("--id", default="", help="campaign id；默认按产品和开始时间生成")
     sp.add_argument("--now", default="", help="带时区的当前时间，用于解析「今天/明天」")

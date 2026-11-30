@@ -3,6 +3,8 @@ import json
 import sys
 import tempfile
 import unittest
+
+from tests.support_supply_fixture import write_family_facts
 from pathlib import Path
 from unittest import mock
 
@@ -48,6 +50,7 @@ class PreparationRuntimeTest(unittest.TestCase):
         payload = json.loads(Path("examples/execution-strategy-300.json").read_text())
         self.strategy = output_strategy.compile_strategy(payload)
         self.tmp = tempfile.TemporaryDirectory()
+        write_family_facts(Path(self.tmp.name))
 
     def tearDown(self):
         self.tmp.cleanup()
