@@ -4,6 +4,8 @@ import json
 import tempfile
 import threading
 import unittest
+
+from tests.support_supply_fixture import write_family_facts
 from pathlib import Path
 import sys
 from unittest import mock
@@ -55,6 +57,7 @@ class PlanTest(unittest.TestCase):
 class WorkerTest(unittest.TestCase):
     def test_worker_runs_read_only_miner_and_returns_report(self):
         with tempfile.TemporaryDirectory() as tmp:
+            write_family_facts(Path(tmp))
             report = {"ok": True, "rows": 3, "merge": {"added": 3}}
             entered = threading.Event()
             release = threading.Event()
@@ -81,6 +84,7 @@ class WorkerTest(unittest.TestCase):
 
     def test_miner_failure_does_not_escape_into_sending_loop(self):
         with tempfile.TemporaryDirectory() as tmp:
+            write_family_facts(Path(tmp))
             with mock.patch("core.supply_mine.mine_github", side_effect=RuntimeError("boom")):
                 worker = Prefetcher(tmp, policy(sources=["github"]), log=lambda *_: None)
                 worker.start()
@@ -118,6 +122,7 @@ class CancellationTest(unittest.TestCase):
                 "body": "How do you track LLM cost?", "repo": "a/b"}]}
 
         with tempfile.TemporaryDirectory() as tmp:
+            write_family_facts(Path(tmp))
             got = supply_mine.mine_github(
                 tmp, queries=["q1", "q2", "q3"], gap=0, search=search,
                 stop_event=stop)

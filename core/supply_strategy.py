@@ -235,35 +235,84 @@ def derive(facts: Dict[str, Any], product_name: str = "") -> Dict[str, Any]:
             "on_topic_markers": markers[:MARKER_LIMIT], "off_topic_markers": []}
 
 
+def _profile_strategy(profile):
+    supply = profile.get("supply") or {}
+    if supply.get("gh_topics") or supply.get("x_queries"):
+        return {
+            "gh_topics": [str(item) for item in supply.get("gh_topics") or []],
+            "x_queries": [str(item) for item in supply.get("x_queries") or []],
+            "on_topic_markers": [item.lower() for item in
+                                 (supply.get("gh_topics") or []) + (supply.get("x_queries") or [])],
+            "off_topic_markers": [],
+        }, "profile:explicit"
+    keywords = list(profile.get("keywords") or [])
+    if not keywords:
+        return None, ""
+    from . import product_profile
+    audience = profile.get("audience") or {}
+    facts = {
+        "product": {"name": profile.get("name") or "",
+                    "what": profile.get("what") or "",
+                    "keywords": keywords},
+        "icp": [{"hypothesis": audience.get("trigger") or ""}] if audience.get("trigger") else [],
+    }
+    body = derive(facts, str(profile.get("name") or ""))
+    return body, "profile:derive"
+
+
 def resolve(data_dir=None, name: Optional[str] = None,
             facts: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """取一份可执行策略：preset 名 → 搜索词 + 相关性门槛。"""
+    """取一份可执行策略：工作区产品档案 → preset 名 → 搜索词与相关性门槛。"""
     policy = load_policy(data_dir)
+    profile = None
+    if not name:
+        try:
+            from . import product_profile
+            profile = product_profile.load(data_dir)
+        except Exception:
+            profile = None
+    profile_body, profile_source = (None, "")
+    if profile and not name:
+        if (profile.get("supply") or {}).get("preset"):
+            name = (profile.get("supply") or {})["preset"]
+        else:
+            profile_body, profile_source = _profile_strategy(profile)
+            if profile_body:
+                name = "__product_profile__"
     preset_name = str(name or policy["default"])
     presets = policy["presets"]
-    if preset_name not in presets:
-        raise StrategyError("未知搜索策略：%s（可选 %s）"
-                            % (preset_name, "、".join(sorted(presets))))
-    preset = presets[preset_name] or {}
-    if preset.get("derive"):
-        facts = facts if facts is not None else load_facts(data_dir)
-        body = derive(facts, str((facts.get("product") or {}).get("name") or ""))
-        source = "derive:%s" % preset["derive"]
+    if preset_name == "__product_profile__" and profile_body:
+        preset = {"why": "从工作区产品档案派生搜索词"}
+        body = profile_body
+        source = profile_source
     else:
-        body = {
-            "gh_topics": [str(item) for item in preset.get("gh_topics") or []],
-            "x_queries": [str(item) for item in preset.get("x_queries") or []],
-            "on_topic_markers": [str(item).lower() for item in
-                                 preset.get("on_topic_markers") or []],
-            "off_topic_markers": [str(item).lower() for item in
-                                  preset.get("off_topic_markers") or []],
-        }
-        source = "preset"
+        if preset_name not in presets:
+            raise StrategyError("未知搜索策略：%s（可选 %s）"
+                                % (preset_name, "、".join(sorted(presets))))
+        preset = presets[preset_name] or {}
+        body = None
+        source = ""
+    if body is None:
+        if preset.get("derive"):
+            facts = facts if facts is not None else load_facts(data_dir)
+            body = derive(facts, str((facts.get("product") or {}).get("name") or ""))
+            source = "derive:%s" % preset["derive"]
+        else:
+            body = {
+                "gh_topics": [str(item) for item in preset.get("gh_topics") or []],
+                "x_queries": [str(item) for item in preset.get("x_queries") or []],
+                "on_topic_markers": [str(item).lower() for item in
+                                     preset.get("on_topic_markers") or []],
+                "off_topic_markers": [str(item).lower() for item in
+                                      preset.get("off_topic_markers") or []],
+            }
+            source = "preset"
     if not body["gh_topics"] and not body["x_queries"]:
         raise StrategyError("搜索策略 %s 没有给任何搜索词" % preset_name)
     return {
         "name": preset_name,
         "source": source,
+        "profile": ({"id": profile.get("id"), "mode": "profile"} if profile else None),
         "why": str(preset.get("why") or ""),
         "gh_topics": body["gh_topics"],
         "x_queries": body["x_queries"],

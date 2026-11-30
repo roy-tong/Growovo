@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.4.0 — 2026-11-30
+
+### Added
+
+
+- Zero-config product identity: `data/product-profile.json`, `--profile`, `--repo` and public links resolve the product a brief serves; an unmatched product becomes `product_intake` instead of defaulting to OVO.
+- `mkt brief` writes `handoff.json`; `mkt growth delegate --from-brief` starts the existing Growth Service without a second execution engine.
+- Host intent contract `growovo.brief-intent/1` adds activation/retention diagnosis and channel/pricing research on top of the keyword fallback.
+- Supply strategy derives from profile keywords; the shipped default is now `product-facts`, not the Verovo preset.
+- Public GitHub links become a minimal product profile even when the API or README is temporarily unavailable; the brief names the repository instead of asking again or falling back to OVO.
+- Research and outreach samples scale by business context (`niche-dev`, `high-acv`, `consumer`, `default`) and label the result as an experiment starting point.
+- `mkt growth delegate --from-brief` is covered through service creation and the next `growth advance`, so the handoff is not a dead-end file.
+
+### Verification
+
+- Full offline suite passes with the public-link probe, unknown-product intake, repo/URL/profile resolution, profile-driven supply queries, host intent diagnosis, handoff-to-Growth-Service and packaged-config regressions.
+- Read-only public-link probe: `darktable`, `OctoPrint` and `TimescaleDB` were identified from their GitHub URLs without a profile; none fell back to OVO, `第一批真实用户` routed to first-user research and `采用率` routed to activation diagnosis.
+
 ## 1.3.1 — 2026-11-30
 
 ### Fixed

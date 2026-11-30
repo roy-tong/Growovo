@@ -7,6 +7,8 @@ import datetime as dt
 import json
 import tempfile
 import unittest
+
+from tests.support_supply_fixture import write_family_facts
 from unittest import mock
 from pathlib import Path
 import sys
@@ -99,6 +101,7 @@ class MergeTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.data = Path(self.tmp.name)
+        write_family_facts(self.data)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -243,6 +246,7 @@ class KocTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.data = Path(self.tmp.name)
+        write_family_facts(self.data)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -273,6 +277,7 @@ class GhMineTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.data = Path(self.tmp.name)
+        write_family_facts(self.data)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -362,10 +367,12 @@ class XRowsTest(unittest.TestCase):
         self.assertEqual([row["actor"] for row in rows], ["dev"])
 
     def test_on_topic_gate_cases(self):
-        self.assertTrue(supply_mine.x_is_on_topic("Prompt caching cut our API bill by 40%"))
-        self.assertTrue(supply_mine.x_is_on_topic("Run llm evals before shipping prompts"))
-        self.assertFalse(supply_mine.x_is_on_topic("stablecoin decimals matter more than users think"))
-        self.assertFalse(supply_mine.x_is_on_topic(""))
+        from core import supply_strategy
+        strat = supply_strategy.resolve(Path(__file__).resolve().parents[1] / "data", "verovo-ai-cost")
+        self.assertTrue(supply_mine.x_is_on_topic("Prompt caching cut our API bill by 40%", strat))
+        self.assertTrue(supply_mine.x_is_on_topic("Run llm evals before shipping prompts", strat))
+        self.assertFalse(supply_mine.x_is_on_topic("stablecoin decimals matter more than users think", strat))
+        self.assertFalse(supply_mine.x_is_on_topic("", strat))
 
 
 class ContentAngleTest(unittest.TestCase):

@@ -133,7 +133,9 @@ jobs-tick 的 changes 提供本次新增的状态变化、阻断原因和下一�
 
 ## 一句话简报生成调度文件
 
-用户只给一句目标时，`mkt brief` 先按目标选择形态：验证需求/反馈→研究计划；种子用户/冷邮件/合作→定向触达；涨粉/Star/泛泛的营销推广→7 天社区互动；只有明确时间窗加总量才排多波次 campaign。前两种只写 `plan.json`/`plan.md`，不建任务；后两种才编译 `growovo.execution-strategy/1` 和策略绑定的 `jobs.json`。缺省值来自 `data/product-catalog.json` 和账号策略，并逐项标注来源。
+用户只给一句目标时，`mkt brief` 先确认服务对象：工作区 `product-profile.json`、`--profile`、`--repo` 或产品目录匹配；都匹配不到时进入 `product_intake`，不默认回退 OVO。确认产品后按目标选择形态：验证需求/反馈→研究计划；种子用户/冷邮件/合作→定向触达；涨粉/Star/泛泛的营销推广→7 天社区互动；激活/留存由宿主 `--intent` 判定后进入诊断；只有明确时间窗加总量才排多波次 campaign。
+
+研究和触达只写 `plan.json`/`plan.md`，不建任务；后两种才编译 `growovo.execution-strategy/1` 和策略绑定的 `jobs.json`。每种形态都会写 `handoff.json`，仓库可定位时用 `mkt growth delegate --from-brief handoff.json --by <署名>` 交给既有 Growth Service。缺省值来自产品档案、产品目录和账号策略，并逐项标注来源。
 
 ```bash
 mkt brief "帮我营销推广 ovo" --total 480 \

@@ -5,6 +5,8 @@ import fcntl
 import json
 import tempfile
 import unittest
+
+from tests.support_supply_fixture import write_family_facts
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
@@ -16,6 +18,7 @@ class WriteWindowGuardTest(unittest.TestCase):
     def test_recent_x_write_blocks_mining(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp)
+            write_family_facts(data)
             now = datetime.now().astimezone()
             row = {"ts": (now - timedelta(seconds=30)).isoformat(timespec="seconds"),
                    "channel": "x", "action": "reply", "result": "committed"}
@@ -77,6 +80,7 @@ class WriteWindowGuardTest(unittest.TestCase):
     def test_mine_x_skips_without_navigation_when_wave_active(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp)
+            write_family_facts(data)
             now = datetime.now().astimezone()
             row = {"ts": now.isoformat(timespec="seconds"), "channel": "x"}
             (data / "ledger.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
@@ -95,6 +99,7 @@ class WriteWindowGuardTest(unittest.TestCase):
     def test_mine_x_returns_to_home_after_round(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp)
+            write_family_facts(data)
             attach = mock.Mock()
             attach.attach_site.return_value = 11
             attach.observe_identity.return_value = {"screen_name": "elliwoodtong"}
@@ -123,6 +128,7 @@ class SearchBudgetIntegrationTest(unittest.TestCase):
     def test_exhausted_budget_skips_without_navigation(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp)
+            write_family_facts(data)
             now = datetime.now().astimezone()
             (data / "state").mkdir()
             (data / "state" / "search-budget-x.json").write_text(json.dumps({
@@ -139,6 +145,7 @@ class SearchBudgetIntegrationTest(unittest.TestCase):
     def test_rate_limited_page_sets_cooldown_and_stops(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = Path(tmp)
+            write_family_facts(data)
             now = datetime.now().astimezone()
             attach = self._attach()
 

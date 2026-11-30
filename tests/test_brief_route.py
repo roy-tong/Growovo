@@ -75,7 +75,7 @@ class PlanShapeTests(unittest.TestCase):
         return payload, Path(payload["out"])
 
     def test_research_plan_has_no_jobs(self):
-        payload, out = self.run_shape("帮我验证这个需求是否真实")
+        payload, out = self.run_shape("帮我验证这个需求是否真实", products="askovo")
         self.assertEqual("research", payload["route"]["shape"]["id"])
         self.assertTrue((out / "plan.md").is_file())
         self.assertFalse((out / "jobs.json").exists())
@@ -83,7 +83,7 @@ class PlanShapeTests(unittest.TestCase):
         self.assertIn("继续", payload["markdown"])
 
     def test_outreach_plan_is_small_batch(self):
-        payload, out = self.run_shape("帮我找前20个种子用户")
+        payload, out = self.run_shape("帮我找前20个种子用户", products="askovo")
         self.assertEqual("targeted_outreach", payload["route"]["shape"]["id"])
         self.assertFalse((out / "jobs.json").exists())
         self.assertEqual(30, payload["plan"]["pool"]["target"])
@@ -120,7 +120,7 @@ class CliRouteTests(unittest.TestCase):
             out = Path(tmp) / "out"
             result = subprocess.run(
                 [sys.executable, "mkt.py", "brief", "帮我验证这个需求是否真实",
-                 "--now", NOW, "--out", str(out)],
+                 "--products", "askovo", "--now", NOW, "--out", str(out)],
                 cwd=BASE, capture_output=True, text=True, timeout=120)
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertIn("执行计划：验证需求", result.stdout)

@@ -31,7 +31,9 @@
         "first users",
         "early users",
         "beta testers",
-        "beta 用户"
+        "beta 用户",
+        "真实用户",
+        "第一批真实用户"
       ],
       "goal": "first_users",
       "shape": "targeted_outreach",
@@ -146,6 +148,23 @@
       "shape": "community_engagement",
       "observation": "发布本身不是分发；没有明确的受众和承接资产时，发布帖会退化成熟人点赞。",
       "implication": "先确认受众和可运行资产；只有给出明确时间窗和总量时才排多波次 campaign。"
+    },
+    {
+      "id": "adoption",
+      "phrases": [
+        "采用率",
+        "真实使用",
+        "实际使用",
+        "用起来",
+        "adoption",
+        "activation",
+        "激活率",
+        "first run"
+      ],
+      "goal": "activation",
+      "shape": "diagnosis",
+      "observation": "Star 和访问不等于使用；采用率问题通常要先定义首次成功任务，再看漏斗断点。",
+      "implication": "先把采用定义成可观察的首次成功，再决定改产品、改受众还是改渠道。"
     }
   ]
 }

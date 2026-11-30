@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "default": "verovo-ai-cost",
+  "default": "product-facts",
   "noise_markers": [
     "stablecoin",
     "blockchain",

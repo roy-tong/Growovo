@@ -1,0 +1,28 @@
+{
+  "schema": "growovo.product-profile/1",
+  "id": "example-product",
+  "name": "Example Product",
+  "kind": "product",
+  "url": "https://example.com",
+  "what": "One sentence describing what the product does and for whom.",
+  "aliases": ["example"],
+  "keywords": ["specific workflow", "specific export", "specific failure"],
+  "competitors": ["Current substitute"],
+  "audience": {
+    "role": "The role that has this problem",
+    "trigger": "The event that makes them look for a fix"
+  },
+  "outcomes": {
+    "primary": {"id": "first_run", "metric": "external_first_runs", "target": 1}
+  },
+  "assets": {
+    "primary": {"id": "demo", "kind": "demo", "url": "https://example.com/demo", "cta": "run_demo"}
+  },
+  "business": {
+    "type": "devtool",
+    "stage": "launched",
+    "acv_band": "low",
+    "audience_concentration": "niche"
+  },
+  "supply": {"preset": ""}
+}
