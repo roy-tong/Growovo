@@ -1,5 +1,16 @@
 # Growovo: implementation status
 
+## One-line campaign brief (working tree, 2026-11-30)
+
+- `mkt brief "帮我营销推广 ovo"` resolves products, channels, metrics, window, X volume and the per-wave original cap from one sentence. Missing fields come from `data/product-catalog.json` and the account policy; every default or adjustment is recorded with its source in `brief.json`.
+- The output shape follows the goal, not a fixed template. Validation or feedback requests become a research plan; first-user, beta-tester or cold-outreach requests become a 30-person targeted outreach plan; follower, star and vague marketing requests become a seven-day community engagement plan; only an explicit time window plus volume becomes a multi-wave campaign (`core/brief_route.py`).
+- Research and outreach shapes write `plan.json`/`plan.md` and create no jobs or timer. Engagement shapes use daily waves (`campaign.wave_interval_hours=24`), one original and six replies per product per day, no DMs unless the brief asks for them. Campaign shapes keep hourly waves and enforce the requested total.
+- Campaign/engagement shapes compile the existing `growovo.execution-strategy/1` plan and write `campaign.json`, `execution-plan.json`/`.md` and a strategy-bound `jobs.json`. Volume closes exactly: 480 X actions over 20 hourly waves is 24 per wave and 8 per product (1 original + 6 replies + 1 DM), plus GitHub replies outside the X cap; originals never exceed one per product per wave. A non-divisible target is adjusted explicitly, never silently.
+- The X daily cap is checked against `data/policies/account-quotas.json` when that file exists. A missing policy is reported as `unverified` instead of being assumed.
+- Input routing is grounded in public post patterns, not invented personas: `data/brief-patterns.json` records eight request patterns from a secondary analysis of 580 public r/SaaS and r/startups threads, with the source URL and an explicit convenience-sample boundary. The methods and evidence contract follow the Askovo research rules: quote, source, date and context are required; prevalence is not inferred.
+- The command sends nothing, approves nothing and creates no timer. Campaign/engagement gate projections report missing supply, zero approved waves and `DRAFT_NOT_ARMED`; `claim_started` stays false until a committed ledger receipt exists.
+- Verification: 26 focused tests cover one-line defaults, full-sentence parsing, four routing shapes, research/outreach plans without jobs, daily engagement waves, campaign closure, product alias matching, non-divisible adjustment, quota rejection, strategy binding and CLI output. The full offline suite passes 2931 tests and `mkt demo` still passes.
+
 ## Business mandate and professional diagnosis (working tree, 2026-11-29)
 
 - `growth delegate` turns one natural-language objective plus a repository into the existing Growth Service, with business mandate metadata for success criteria, authorization, budget, channels, reporting and product context. Repeating the same mandate reuses the service instead of creating a new long-running plan.
