@@ -50,7 +50,9 @@ def _queue_payloads(plan, data_dir=None):
         if path is None:
             raise ApprovalError(f"计划引用的队列不存在，无法绑定实际发送内容: {ref}")
         queue = _read_json(path)
-        items = queue.get("items") or []
+        items = queue if isinstance(queue, list) else queue.get("items") or []
+        if isinstance(queue, list):
+            queue = {"items": items}
         queue["items"] = sorted(items, key=lambda row: json.dumps(row, ensure_ascii=False, sort_keys=True))
         payloads.append({"path": str(path.resolve()), "queue": queue})
     return payloads

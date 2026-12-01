@@ -27,7 +27,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from core import engagement_cycle as cycle, scheduled_scope
+from core import approval, engagement_cycle as cycle, scheduled_scope
 
 
 class ApprovalContentBindingTest(unittest.TestCase):
@@ -136,6 +136,12 @@ class ApprovalContentBindingTest(unittest.TestCase):
         got = self.run_wave(self.copied_queue([edited]), self.ok)
         self.assertTrue(got.get("ok"), got)
         self.assertEqual(1, got["committed"])
+
+    def test_execution_queue_list_is_readable_during_fingerprint_verification(self):
+        plan = {"waves": [{"queue": self.queue.name}]}
+        payloads = approval._queue_payloads(plan, data_dir=self.data)
+        self.assertEqual([str(self.queue.resolve())], [item["path"] for item in payloads])
+        self.assertEqual([self.row], payloads[0]["queue"]["items"])
 
 
 class BoundItemsTest(unittest.TestCase):

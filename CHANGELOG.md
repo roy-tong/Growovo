@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.7.1 — 2026-12-01
+
+### Fixed
+
+- **Queue payloads after execution.** `approval._queue_payloads` accepts both the scheduler's list-shaped queues and `{"items": [...]}` objects, so launch/readiness no longer crashes after a committed wave rewrites its queue. Adds a failing-first regression while preserving approval fingerprints, scope and no-resend behavior.
+
+### Verification
+
+- 10 approval-content-binding tests, 3107 full-suite tests and the offline demo pass. The first X wave committed once; the remaining six waves were re-approved without resending it. Seven-day operation, inbound handling and business outcomes remain separately measured.
+
 ## 1.7.0 — 2026-12-01
 
 ### Added
