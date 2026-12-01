@@ -43,6 +43,13 @@ TRANSPORTS = {
         "status": "SMTP 写=PROVEN（1300 封量级模式）；IMAP 读=预留",
         "tier": "ACTIVE",
     },
+    "hn-algolia": {
+        "desc": "Hacker News 官方公开 API（Algolia，匿名只读）",
+        "credentials": "零（无 token）",
+        "risk": "读侧最低（公开只读端点）；只读，禁写",
+        "status": "PROVEN（2026-10-14 实测，channels/hn.py search）",
+        "tier": "ACTIVE",
+    },
     # ---- RESERVE（06 文档 §4：一条路走不通时的备件库）----
     "webdriver": {
         "desc": "WebDriver 协议（Selenium/Playwright webdriver）驱动真实浏览器",
@@ -105,6 +112,11 @@ CHANNEL_TRANSPORTS = {
     "linkedin": {"*": ["browser-cdp", "semi-auto-ui"]},  # 无个人 API；半自动即兜底
     "github": {"*": ["api", "browser-attach", "semi-auto-ui"]},  # api 即写读主通道；限额耗尽/无 token 时人工 web UI 兜底
     "discord": {"*": ["browser-attach", "semi-auto-ui"]},  # 无官方 bot 授权；只走操作者会话
+    "hn": {
+        # search 走 Algolia 公开只读 API；读回复、提交、回复走 CDP（channels/hn.py）。
+        "search": ["hn-algolia", "browser-cdp"],
+        "*": ["browser-cdp", "semi-auto-ui"],
+    },
     "desktop": {"*": ["os-input", "semi-auto-ui"]},
 }
 
@@ -127,3 +139,150 @@ def primary(channel, action):
 
 def known(name):
     return name in TRANSPORTS
+
+
+# ---- S-04：把本产品的通道注册表声明给族级执行契约 --------------------------------------
+# 家族契约只认四类适配器；这里是对本产品自身通道的诚实归类，不是平台许可声明。
+ADAPTER_KINDS = {
+    "api": "official_api",
+    "integration": "official_api",
+    "esp-api": "official_api",
+    "protocol": "official_api",       # SMTP/IMAP 是标准协议，不是平台私有 API
+    "rss-public": "external_service",
+    "hn-algolia": "external_service",   # HN 的官方公开 API 由 Algolia 托管，不是账号 API
+    "webdriver": "browser_attested",
+    "browser-attach": "browser_attested",
+    "browser-cdp": "browser_attested",
+    "os-input": "browser_attested",
+    "semi-auto-ui": "browser_attested",
+    "mobile-appium": "browser_attested",
+}
+
+# 动作 → 族级能力（家族层只有 search/read/publish/reply/readback 五种）。
+ACTION_CAPABILITY = {
+    "publish": "publish",
+    "message": "publish",
+    "reply": "reply",
+    "engage": "reply",
+    "search": "search",
+    "read": "read",
+    "inbox": "read",
+    # audit / stats 都是只读原语：GitHub audit 走 api 已实测，X stats 读页面 DOM 并截图留证。
+    "audit": "read",
+    "stats": "read",
+}
+
+# 每个通道自己能做什么：按通道声明，不因为它在某条动作链里出现就推断它全能。
+TRANSPORT_CAPABILITIES = {
+    "api": {"search", "read", "publish", "reply", "readback"},
+    # browser-attach 只读也只到「读当前页面/收件箱」，不做关键词搜索。
+    "browser-attach": {"publish", "reply", "read", "readback"},
+    "browser-cdp": {"search", "read", "publish", "reply", "readback"},
+    "os-input": {"publish", "reply"},
+    "protocol": {"publish", "reply", "read"},
+    "webdriver": {"search", "read", "publish", "reply"},
+    "rss-public": {"search", "read"},
+    "hn-algolia": {"search", "read"},
+    "esp-api": {"publish", "reply"},
+    "mobile-appium": {"publish", "reply"},
+    "integration": {"publish"},
+    "semi-auto-ui": {"publish", "reply"},
+}
+
+SELECTION_BOUNDARY = ("选择顺序来自本产品的实测证据（rank）；声明不是平台许可，"
+                      "选出来也不等于能发出去，账号授权与平台规则照旧")
+
+
+def _execution_module():
+    from . import knowledge_bridge
+    return knowledge_bridge.load_content_module("execution")
+
+
+def profiles(channel, action, *, tier="ACTIVE"):
+    """把渠道×动作的降级链转成族级执行能力声明；链条先后即 rank。
+
+    ``tier=None`` 保留 RESERVE 备件（只做盘点用），默认只声明 ACTIVE 通道，
+    与实际能执行的集合一致。
+    """
+    cap = ACTION_CAPABILITY.get(action)
+    rows = []
+    for index, name in enumerate(chain(channel, action)):
+        spec = TRANSPORTS.get(name)
+        if not spec or (tier and spec.get("tier") != tier):
+            continue
+        caps = set(TRANSPORT_CAPABILITIES.get(name) or ())
+        if cap and cap not in caps:
+            # 链条里出现但没声明该能力：不当候选，也不假装能执行。
+            continue
+        rows.append({
+            "adapter_id": name,
+            "kind": ADAPTER_KINDS.get(name, "browser_attested"),
+            "platform": str(channel or ""),
+            "capabilities": sorted(caps),
+            "permission": str(spec.get("credentials") or "unknown"),
+            "note": "tier=%s; risk=%s; status=%s" % (
+                spec.get("tier"), spec.get("risk"), spec.get("status")),
+            "rank": index,
+        })
+    return rows
+
+
+def selection(channel, action, *, tier="ACTIVE", required=None):
+    """渠道×动作该走哪条通道：共享选择器在就用共享的，不在就本地按链条顺序。
+
+    两种路径的选择结果必须一致（rank 就是链条顺序）；结果里如实写 ``source``。
+    """
+    cap = ACTION_CAPABILITY.get(action)
+    rows = profiles(channel, action, tier=tier)
+    wanted = [str(x) for x in (required or ([cap] if cap else []))]
+    if cap is None:
+        return {"schema": "", "source": "local", "channel": str(channel),
+                "action": str(action), "selected": None, "fallbacks": [],
+                "missing": [], "reason": "动作未登记族级能力：%s" % action,
+                "boundary": SELECTION_BOUNDARY}
+    module = _execution_module()
+    if module is not None:
+        settled = [module.profile(row["adapter_id"], row["kind"], row["platform"],
+                                  row["capabilities"], permission=row["permission"],
+                                  note=row["note"], rank=row["rank"])
+                   for row in rows]
+        got = module.select(settled, wanted)
+        got.update(source="shared", channel=str(channel), action=str(action),
+                   boundary=SELECTION_BOUNDARY)
+        return got
+    ready = [row for row in rows if set(wanted) <= set(row["capabilities"])]
+    ready.sort(key=lambda row: (row["rank"], row["adapter_id"]))
+    chosen = ready[0] if ready else None
+    return {"schema": "", "source": "local", "channel": str(channel),
+            "action": str(action), "selected": chosen, "fallbacks": ready[1:],
+            "missing": ([] if chosen else sorted(wanted)),
+            "reason": "ovo_content.execution not importable; 按本地链条顺序选择",
+            "boundary": SELECTION_BOUNDARY}
+
+
+def selected_transport(channel, action, *, tier="ACTIVE"):
+    """选择结果里的通道名；选不出来返回空字符串（调用方据此如实报告）。"""
+    got = selection(channel, action, tier=tier)
+    return str((got.get("selected") or {}).get("adapter_id") or "")
+
+
+def selection_map(pairs):
+    """一批 (channel, action) 的选择摘要，供波次回执/能力公告直接落盘。"""
+    out = {}
+    for channel, action in pairs:
+        key = "%s/%s" % (channel, action)
+        if key in out:
+            continue
+        got = selection(channel, action)
+        row = got.get("selected") or {}
+        out[key] = {
+            "selected": str(row.get("adapter_id") or ""),
+            "kind": str(row.get("kind") or ""),
+            "rank": row.get("rank"),
+            "fallbacks": [str((f or {}).get("adapter_id") or "")
+                          for f in got.get("fallbacks") or []],
+            "missing": list(got.get("missing") or []),
+            "source": got.get("source"),
+            "ordering": got.get("ordering"),
+        }
+    return out

@@ -704,6 +704,11 @@ def _call_tool(name, args):
                 "transport_chains": {
                     a: transports.chain(ch, a) for a in sorted(info["actions"])
                 },
+                # S-04：链条给出全部候选，execution 给出实际会被选中的那条
+                # 及备件顺序（rank 来自本产品实测证据，不是家族默认偏好）。
+                "execution": {
+                    a: transports.selection(ch, a) for a in sorted(info["actions"])
+                },
             }
         return _text(out)
 

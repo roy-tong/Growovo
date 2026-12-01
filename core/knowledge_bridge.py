@@ -141,6 +141,11 @@ def _load_content_module(name: str):
     return None
 
 
+def load_content_module(name: str):
+    """公开给其它 core 模块（例如 ``transports``）复用同一套导入与回落逻辑。"""
+    return _load_content_module(name)
+
+
 def compatibility(version: str = "") -> Dict[str, Any]:
     """当前包版本是否落在本产品声明支持的区间里。
 
