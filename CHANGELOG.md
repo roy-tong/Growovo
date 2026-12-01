@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.7.0 — 2026-12-01
+
+### Added
+
+- **Execution transport wiring.** When no transport is explicitly selected, `action_gateway` consumes the shared selector and records selected/actual transport plus receipt identity; explicit legacy CDP remains explicit and authorization stays with the product gates.
+- **Non-skipped shared consumer CI.** A separate job runs the full suite against the real `ovo-lab` checkout.
+
+### Changed
+
+- Platform knowledge now consumes the final `compile_policy()` result rather than raw rule data.
+- Queue read failures produce `INDETERMINATE` and fail closed for both small and large jobs; missing data can no longer look feasible or `NOT_REQUIRED`.
+
+### Verification
+
+- 3106 tests and the zero-network demo pass. No external send or business growth is claimed by this release.
+
 ## 1.6.1 — 2026-12-01
 
 ### Added

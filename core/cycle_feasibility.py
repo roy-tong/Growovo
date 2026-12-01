@@ -79,10 +79,14 @@ def evaluate(data_dir, config) -> Dict[str, Any]:
             "policy_sha256": policy_source.canonical_sha256(policy),
         })
     size = job_size(config)
+    determinate = not size["queue_errors"]
+    if not determinate:
+        feasible = False
     receipt = {
         "schema": SCHEMA,
-        "status": "FEASIBLE" if feasible else "INFEASIBLE",
+        "status": "INDETERMINATE" if not determinate else ("FEASIBLE" if feasible else "INFEASIBLE"),
         "feasible": feasible,
+        "determinate": determinate,
         "config": str(Path(config).resolve()),
         "config_sha256": _sha(config),
         "waves": size["waves"],
@@ -101,8 +105,12 @@ def evaluate(data_dir, config) -> Dict[str, Any]:
 
 
 def require_feasible(data_dir, config) -> Dict[str, Any]:
-    """Gate large jobs on feasibility; small jobs keep their existing path."""
+    """Gate large jobs on feasibility; unreadable queues fail closed at any size."""
     size = job_size(config)
+    if size["queue_errors"]:
+        receipt, _ = evaluate(data_dir, config)
+        raise FeasibilityError("INDETERMINATE: %d 个队列缺失或不可读" %
+                               len(size["queue_errors"]), receipt)
     if not size["large"]:
         return {"schema": SCHEMA, "status": "NOT_REQUIRED",
                 "large": False, **size}

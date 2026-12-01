@@ -1,5 +1,7 @@
 """共享平台知识接入：口径来源、只吃自家规则、回落如实报告。"""
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from core import knowledge_bridge, platform_strategy
 
@@ -40,6 +42,22 @@ class KnowledgeBridgeTests(unittest.TestCase):
             self.assertTrue(topic.startswith(("limit.", "gate.")), topic)
         self.assertEqual(own["limit.body"]["value"]["max"], 700)
         self.assertEqual(platform_strategy.limits("xiaohongshu")["body_max"], 700)
+
+    def test_rules_consume_the_compiled_effective_policy(self):
+        compiler = knowledge_bridge.load_content_module("policy")
+        if compiler is None:
+            self.skipTest("ovo_content policy unavailable")
+        with mock.patch.object(compiler, "compile_policy", wraps=compiler.compile_policy) as run:
+            own = knowledge_bridge.rules("xiaohongshu")
+        self.assertTrue(own)
+        run.assert_called_once()
+        self.assertEqual("product_adoption", run.call_args[0][0]["intent"])
+
+    def test_ci_has_a_non_skipped_shared_consumer_job(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
+        self.assertIn("shared-consumer:", workflow)
+        self.assertIn("roy-tong/ovo-lab", workflow)
+        self.assertIn("OVO_LAB_HOME", workflow)
 
     def test_local_fallback_is_reported_not_hidden(self):
         original = knowledge_bridge.shared_platforms
