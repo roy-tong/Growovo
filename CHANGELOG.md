@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.6.1 — 2026-12-01
+
+### Added
+
+- **Supply acquisition provenance (S-01).** `with_access()` attaches an `access` record to every supply candidate before it enters the pool: adapter, platform, source, URL, fetched-at, full-text hash and `access_basis` from the shared acquisition contract. The three miners declare `official_api` (GitHub), `cdp_visible_page` (X) and `first_party` (content angles); `supply_pool.normalize()` keeps the first sighting and never invents a missing basis. When `ovo_content` is unavailable the record is `source: local` with a reason and no fake schema.
+
+### Verification
+
+- 7 new supply-access tests; full suite 3100 tests OK. Wiring does not change which candidates are mined or stored. Real-batch receipts and Folovo consumption remain open.
+
 ## 1.6.0 — 2026-12-01
 
 ### Added

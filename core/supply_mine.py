@@ -25,6 +25,61 @@ GH_WINDOW_DAYS = 14
 
 _PR_RE = re.compile(r"\b(rate limit|secondary rate|abuse detection)\b", re.I)
 
+# ---- S-01：把每条候选的采集来路声明成族级采集记录 ------------------------------
+# access_basis 只用共享层已有的词（ovo-lab knowledge/research/registry.json 的
+# access_modes），不自造新词：official_api / cdp_visible_page / first_party。
+ACCESS_OFFICIAL_API = "official_api"        # gh CLI 只读搜索（GitHub 官方 API）
+ACCESS_CDP_VISIBLE_PAGE = "cdp_visible_page"  # 复用操作者已打开的 X 标签页读时间线
+ACCESS_FIRST_PARTY = "first_party"          # 人族事实包里的自有工件，不是外部抓取
+ACCESS_BOUNDARY = ("采集来路只说明这次是怎么读到的，不是平台许可，"
+                   "也不证明数据完整或可代表总体")
+
+
+def _acquisition_module():
+    from . import knowledge_bridge
+    return knowledge_bridge.load_content_module("acquisition")
+
+
+def access_source() -> str:
+    """这次用的是共享契约还是本地兜底；报告里如实写出来。"""
+    return "shared" if _acquisition_module() is not None else "local"
+
+
+def with_access(rows: Sequence[Dict[str, Any]], *, adapter: str, platform: str,
+                access_basis: str, fetched_at: str) -> List[Dict[str, Any]]:
+    """给每条候选附 `access`：谁采的、凭什么读、正文哈希是多少。
+
+    只附来路，不改候选本身（target / context / tags 原样），入池后仍走同一套
+    评分与选人。正文不进池：池子只存节选，``content_hash`` 算的是采到的全文，
+    所以节选被截断也不影响「两次读到的是不是同一份内容」的判断。
+    """
+    module = _acquisition_module()
+    out: List[Dict[str, Any]] = []
+    for row in rows:
+        item = dict(row)
+        if module is None:
+            item["access"] = {
+                "source": "local", "adapter": adapter, "platform": platform,
+                "access_basis": access_basis, "fetched_at": fetched_at,
+                "reason": "ovo_content.acquisition not importable; 只记本地来路",
+                "boundary": ACCESS_BOUNDARY,
+            }
+            out.append(item)
+            continue
+        got = module.record(
+            adapter=adapter, source=str(row.get("source") or ""),
+            url=str(row.get("target") or ""), fetched_at=fetched_at,
+            content=str(row.get("context") or ""), access_basis=access_basis,
+            metadata={"channel": row.get("channel"), "action": row.get("action")})
+        item["access"] = {
+            "schema": got["schema"], "adapter": got["adapter"],
+            "platform": platform, "source": got["source"], "url": got["url"],
+            "fetched_at": got["fetched_at"], "content_hash": got["content_hash"],
+            "access_basis": got["access_basis"], "boundary": got["boundary"],
+        }
+        out.append(item)
+    return out
+
 
 def strategy(data_dir=None, name: Optional[str] = None,
              facts: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -151,15 +206,20 @@ def mine_github(data_dir, *, queries: Optional[Sequence[str]] = None,
             "kept": len(rows),
             "skipped_pr": sum(1 for it in items if it.get("is_pr")),
         })
-    merged = supply_pool.merge(data_dir, all_rows, source="gh-search",
+    stamped = with_access(all_rows, adapter="growovo.gh-search", platform="github",
+                          access_basis=ACCESS_OFFICIAL_API,
+                          fetched_at=now.isoformat(timespec="seconds"))
+    merged = supply_pool.merge(data_dir, stamped, source="gh-search",
                                now=now, profile=profile, ledger=ledger,
                                build_note={"kind": "github", "at": now.isoformat(timespec="seconds"),
                                            "queries": len(queries), "kept": len(all_rows),
                                            "strategy": strat.get("name"),
-                                           "strategy_source": strat.get("source")})
+                                           "strategy_source": strat.get("source"),
+                                           "access_source": access_source()})
     return {"ok": bool(merged.get("ok")), "merge": merged, "stopped": stopped,
             "strategy": _strategy_brief(strat),
-            "rows": len(all_rows), "queries": report}
+            "rows": len(all_rows), "queries": report,
+            "access": {"rows": len(stamped), "source": access_source()}}
 
 
 def _strategy_brief(strat: Dict[str, Any]) -> Dict[str, Any]:
@@ -417,13 +477,17 @@ def mine_x(data_dir, *, queries: Optional[Sequence[str]] = None,
         all_rows.extend(rows)
         report.append({"query": query[:80], "ok": True,
                        "returned": len(posts), "kept": len(rows)})
-    merged = supply_pool.merge(data_dir, all_rows, source="x-search",
+    stamped = with_access(all_rows, adapter="growovo.x-search", platform="x",
+                          access_basis=ACCESS_CDP_VISIBLE_PAGE,
+                          fetched_at=now.isoformat(timespec="seconds"))
+    merged = supply_pool.merge(data_dir, stamped, source="x-search",
                                now=now, profile=profile, ledger=ledger,
                                build_note={"kind": "x", "at": now.isoformat(timespec="seconds"),
                                            "identity": identity,
                                            "queries": len(queries), "kept": len(all_rows),
                                            "strategy": strat.get("name"),
-                                           "strategy_source": strat.get("source")})
+                                           "strategy_source": strat.get("source"),
+                                           "access_source": access_source()})
     koc = {"ok": False, "reason": "no_rows"} if not all_rows else supply_pool.koc_merge(
         data_dir,
         [{"handle": row["actor"], "best_url": row["target"],
@@ -442,6 +506,7 @@ def mine_x(data_dir, *, queries: Optional[Sequence[str]] = None,
             "identity": identity, "tab": tab, "strategy": _strategy_brief(strat),
             "merge": merged, "rows": len(all_rows), "koc": koc, "queries": report,
             "stop_reason": stop_reason,
+            "access": {"rows": len(stamped), "source": access_source()},
             "search_budget": search_budget.check(data_dir, now=now)}
 
 
@@ -596,9 +661,15 @@ def mine_content(data_dir, *, policy: Optional[Dict[str, Any]] = None,
     policy = policy or {}
     ids = (((policy.get("channels") or {}).get("discord_allowed_ids")) or [])
     rows = content_angles(channels=channels, discord_ids=ids, seeds=seeds)
-    merged = supply_pool.merge(data_dir, rows, source="content-angle",
+    # 角度卡不是外部抓取：来路是自有工件，哈希用来判断「这张卡有没有被改过」。
+    stamped = with_access(rows, adapter="growovo.content-angles", platform="local",
+                          access_basis=ACCESS_FIRST_PARTY,
+                          fetched_at=now.isoformat(timespec="seconds"))
+    merged = supply_pool.merge(data_dir, stamped, source="content-angle",
                                now=now, profile=profile, ledger=ledger,
                                build_note={"kind": "content",
                                            "at": now.isoformat(timespec="seconds"),
-                                           "angles": len(rows)})
-    return {"ok": bool(merged.get("ok")), "merge": merged, "rows": len(rows)}
+                                           "angles": len(rows),
+                                           "access_source": access_source()})
+    return {"ok": bool(merged.get("ok")), "merge": merged, "rows": len(rows),
+            "access": {"rows": len(stamped), "source": access_source()}}

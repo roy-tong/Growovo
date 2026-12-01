@@ -196,6 +196,9 @@ def normalize(row: Dict[str, Any], *, now: Optional[_dt.datetime] = None) -> Dic
         "risks": [str(x) for x in (row.get("risks") or []) if str(x).strip()][:6],
         "tags": [str(x) for x in (row.get("tags") or []) if str(x).strip()][:8],
         "source": str(row.get("source") or ""),
+        # S-01：采集来路（谁采的、凭什么读、正文哈希）。矿工不附时留空对象，
+        # 缺来路如实空着，不补一个假的 access_basis。
+        "access": dict(row.get("access") or {}),
         "status": str(row.get("status") or "new"),
         "found_at": str(row.get("found_at") or _iso(now)),
         "last_seen": _iso(now),
