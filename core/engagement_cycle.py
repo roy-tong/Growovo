@@ -34,6 +34,7 @@ from .ledger import Ledger, TARGET_BLOCKED
 from .throttle import Throttle
 from . import content_rules
 from . import supply_pool
+from . import transports
 # 策略单源在 policy_source：`DEFAULT_POLICY` 是代码给的保守缺省与结构，
 # 实际节奏值以 data/policies/engagement-cycle.json 为准，来源逐键可查。
 from .policy_source import (DEFAULT_POLICY, DEFAULT_WAVE_BUDGET_SEC, FLOORS,
@@ -1756,6 +1757,12 @@ def _run(data_dir, *, go: bool = False, queue_path=None, max_actions: int = 0,
             if str(row.get("channel") or row.get("platform") or "") in preflight_skipped),
         "stop_states": stop_states, "half_open": sorted(half_open),
         "stop_recovery": {},
+        # S-04：这一波的每条 渠道/动作 走哪条通道、按什么顺序排出来、有没有备件。
+        # 只记录选择，不改变选择本身（链条顺序即产品 rank）；共享层不可用时
+        # source=local 如实写出来，不假装用过共同契约。
+        "execution": transports.selection_map(
+            (str(row.get("channel") or ""), str(row.get("action") or ""))
+            for row in prepared["scheduled"]),
         "started_at": now.isoformat(timespec="seconds"),
     }
     if go and prepared["content_gate"]["blocked"]:
