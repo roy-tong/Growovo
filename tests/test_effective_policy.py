@@ -37,6 +37,14 @@ class EffectivePolicyTests(unittest.TestCase):
                             signals={"safety_cap_missing": True, "quota_exceeded": True})
         self.assertEqual("safety", got["stage"])
 
+    def test_content_failure_wins_over_quota_in_decide(self):
+        policy = EffectivePolicy.compile(self.policy(), NOW)
+        got = policy.decide(
+            {"channel": "x", "action": "publish", "text": "https://example.com"},
+            signals={"quota_exceeded": True})
+        self.assertEqual("content", got["stage"])
+        self.assertEqual("x_link_in_body", got["reason"])
+
     def test_legacy_reason_mapping_keeps_existing_skip_codes(self):
         policy = EffectivePolicy.compile(self.policy(), NOW)
         self.assertEqual("safety", policy.from_legacy_reason("safety_cap_exhausted")["stage"])

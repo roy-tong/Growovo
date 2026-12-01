@@ -658,6 +658,7 @@ def plan(queue: List[Dict[str, Any]], policy: Dict[str, Any], *, ledger: Ledger,
     ledger_index = LedgerIndex.build(ledger.all())
     cap = int((policy.get("inbox") or {}).get("per_actor_cap", 2))
     focus = content_rules.focus_targets(data_dir, policy) if data_dir is not None else {}
+    identity = content_rules.identity_for(data_dir)
     allowed_dc = {str(x) for x in ((policy.get("channels") or {}).get("discord_allowed_ids") or [])}
     priority = [str(x) for x in ((policy.get("interleave") or {}).get("priority")
                                  or ["x", "github", "discord"])]
@@ -829,7 +830,7 @@ def plan(queue: List[Dict[str, Any]], policy: Dict[str, Any], *, ledger: Ledger,
         # 5. content
         if not row["text"]:
             return _reject(row, "text_empty", "content")
-        bad_content = content_rules.check_row(row, policy)
+        bad_content = content_rules.check_row(row, policy, identity)
         if bad_content:
             return _reject(row, bad_content, "content")
         if row["action"] == "reply" and not row["target"]:
@@ -973,7 +974,8 @@ def plan(queue: List[Dict[str, Any]], policy: Dict[str, Any], *, ledger: Ledger,
                                if "%s/%s" % (row["channel"], row["action"]) == key}),
         }
 
-    content = content_rules.summarize(scheduled, policy, data_dir=data_dir, focus=focus)
+    content = content_rules.summarize(scheduled, policy, data_dir=data_dir,
+                                      focus=focus, identity=identity)
     content_failures = content_rules.gate_failures(content, policy)
     content_blocked = bool(content_failures)
     if content_blocked:
@@ -1145,6 +1147,7 @@ def update_inbox(data_dir, updates, *, queue_path=None, by: str = "", now=None) 
     """Fill or dismiss existing blank inbox rows under the wave lock; never sends."""
     data_dir = Path(data_dir)
     now = now or _now()
+    identity = content_rules.identity_for(data_dir)
     if not str(by or "").strip():
         raise ValueError("入站补写/忽略必须署名（--by）")
     if isinstance(updates, dict):
@@ -1212,7 +1215,7 @@ def update_inbox(data_dir, updates, *, queue_path=None, by: str = "", now=None) 
                 dismissed_rows.append((old, dismiss_reason))
                 continue
             candidate = dict(old, text=text)
-            reason = content_rules.check_row(candidate, policy)
+            reason = content_rules.check_row(candidate, policy, identity)
             if reason:
                 rejected.append({"index": index, "target": target, "reason": reason})
                 continue
@@ -1242,6 +1245,7 @@ def enqueue(data_dir, drafts, *, queue_path=None, now=None) -> Dict[str, Any]:
     """校验并原子合并草稿；可补全 inbox 空白行，不执行任何平台动作。"""
     data_dir = Path(data_dir)
     now = now or _now()
+    identity = content_rules.identity_for(data_dir)
     if isinstance(drafts, dict):
         drafts = drafts.get("items") or []
     if not isinstance(drafts, list):
@@ -1287,7 +1291,7 @@ def enqueue(data_dir, drafts, *, queue_path=None, now=None) -> Dict[str, Any]:
             elif row["channel"] == "discord" and allowed_dc and row["target"] not in allowed_dc:
                 reason = "channel_not_allowed"
             else:
-                reason = content_rules.check_row(row, policy)
+                reason = content_rules.check_row(row, policy, identity)
             if reason:
                 rejected.append({"index": idx, "channel": row["channel"],
                                  "action": row["action"], "reason": reason})

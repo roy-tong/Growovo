@@ -54,9 +54,82 @@ ARTIFACT_HOSTS = (
 # 裸站首页不算工件；必须指到具体仓库、release、文章或数据。
 BARE_HOSTS = {"github.com", "www.github.com", "x.com", "twitter.com"}
 
-# X 原创正文禁止外链，链接放在首条自回复；因此原创的「带工件」按点名计：
-# 正文写到具体产品、仓库或仓库主人，读者可以去搜到同一个工件。
-ARTIFACT_MENTIONS = re.compile(r"\b(askovo|growovo|verovo|roy-tong)\b", re.IGNORECASE)
+# X 原创正文禁止外链，链接放在首条自回复；因此原创的「带工件」按点名计。
+# 产品名不再写死在引擎里：优先读工作区 product-profile.json，否则读
+# product_catalog_data.json；另一个开发者用自己的产品身份时不需要改代码。
+_CATALOG_PATH = Path(__file__).with_name("product_catalog_data.json")
+_GENERIC_IDENTITY = {
+    "research", "content", "growth", "marketing", "platform", "product",
+    "service", "startup", "tool", "tools", "app", "apps", "software",
+}
+_IDENTITY_CACHE: Optional[tuple] = None
+
+
+def _catalog_identity() -> tuple:
+    global _IDENTITY_CACHE
+    if _IDENTITY_CACHE is not None:
+        return _IDENTITY_CACHE
+    try:
+        payload = json.loads(_CATALOG_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        payload = {}
+    terms: List[str] = []
+    family = payload.get("family") or {}
+    for value in (family.get("id"), family.get("name")):
+        if value:
+            terms.append(str(value))
+    for product in payload.get("products") or []:
+        for value in (product.get("id"), product.get("name")):
+            if value:
+                terms.append(str(value))
+    for value in (payload.get("accounts") or {}).values():
+        value = str(value or "").strip().lstrip("@")
+        if value:
+            terms.append(value)
+    _IDENTITY_CACHE = tuple(dict.fromkeys(
+        term.lower() for term in terms if len(term.strip()) >= 3))
+    return _IDENTITY_CACHE
+
+
+def identity_terms(profile: Optional[Dict[str, Any]] = None) -> tuple:
+    """产品身份词：显式 profile 优先，否则读产品目录；不写死产品名。"""
+    if not profile:
+        return _catalog_identity()
+    terms: List[str] = []
+    for value in (profile.get("id"), profile.get("name")):
+        if value:
+            terms.append(str(value))
+    for value in profile.get("products") or []:
+        terms.append(str(value))
+    url = str(profile.get("url") or "")
+    if url:
+        host = url.split("://", 1)[-1].split("/", 1)[0]
+        if host:
+            terms.append(host)
+    return tuple(dict.fromkeys(
+        term.lower() for term in terms
+        if len(term.strip()) >= 3 and term.strip().lower() not in _GENERIC_IDENTITY))
+
+
+def identity_for(data_dir=None) -> Optional[tuple]:
+    """工作区有产品档案时用档案；没有档案时返回 None（走目录回退）。"""
+    if data_dir is None:
+        return None
+    from . import product_profile
+    try:
+        profile = product_profile.load(data_dir)
+    except Exception:  # noqa: BLE001 档案坏了不能把内容门禁变成失败
+        return None
+    return identity_terms(profile) if profile else None
+
+
+def _identity_pattern(identity: Optional[Iterable[str]] = None):
+    terms = tuple(identity) if identity is not None else _catalog_identity()
+    if not terms:
+        return None
+    escaped = "|".join(re.escape(str(term).lower())
+                       for term in sorted(set(terms), key=len, reverse=True))
+    return re.compile(r"(?<![a-z0-9])(?:%s)(?![a-z0-9])" % escaped, re.I)
 
 REPLY_CONTEXT_FIELDS = ("their_text", "context", "reply_text", "source_text")
 
@@ -69,14 +142,14 @@ GENERIC_OPENERS = re.compile(
     r"说得好|说得太对|同意|太对了|完全同意|赞同)", re.I)
 
 
-def generic_agreement(text: str) -> bool:
+def generic_agreement(text: str, identity: Optional[Iterable[str]] = None) -> bool:
     """短句附和且没有进一步内容：返回 True。"""
     cleaned = " ".join(str(text or "").split())
     match = GENERIC_OPENERS.match(cleaned)
     if not cleaned or not match:
         return False
     substantive = (bool(re.search(r"\d", cleaned)) or "?" in cleaned or "？" in cleaned
-                   or bool(artifact_links(cleaned)) or mentions_artifact(cleaned))
+                   or bool(artifact_links(cleaned)) or mentions_artifact(cleaned, identity))
     if substantive:
         return False
     rest = cleaned[match.end():].strip()
@@ -121,14 +194,15 @@ def artifact_links(text: str) -> List[str]:
     return [url for url in links(text) if is_artifact(url)]
 
 
-def mentions_artifact(text: str) -> bool:
+def mentions_artifact(text: str, identity: Optional[Iterable[str]] = None) -> bool:
     """正文点名自有产品/仓库，算「可被读者找到的工件」。"""
-    return bool(ARTIFACT_MENTIONS.search(str(text or "")))
+    pattern = _identity_pattern(identity)
+    return bool(pattern and pattern.search(str(text or "")))
 
 
-def publish_has_artifact(text: str) -> bool:
+def publish_has_artifact(text: str, identity: Optional[Iterable[str]] = None) -> bool:
     """X 原创的工件口径：禁外链，所以链接与点名任一命中即算。"""
-    return bool(artifact_links(text)) or mentions_artifact(text)
+    return bool(artifact_links(text)) or mentions_artifact(text, identity)
 
 
 def _target_key(row: Dict[str, Any]) -> str:
@@ -179,7 +253,8 @@ def in_focus(row: Dict[str, Any], focus: Dict[str, str]) -> bool:
     return bool(focus) and _target_key(row) in focus
 
 
-def check_row(row: Dict[str, Any], policy: Optional[Dict[str, Any]] = None) -> str:
+def check_row(row: Dict[str, Any], policy: Optional[Dict[str, Any]] = None,
+              identity: Optional[Iterable[str]] = None) -> str:
     """硬规则：返回拒绝原因，空字符串表示通过。"""
     cfg = config(policy)
     action = str(row.get("action") or "")
@@ -197,13 +272,14 @@ def check_row(row: Dict[str, Any], policy: Optional[Dict[str, Any]] = None) -> s
         if not has_context:
             return "reply_context_missing"
 
-    if action == "reply" and cfg["reply"].get("reject_generic") and generic_agreement(text):
+    if action == "reply" and cfg["reply"].get("reject_generic") and generic_agreement(text, identity):
         return "reply_generic_agreement"
     return ""
 
 
 def summarize(rows: Iterable[Dict[str, Any]], policy: Optional[Dict[str, Any]] = None,
-              *, data_dir=None, focus: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+              *, data_dir=None, focus: Optional[Dict[str, str]] = None,
+              identity: Optional[Iterable[str]] = None) -> Dict[str, Any]:
     """统计一组（通常已排程的）动作是否满足内容规则。"""
     cfg = config(policy)
     if focus is None:
@@ -214,7 +290,7 @@ def summarize(rows: Iterable[Dict[str, Any]], policy: Optional[Dict[str, Any]] =
              and str(r.get("action") or "") == "publish"]
     reply_artifacts = [r for r in replies if artifact_links(r.get("text") or "")]
     reply_generic = [r for r in replies if generic_agreement(r.get("text") or "")]
-    post_artifacts = [r for r in posts if publish_has_artifact(r.get("text") or "")]
+    post_artifacts = [r for r in posts if publish_has_artifact(r.get("text") or "", identity)]
     focused = [r for r in replies if in_focus(r, focus)]
 
     reply_floor = int(cfg["reply"].get("artifact_min_per_wave") or 0)

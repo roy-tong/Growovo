@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import importlib.metadata
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -19,6 +20,9 @@ from . import verovo_handoff
 PROOF_SCHEMA = "ovo.proof/1"
 CHECKS_SCHEMA = "ovo.proof-checks/1"
 REPLAY_SCHEMA = "ovo.replay-manifest/1"
+
+#: 共享验证器只做结构校验；它不是业务结果，也不是「这份 proof 有效」的背书。
+SHARED_VALIDATOR_BOUNDARY = "共享验证器只校验结构与投影一致，不验收业务结果"
 
 # 同上：家族五态。以前聚合出来的是 `BLOCKED`——家族词汇里根本没有这个值。
 PROOF_STATUSES = frozenset({"PASS", "FAIL", "UNCHECKED", "INDETERMINATE", "EXPIRED"})
@@ -300,6 +304,11 @@ def export_proof(data_dir: str | Path, run_id: str, out_dir: str | Path, *, by: 
             "missing": missing_inputs,
         }
         _write_json(temp / "bundle.json", bundle)
+        # 导出即交给共同层验证器复核一次：验证器不在时如实记 unknown，
+        # 不假装已经验过。结论会写进 proof.json 与返回值。
+        shared = _shared_validation(bundle)
+        if shared.get("checked"):
+            proof["shared_validation"] = shared
         _write_json(temp / "contract.json", contract)
         with (temp / "trace.jsonl").open("w", encoding="utf-8") as handle:
             for step in steps:
@@ -315,6 +324,57 @@ def export_proof(data_dir: str | Path, run_id: str, out_dir: str | Path, *, by: 
     except Exception:
         shutil.rmtree(temp, ignore_errors=True)
         raise
+
+
+def _shared_validator():
+    """找到 ``ovo_acceptance.model``；找不到返回 None（导出不能因此失败）。"""
+    try:
+        from ovo_acceptance import model as shared_model  # type: ignore
+        return shared_model
+    except ImportError:
+        pass
+    roots = []
+    env = os.environ.get("OVO_LAB_HOME") or os.environ.get("OVO_ACCEPTANCE_HOME")
+    if env:
+        roots.append(Path(env).expanduser())
+    for parent in Path(__file__).resolve().parents:
+        for name in ("ovo-lab", "ovo-acceptance"):
+            candidate = parent / name
+            if (candidate / "ovo_acceptance" / "model.py").is_file():
+                roots.append(candidate)
+    for root in roots:
+        text = str(root)
+        added = text not in sys.path
+        if added:
+            sys.path.insert(0, text)
+        try:
+            from ovo_acceptance import model as shared_model  # type: ignore
+            return shared_model
+        except ImportError:
+            if added and text in sys.path:
+                sys.path.remove(text)
+    return None
+
+
+def _shared_validation(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    """把导出的 bundle 交给 ``ovo_acceptance`` 复核；不可用时返回 unknown。"""
+    shared_model = _shared_validator()
+    if shared_model is None:
+        return {"checked": False,
+                "reason": "ovo_acceptance not importable; bundle 未经过共享验证器",
+                "boundary": SHARED_VALIDATOR_BOUNDARY}
+    try:
+        result = shared_model.validate_bundle(bundle)
+    except Exception as exc:  # noqa: BLE001 验证器报错不能让导出失败
+        return {"checked": False, "reason": "shared validator failed: %s" % exc,
+                "boundary": SHARED_VALIDATOR_BOUNDARY}
+    return {"checked": True, "ok": bool(result.get("ok")),
+            "verdict": result.get("verdict"),
+            "contract_id": result.get("contract_id"),
+            "errors": len(result.get("errors") or []),
+            "validator": "ovo_acceptance.model.validate_bundle",
+            "boundary": SHARED_VALIDATOR_BOUNDARY}
+
 
 
 def _version() -> str:

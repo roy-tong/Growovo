@@ -154,6 +154,7 @@ quota / pending-auth → readiness → 已授权的 attach → enqueue 已准备
 - 在 `data/policies/engagement-cycle.json` 的 `supply.wave_targets` 配置每波供给目标。`supply` 分别报告 `target / queued / scheduled / rejected / gap / unscheduled / reasons`。当前工作区 `quota.hour_mode=calendar`，按整点小时对齐波次；未配置时默认 `rolling`。`per_hour / per_night` 是平台与动作上限，不是必须填满的发帖目标；Discord 上限按 `discord/publish` 全平台合计，不是每个频道各一份。
 - 摘要中的 `inbox` 分别报告收集数、已补正文数、待补正文数、各平台读取错误和能力覆盖。X/Discord 私信、Discord 原生单条回复目前未覆盖，不能把支持渠道的空结果当成所有私信为零。发送结果仍以 `ledger_result` 为准，分别报告 `committed / failed / indeterminate / blocked / deferred / budget_exhausted`。已触发发送但回读未命中是 `indeterminate`，消费队列并等待人工核查，绝不自动重试。
 - cron 中禁止代码修改、临时研发、无依据写稿和手工改执行结果；committed 只表示平台动作回读命中，不表示看到、回复、激活或转化。
+- 大型任务（≥5 波或 ≥100 动作）收尾必须 `cycle postmortem --case-id <slug> --by <人>`：五段（逐波回执、失败分类、业务读数、未决项、优化项）写进 `data/state/postmortem/<night>.json` 并回填案例库；复盘不重试、不改策略、不覆盖旧记录。流程见 `docs/postmortem-sop.md`。
 
 ## 入口是一个 GTM 目标，不是单个渠道动作
 
@@ -178,67 +179,20 @@ quota / pending-auth → readiness → 已授权的 attach → enqueue 已准备
 ## 第 0 步：先选目标，再选平台
 
 同一个产品，追 star、追真实使用、追第一笔付费是三套动作、三套平台、三套判据。
-不要一上来问「打哪个平台」，先问「这一轮到底要什么」。
+先问「这一轮到底要什么」，再问「打哪个平台」：声量（star/关注/发射讨论，不证明需要）、
+使用（fork/外部 issue/真实数据/激活，不证明付费）、商业（合格对话/样本/报价/付费/复购，
+不证明可规模化）。
 
-| 目标族 | 追什么 | 它不证明 |
-|---|---|---|
-| 声量 awareness | GitHub star、关注者、一次发射的讨论量 | 有人需要、会用、会付钱 |
-| 使用 adoption | fork、外部 issue、真实数据提交、激活 | 愿意付费、会留存 |
-| 商业 commercial | 合格对话、样本、报价、付费、复购 | 可规模化、单位经济成立 |
+扩到具体命令（`goal plan` / `goal select` / `strategy build` / `sprint plan` /
+`channel plan` / `deal next`）、目标族全表与渠道/转化两条硬规则的细则，见
+[`references/goal-and-channel-selection.md`](references/goal-and-channel-selection.md)。
 
-```bash
-python3 mkt.py goal list --facts data/<workspace>/facts.json
-python3 mkt.py goal plan --facts data/<workspace>/facts.json --goal commercial.first_paid
-# 人选目标 + 平台；不选平台时用推荐组合
-python3 mkt.py goal select --facts data/<workspace>/facts.json \
-  --goal commercial.first_paid --platforms reddit,hackernews,github \
-  --out data/<workspace>/goal-selection.json
-# 也可以 1 主 + 1 辅（两个都达成才算成功）
-python3 mkt.py goal select --facts data/<workspace>/facts.json \
-  --goal awareness.stars --secondary adoption.real_data \
-  --platforms github,hackernews,reddit \
-  --out data/<workspace>/goal-selection.json
-python3 mkt.py strategy build --facts data/<workspace>/facts.json \
-  --selection data/<workspace>/goal-selection.json
-python3 mkt.py strategy cadence --facts data/<workspace>/facts.json \
-  --selection data/<workspace>/goal-selection.json --start 2026-11-05
-# 只有 3 天：换冲刺打法（不压缩六周计划）
-python3 mkt.py sprint plan --facts data/<workspace>/facts.json \
-  --selection data/<workspace>/goal-selection.json --days 3 --start 2026-11-05
-# 渠道：具体地方（subreddit/Slack/newsletter），不是平台
-python3 mkt.py channel plan --facts data/<workspace>/facts.json \
-  --selection data/<workspace>/goal-selection.json
-# 转化：阶段、下一个动作、漏斗、报价
-python3 mkt.py deal list
-python3 mkt.py deal next
-python3 mkt.py deal funnel
-python3 mkt.py deal quote --id <deal> --offer diagnostic
-```
+最小硬规则（不读参考层也要记住）：
 
-硬规则：
-
-- 一次最多 **1 主渠道 + 1 发射点 + 2 辅助平台**；发射平台不能单独当主渠道；
-- 可选 **1 个主目标 + 1 个辅目标**；两个都达成才算成功，只达成一个不算；
-- 目标没定，不建名单、不发消息、不报价；
-- 目标值是排期形状，不是预测；没有基线就标「基线未提供」，不编数；
-- 旧的复盘数字不能改写这一轮的主渠道——人群可能换了，旧效率不迁移；
-- 目标达成只证明那一个数变了，不自动证明需求、付费或可规模化。
-
-### 渠道与转化的两条硬规则
-
-1. **渠道单位是 venue，不是平台。** r/FinOps 是渠道，Reddit 不是。先看 venue 的
-   `promo`（allowed/limited/banned）、`access`、`signal_density`；banned 只能旁听/回答，
-   不能发产品帖。一次 1 主 + 1 发射 + 2 辅助 + 2 旁听；经济学是假设区间，不是预测。
-2. **转化单位是 deal stage，不是消息。** 14 个阶段，每个阶段只有一个下一个动作；
-   没有 `qualified` 不给样本，没有 `readback` 不报价，没有 `paid` 不交付。
-   所有阶段推进都必须有 evidence；进入 qualified 前先通过资格，报价只允许 readback；paid 可附独立 verification method/ref。同一对象最多 2 次动作，第三次是骚扰。
-
-```bash
-python3 mkt.py channel plan --facts f.json --selection s.json
-python3 mkt.py deal next            # 今天该跟谁
-python3 mkt.py deal funnel          # 掉在哪一步
-python3 mkt.py deal quote --id deal-0001 --offer diagnostic
-```
+- 一次最多 **1 主渠道 + 1 发射点 + 2 辅助平台**；发射平台不能单独当主渠道；渠道单位是 venue，不是平台。
+- 可选 **1 主目标 + 1 辅目标**，两个都达成才算成功；目标没定，不建名单、不发消息、不报价。
+- 目标值是排期形状，不是预测；没有基线就标「基线未提供」，不编数。旧复盘数字不能改写这一轮主渠道。
+- 转化单位是 deal stage，不是消息；没有 `qualified` 不给样本，没有 `readback` 不报价，没有 `paid` 不交付；同一对象最多 2 次动作。
 
 ## 八步闭环（内核已实现，不是文档清单）
 

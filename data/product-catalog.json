@@ -121,6 +121,25 @@
         "联合复算",
         "计量发现汇总"
       ]
+    },
+    {
+      "id": "folovo",
+      "name": "Folovo",
+      "aliases": ["folovo"],
+      "url": "https://github.com/roy-tong/Folovo",
+      "outcomes": {
+        "primary": {"id": "content_artifact", "metric": "accepted_content_artifacts", "target": 1},
+        "secondary": []
+      },
+      "audience": {
+        "role": "需要持续生产可信内容的独立开发者和内容团队",
+        "trigger": "有素材但缺少可交付的成稿"
+      },
+      "assets": {
+        "primary": {"id": "folovo-demo", "kind": "demo",
+                    "url": "https://github.com/roy-tong/Folovo", "cta": "run_demo"}
+      },
+      "original_themes": ["内容生产", "选题证据", "个人表达", "可交付成稿"]
     }
   ]
 }

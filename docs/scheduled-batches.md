@@ -28,10 +28,13 @@ mkt --workspace "$WORKSPACE" cycle jobs-approve --file jobs.json --by "$OPERATOR
 mkt --workspace "$WORKSPACE" cycle jobs-tick --file jobs.json --job-id community-hour-01
 mkt --workspace "$WORKSPACE" cycle jobs-serve --file jobs.json
 mkt --workspace "$WORKSPACE" cycle report --file jobs.json
+mkt --workspace "$WORKSPACE" cycle postmortem --case-id <slug> --by "$OPERATOR"
 mkt --workspace "$WORKSPACE" cycle progress --wave community-hour-01
 mkt --workspace "$WORKSPACE" cycle progress --type recovery_decision --limit 20
 mkt --workspace "$WORKSPACE" cycle notifications
 ```
+
+`cycle postmortem` 是收尾复盘：读同一批波次摘要，写 `data/state/postmortem/<night>.json`（逐波回执、失败分类、业务读数、未决项、优化项）。大型任务（≥5 波或 ≥100 个外部动作）收尾必须运行，并把五段回填真实任务资产库；流程见 [postmortem-sop.md](postmortem-sop.md)。
 
 `jobs-serve` 由安装后的 Growovo 进程持续等待和执行作业，不需要 Kimi 或其他聊天 Agent 在线；`--once` 用于外部调度器和离线验收。它的 `operations` 分别报告调度器自身 token 为 0、其他环节 token 未测量和实际耗时，不把局部成本当成整批成本。
 

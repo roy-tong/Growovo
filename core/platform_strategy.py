@@ -29,7 +29,7 @@ import re
 from datetime import date, datetime
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from . import platform_risk
+from . import knowledge_bridge, platform_risk
 
 SCHEMA = "growovo.platform-strategy/1"
 
@@ -601,12 +601,48 @@ def platform_ids() -> List[str]:
     return list(STRATEGY)
 
 
+# 共享知识包折算后的策略卡；进程内按平台缓存一次，避免每次取都重算。
+_EFFECTIVE: Dict[str, Dict[str, Any]] = {}
+
+
+def _effective(platform: str) -> Dict[str, Any]:
+    """本地策略卡 + 共享知识包覆盖；共享包不可用时就是本地卡。"""
+    cached = _EFFECTIVE.get(platform)
+    if cached is not None:
+        return cached
+    spec = dict(STRATEGY[platform])
+    local_limits = dict(spec.get("limits") or {})
+    shared = knowledge_bridge.rules(platform)
+    spec["limits"] = knowledge_bridge.overlay_limits(local_limits, shared) if shared else local_limits
+    spec["knowledge"] = knowledge_bridge.info()
+    _EFFECTIVE[platform] = spec
+    return spec
+
+
+def knowledge() -> Dict[str, Any]:
+    """本次运行采用的平台口径来源：shared（含 pack 版本）/ local（含回落原因）。"""
+    return knowledge_bridge.info()
+
+
+def drift() -> List[Dict[str, Any]]:
+    """本地策略卡与共享知识包的差异；只报告，不改本地、不阻断发布。"""
+    return knowledge_bridge.drift(STRATEGY)
+
+
 def get(platform: str) -> Dict[str, Any]:
-    """取一个平台的策略；没有就抛错，不返回空壳。"""
+    """取一个平台的策略；没有就抛错，不返回空壳。
+
+    ``limits`` 以共享知识包为准（可用时），``knowledge`` 报告来源与版本；
+    返回浅拷贝，调用方改它不会污染注册表。
+    """
     pid = str(platform or "").strip().lower()
     if pid not in STRATEGY:
         raise ValueError(f"没有这个平台的策略卡：{platform}；可选 {', '.join(STRATEGY)}")
-    return STRATEGY[pid]
+    spec = _effective(pid)
+    surface = dict(spec)
+    surface["limits"] = dict(spec.get("limits") or {})
+    surface["knowledge"] = dict(spec.get("knowledge") or {})
+    return surface
 
 
 def limits(platform: str) -> Dict[str, Any]:
