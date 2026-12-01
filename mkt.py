@@ -3440,6 +3440,16 @@ def cmd_cycle(args):
         _emit(got)
         return 0 if got.get("status") in ("ok", "missing") else 2
 
+    if args.action == "feasibility":
+        from core import cycle_feasibility
+        try:
+            receipt, path = cycle_feasibility.evaluate(DATA, args.file)
+        except (ValueError, OSError, RuntimeError) as exc:
+            _emit({"ok": False, "reason": str(exc)})
+            return 2
+        _emit({"ok": receipt["feasible"], "receipt": str(path), **receipt})
+        return 0 if receipt["feasible"] else 3
+
     if args.action == "quota":
         return _emit(cycle.quota_snapshot(DATA, now=_when()))
 
@@ -3500,6 +3510,23 @@ def cmd_cycle(args):
         _emit(got)
         return 0 if got.get("ok") else 2
 
+    if args.action == "postmortem":
+        from core import cycle_postmortem
+        got = cycle_postmortem.build(
+            DATA, night=str(getattr(args, "night", "") or ""), now=_when(),
+            case_id=str(getattr(args, "case_id", "") or ""),
+            operator=str(getattr(args, "by", "") or ""),
+            scheduled_only=bool(getattr(args, "scheduled_only", False)))
+        saved = cycle_postmortem.write(
+            DATA, got, out=str(getattr(args, "out", "") or ""),
+            overwrite=bool(getattr(args, "force", False)))
+        # 输出始终是 JSON（与其他 cycle 子命令一致）；人类可读摘要走 stderr。
+        if not getattr(args, "json", False):
+            print(cycle_postmortem.render(got), file=sys.stderr)
+            print("已写入 %s" % saved["path"], file=sys.stderr)
+        _emit(dict(got, saved=saved))
+        return 0 if got.get("status") == "complete" else 2
+
     if args.action == "observe":
         from core import business_observations
         got = business_observations.import_observation(
@@ -3558,6 +3585,18 @@ def cmd_cycle(args):
 
     if args.action in ("jobs-approve", "jobs-preview"):
         from core import scheduled_scope
+        if args.action == "jobs-approve" and getattr(args, "file", ""):
+            from core import cycle_feasibility
+            try:
+                cycle_feasibility.require_feasible(DATA, args.file)
+            except cycle_feasibility.FeasibilityError as exc:
+                _emit({"ok": False, "reason": str(exc),
+                       "feasibility": exc.receipt})
+                return 3
+            except (ValueError, OSError, RuntimeError) as exc:
+                _emit({"ok": False,
+                       "reason": "feasibility_check_failed: %s" % exc})
+                return 2
         try:
             _emit(scheduled_scope.approve(DATA, args.file, by=getattr(args, "by", ""),
                                           preview=args.action == "jobs-preview"))
@@ -4329,6 +4368,51 @@ def _goal_plan_from_selection(path, facts):
 def cmd_strategy(args):
     from core import gtm, strategy, cadence, retro, logscan
     act = args.action
+
+    if act in ("knowledge", "drift"):
+        from core import platform_strategy
+        if act == "knowledge":
+            from core import knowledge_bridge
+            payload = platform_strategy.knowledge()
+            # 这次运行到底接上了共享包还是回落到本地，落一条能力使用记录：
+            # 只在当次输出里说一次，事后没人能回答「回退过多少次」。
+            knowledge_bridge.record_usage(
+                Path(DATA) / "state" / "capabilities.jsonl",
+                status="ok" if payload.get("source") == "shared" else "fallback",
+                fallback=str(payload.get("reason") or ""),
+                detail=str(payload.get("pack_version") or ""))
+            if getattr(args, "json", False):
+                print(json.dumps(payload, ensure_ascii=False, indent=1))
+            else:
+                source = payload.get("source")
+                if source == "shared":
+                    print(f"平台口径来源：共享知识包 {payload.get('pack_version')}"
+                          f"（{payload.get('digest', '')[:19]}…）")
+                else:
+                    print(f"平台口径来源：本地策略卡（回落原因：{payload.get('reason', '')}）")
+                print(f"边界：{payload.get('boundary', '')}")
+            return 0
+        rows = platform_strategy.drift()
+        if getattr(args, "json", False):
+            print(json.dumps(rows, ensure_ascii=False, indent=1))
+        elif rows:
+            for row in rows:
+                where = row.get("field") or row.get("code")
+                print(f"{row['platform']} {row['kind']} {where}：本地 {row.get('local')}"
+                      f" / 共享 {row.get('shared')}")
+            print("\n只报告：本地策略卡不自动跟随共享包，改哪边要人决定。")
+        else:
+            print("本地策略卡与共享知识包一致，无差异。")
+        return 1 if rows else 0
+
+    if act == "lifecycle":
+        from core import policy_lifecycle
+        payload = policy_lifecycle.report(DATA, days=max(1, int(getattr(args, "days", 14) or 14)))
+        if getattr(args, "json", False):
+            print(json.dumps(payload, ensure_ascii=False, indent=1))
+        else:
+            print(policy_lifecycle.render(payload))
+        return 0
 
     if act in ("card", "cards", "validate"):
         from core import platform_strategy
@@ -6347,6 +6431,13 @@ def build_parser():
     a = ssub.add_parser("cards", help="平台策略层覆盖表")
     a = ssub.add_parser("validate", help="校验策略层：claim 追溯、参数自洽、检测器实现")
     a.add_argument("--json", action="store_true")
+    a = ssub.add_parser("knowledge", help="这次用的是哪一版平台口径：共享知识包或本地回落")
+    a.add_argument("--json", action="store_true")
+    a = ssub.add_parser("drift", help="本地策略卡与共享知识包的差异（只报告，不改本地）")
+    a.add_argument("--json", action="store_true")
+    a = ssub.add_parser("lifecycle", help="策略生命周期只读报告：命中、复验期、没测到的维度")
+    a.add_argument("--days", type=int, default=14, help="回看的波次窗口（按夜间目录名）")
+    a.add_argument("--json", action="store_true")
     a = ssub.add_parser("cadence", help="四周动作表")
     a.add_argument("--start", required=True, help="开始日期 YYYY-MM-DD")
     a.add_argument("--facts", default="")
@@ -6508,6 +6599,8 @@ def build_parser():
     cysub = sp.add_subparsers(dest="action", required=True)
     cysub.add_parser("smoke", help="离线自检窗口、间隔与空队列计划")
     cysub.add_parser("policy", help="生效策略、来源哈希、缺省键与自洽性问题（只读）")
+    a = cysub.add_parser("feasibility", help="大型定时任务签署前的计划可行性检查（只读，写回执）")
+    a.add_argument("--file", required=True, help="作业配置 JSON")
     a = cysub.add_parser("quota", help="今夜与近一小时已用额度")
     a.add_argument("--now", default="", help="模拟当前时间，ISO 格式")
     cysub.add_parser("notifications", help="列出尚未确认投递的作业状态变化（只读）")
@@ -6529,6 +6622,17 @@ def build_parser():
     a.add_argument("--night", default="", help="夜间起始日 YYYY-MM-DD；不填报最新有波次的一夜")
     a.add_argument("--scheduled-only", action="store_true",
                    help="只汇总定时波次；补发等辅助波次单独计数，不混入定时任务完成率")
+    a = cysub.add_parser(
+        "postmortem",
+        help="收尾复盘：逐波回执、失败分类、业务读数、未决项与优化项（只读，只写复盘文件）")
+    a.add_argument("--night", default="", help="夜间起始日 YYYY-MM-DD；不填报最新有波次的一夜")
+    a.add_argument("--scheduled-only", action="store_true", help="只复盘定时波次")
+    a.add_argument("--case-id", default="", help="关联真实任务资产库案例 id")
+    a.add_argument("--by", default="", help="复盘人署名")
+    a.add_argument("--out", default="", help="复盘文件；默认 data/state/postmortem/<night>.json")
+    a.add_argument("--force", action="store_true", help="覆盖已有复盘（记录 supersedes）")
+    # 子解析器统一由 build_parser 追加 --json（输出本就是 JSON），这里不再重复声明。
+    a.add_argument("--now", default="", help=argparse.SUPPRESS)
     a = cysub.add_parser("receipts", help="按 wave 与账本独立核对回执；只读，不裁决、不重试")
     a.add_argument("--night", required=True, help="夜间起始日 YYYY-MM-DD")
     a.add_argument("--scheduled-only", action="store_true", help="只核对定时波次")

@@ -18,10 +18,13 @@ class EffectivePolicy:
                                separators=(",", ":")).encode("utf-8")
         self.sha256 = hashlib.sha256(canonical).hexdigest()
         self.decisions: List[Dict[str, Any]] = []
+        self.data_dir = None
 
     @classmethod
     def compile(cls, policy: Dict[str, Any], now=None, data_dir=None):
-        return cls(policy)
+        instance = cls(policy)
+        instance.data_dir = data_dir
+        return instance
 
     @staticmethod
     def _decision(allowed: bool, stage: str, reason: str):
@@ -30,20 +33,26 @@ class EffectivePolicy:
 
     def decide(self, row: Dict[str, Any], *, stage: str = "plan", signals=None) -> Dict[str, Any]:
         signals = signals or {}
-        ordered = (
+        pre_content = (
             ("suppress", "suppressed"), ("suppress", "paused"),
             ("identity", "identity_missing"), ("approval", "approval_missing"),
             ("cooldown", "cooldown_active"),
             ("safety", "safety_cap_missing"), ("safety", "safety_cap_exhausted"),
-            ("content", "content_failed"), ("quota", "quota_exceeded"),
         )
-        for name, signal in ordered:
+        for name, signal in pre_content:
             if signals.get(signal):
                 return self._decision(False, name, signal)
+        # G-02：内容在配额之前；否则内容不合格 + 配额耗尽会先报配额，
+        # 与声明的 PRECEDENCE 不一致。
+        if signals.get("content_failed"):
+            return self._decision(False, "content", "content_failed")
         from . import content_rules
-        reason = content_rules.check_row(row, self.raw)
+        reason = content_rules.check_row(row, self.raw,
+                                         content_rules.identity_for(self.data_dir))
         if reason:
             return self._decision(False, "content", reason)
+        if signals.get("quota_exceeded"):
+            return self._decision(False, "quota", "quota_exceeded")
         return self._decision(True, "allowed", "allowed")
 
     def reject(self, row: Dict[str, Any], stage: str, reason: str) -> str:

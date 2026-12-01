@@ -187,6 +187,20 @@ class ProofExportTests(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
         self.assertEqual("INDETERMINATE", self._checks()["external:vendor-claim"]["status"])
 
+    def test_exported_bundle_carries_the_shared_validation_verdict(self):
+        self._operation()
+        completed = self._export()
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        import json as _json
+        proof = _json.loads((self.out / "proof.json").read_text(encoding="utf-8"))
+        shared = proof.get("shared_validation")
+        if shared is None:
+            self.skipTest("ovo_acceptance 不可导入：本次导出如实未做共享校验")
+        self.assertTrue(shared["checked"])
+        self.assertEqual("ovo_acceptance.model.validate_bundle", shared["validator"])
+        self.assertTrue(shared["ok"], shared)
+        self.assertEqual(0, shared["errors"])
+
     def test_existing_output_is_never_overwritten(self):
         self._operation()
         self.out.mkdir()

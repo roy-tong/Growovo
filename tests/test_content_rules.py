@@ -159,3 +159,14 @@ class GenericReplyTest(unittest.TestCase):
             row("x", "reply", text="Agreed. We cap retries at 3 and mark gaps.",
                 context="ctx"), policy))
 
+
+    def test_custom_product_identity_replaces_hardcoded_names(self):
+        self.assertTrue(content_rules.mentions_artifact(
+            "Lumen Edit 0.3 shipped", identity=["lumen edit"]))
+        self.assertFalse(content_rules.mentions_artifact(
+            "Askovo shipped", identity=["lumen edit"]))
+        self.assertTrue(content_rules.publish_has_artifact(
+            "Lumen Edit 0.3 shipped", identity=["lumen edit"]))
+
+    def test_default_catalog_recognizes_folovo(self):
+        self.assertTrue(content_rules.publish_has_artifact("Folovo 0.9 is out"))

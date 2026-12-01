@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.6.0 — 2026-12-01
+
+### Added
+
+- **Cycle feasibility gate.** `mkt cycle feasibility` computes per-wave policy feasibility, writes a reviewable receipt and returns INFEASIBLE; `jobs-approve` refuses large jobs (≥5 waves or ≥100 actions) when the plan is infeasible.
+- **Cycle postmortem.** `cycle_postmortem.py` and `docs/postmortem-sop.md` turn wave receipts into an archiveable postmortem: per-wave receipts, failure classes, business readings, open items and optimizations. Read-only; never sends, retries or edits the ledger.
+- **Shared platform knowledge bridge.** `knowledge_bridge.py` reads the ovo_content platform pack and reports differences against the local strategy card without changing execution semantics.
+- **Policy lifecycle report.** `policy_lifecycle.py` reports which rules were actually used, which are due for review and which dimensions are unmeasured; read-only, no new strategy engine.
+- **Product identity in content gates.** Artifact mentions come from the workspace product profile or product catalog (Folovo included) instead of a hardcoded regex.
+
+### Changed
+
+- `EffectivePolicy.decide()` checks content before quota, matching the declared precedence.
+- Proof export and the GTM skill references are updated.
+
 ## 1.5.0 — 2026-11-30
 
 ### Changed
