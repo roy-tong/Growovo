@@ -103,6 +103,19 @@ def rules(platform: str) -> Dict[str, Dict[str, Any]]:
         return {}
     module = shared_platforms()
     out: Dict[str, Dict[str, Any]] = {}
+    compiler = load_content_module("policy")
+    if compiler is not None:
+        compiled = compiler.compile_policy({
+            "platform": str(platform or "").strip().lower(),
+            "artifact_type": "social_post", "intent": "product_adoption",
+        }, pack)
+        for rule in compiled.get("applied") or []:
+            rule_id = str(rule.get("rule_id") or "")
+            if rule_id.startswith(PRODUCT_PREFIX):
+                out[_topic(rule_id)] = dict(
+                    rule, platform=str(platform or "").strip().lower(),
+                    source_refs=[str(rule.get("source") or "")])
+        return out
     for rule in module.iter_rules(pack):
         rule_id = str(rule.get("rule_id") or "")
         if not rule_id.startswith(PRODUCT_PREFIX):

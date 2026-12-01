@@ -19,6 +19,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from core import action_gateway
 from core import engagement_cycle as cycle
 from core import transports
 
@@ -153,6 +154,35 @@ class DeclarationTest(unittest.TestCase):
                                         ("email", "message")])
         self.assertEqual(["email/message", "x/publish"], sorted(got))
         self.assertEqual("protocol", got["email/message"]["selected"])
+
+
+class ExecutionWiringTest(unittest.TestCase):
+    def test_shared_selection_controls_the_actual_action_runner_and_receipt_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            expected = {"ok": True, "result": "dry-run", "channel": "github",
+                        "action": "reply", "transport": "api", "receipt_id": "r1"}
+            with mock.patch("core.action_runner.run_action", return_value=expected) as run:
+                got = action_gateway.execute(
+                    data_dir=Path(tmp), channel="github", action="reply", go=False,
+                    target="roy-tong/Growovo#1", text="test", account="a")
+        self.assertEqual("api", got["transport_selection"]["selected"])
+        self.assertTrue(got["transport_selection"]["matches_receipt"])
+        self.assertEqual("r1", got["transport_selection"]["receipt_id"])
+        self.assertEqual("", run.call_args.kwargs["transport"])
+        self.assertEqual("github", run.call_args.kwargs["channel"])
+        self.assertEqual("reply", run.call_args.kwargs["action"])
+
+    def test_browser_selection_is_the_transport_really_passed_to_runner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            expected = {"ok": True, "result": "dry-run", "channel": "discord",
+                        "action": "publish", "transport": "browser-attach"}
+            with mock.patch("core.action_runner.run_action", return_value=expected) as run:
+                got = action_gateway.execute(
+                    data_dir=Path(tmp), channel="discord", action="publish", go=False,
+                    target="channel-1", text="test")
+        self.assertEqual("browser-attach", run.call_args.kwargs["transport"])
+        self.assertEqual("browser-attach", got["transport_selection"]["selected"])
+        self.assertTrue(got["transport_selection"]["matches_receipt"])
 
 
 class WaveEvidenceTest(unittest.TestCase):

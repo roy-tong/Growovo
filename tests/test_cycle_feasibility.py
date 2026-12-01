@@ -51,6 +51,23 @@ class CycleFeasibilityTest(unittest.TestCase):
         with self.assertRaises(cycle_feasibility.FeasibilityError):
             cycle_feasibility.require_feasible(self.data, self.config)
 
+    def test_unreadable_queue_is_indeterminate_not_feasible(self):
+        (self.data / "q0.json").write_text("not json", encoding="utf-8")
+        receipt, _ = cycle_feasibility.evaluate(self.data, self.config)
+        self.assertEqual("INDETERMINATE", receipt["status"])
+        self.assertFalse(receipt["feasible"])
+        with self.assertRaisesRegex(cycle_feasibility.FeasibilityError, "INDETERMINATE"):
+            cycle_feasibility.require_feasible(self.data, self.config)
+
+    def test_unreadable_small_job_cannot_skip_the_gate(self):
+        self.config.write_text(json.dumps({
+            "version": 1, "jobs": [{"id": "w1", "kind": "wave",
+                                    "at": "2026-12-01T22:00:00+08:00", "queue": "q0.json"}],
+        }), encoding="utf-8")
+        (self.data / "q0.json").write_text("not json", encoding="utf-8")
+        with self.assertRaisesRegex(cycle_feasibility.FeasibilityError, "INDETERMINATE"):
+            cycle_feasibility.require_feasible(self.data, self.config)
+
     def test_small_job_does_not_require_a_receipt(self):
         self.config.write_text(json.dumps({
             "version": 1,

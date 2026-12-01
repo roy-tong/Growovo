@@ -33,3 +33,20 @@ jobs:
           python -m venv /tmp/growovo-smoke
           /tmp/growovo-smoke/bin/pip install --no-deps dist/*.whl
           /tmp/growovo-smoke/bin/python -I scripts/wheel_smoke.py
+
+  shared-consumer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: roy-tong/ovo-lab
+          path: shared/ovo-lab
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run consumer tests with the real shared layer
+        env:
+          OVO_LAB_HOME: ${{ github.workspace }}/shared/ovo-lab
+          PYTHONPATH: ${{ github.workspace }}/shared/ovo-lab
+        run: python -m unittest discover -s tests -v

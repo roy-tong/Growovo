@@ -70,7 +70,7 @@ def resolve_transport(kwargs):
     channel = str(kwargs.get("channel") or "").strip().lower()
     action = str(kwargs.get("action") or "").strip().lower()
     transport = str(kwargs.get("transport") or "").strip().lower()
-    legacy = bool(kwargs.get("legacy_cdp", False))
+    legacy = bool(kwargs.get("legacy_cdp", False) or transport in {"cdp", "legacy-cdp"})
     if channel == "x" and action in _X_BROWSER_ATTACH_ACTIONS:
         if legacy or transport in {"cdp", "legacy-cdp"}:
             transport = ""
@@ -83,7 +83,23 @@ def resolve_transport(kwargs):
                 transport = "browser-attach"
     elif transport in {"cdp", "legacy-cdp"}:
         transport = ""
+    from . import transports
+    if channel and action and not transport and not legacy:
+        selected = transports.selection(channel, action)
+    else:
+        selected = {"source": "explicit", "selected": {"adapter_id": transport},
+                    "missing": [], "fallbacks": []}
+    selected_name = str((selected.get("selected") or {}).get("adapter_id") or "")
+    if not transport and selected_name == "browser-attach":
+        transport = selected_name
     kwargs["transport"] = transport
+    kwargs["_transport_selection"] = {
+        "selected": selected_name, "source": selected.get("source") or "unknown",
+        "missing": list(selected.get("missing") or []),
+        "fallbacks": [str((row or {}).get("adapter_id") or "")
+                      for row in selected.get("fallbacks") or []],
+        "boundary": "选择进入实际执行器；账号授权、平台许可与回执仍由产品门禁和适配器确认",
+    }
     return kwargs
 
 
@@ -140,6 +156,7 @@ def execute(**kwargs):
     from .action_runner import run_action
 
     kwargs = resolve_transport(kwargs)
+    transport_selection = kwargs.pop("_transport_selection")
     data_dir = Path(kwargs["data_dir"])
     account = str(kwargs.get("account") or "default")
     route = str(kwargs.get("channel") or kwargs.get("transport") or "unknown")
@@ -157,7 +174,20 @@ def execute(**kwargs):
         action_id = str(kwargs.pop("growth_action_id", "") or "")
         with bind_execution(action_id=action_id,
                             attempt_id=str(kwargs.get("attempt_id") or ""), account=account):
-            return run_action(lease_guard=state, **kwargs)
+            result = run_action(lease_guard=state, **kwargs)
+            if isinstance(result, dict):
+                result = dict(result)
+                actual = str(result.get("transport") or "")
+                transport_selection.update({
+                    "actual": actual,
+                    "matches_receipt": bool(transport_selection["selected"]) and
+                    actual == transport_selection["selected"],
+                    "receipt_id": str(result.get("receipt_id") or result.get("ref") or result.get("id") or ""),
+                    "channel": str(result.get("channel") or kwargs.get("channel") or ""),
+                    "action": str(result.get("action") or kwargs.get("action") or ""),
+                })
+                result["transport_selection"] = transport_selection
+            return result
     except Exception as exc:
         if getattr(exc, "code", "") == "lease_lost":
             return {"ok": False, "result": "lease_lost", "retryable": False,
