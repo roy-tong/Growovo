@@ -86,6 +86,8 @@ class SelectionParityTest(unittest.TestCase):
         self.assertEqual("browser-cdp", got["selected"]["adapter_id"])
 
     def test_product_rank_beats_family_preference(self):
+        if transports._execution_module() is None:
+            self.skipTest("ovo_content not importable in this environment")
         # X 的官方 API 写入未验证，产品按实测把 browser-attach 排在前面；
         # 家族默认偏好（official_api 优先）不得把它顶掉。
         got = transports.selection("x", "publish")
@@ -95,6 +97,8 @@ class SelectionParityTest(unittest.TestCase):
         self.assertIn("api", [row["adapter_id"] for row in got["fallbacks"]])
 
     def test_family_default_applies_when_the_product_has_no_rank(self):
+        if transports._execution_module() is None:
+            self.skipTest("ovo_content not importable in this environment")
         from ovo_content import execution
         rows = [execution.profile("browser", "browser_attested", "x", ["publish"]),
                 execution.profile("api", "official_api", "x", ["publish"])]
