@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+from . import transports
 
-def _route(mode, channel=""):
+
+def _route(mode, channel="", action=""):
     if mode == "cdp":
         return "browser-attach"
     if mode:
-        return mode
-    if channel == "x":
-        return "browser-attach"
+        return transports.canonical_route(mode)
+    if channel and action:
+        return transports.selected_transport(channel, action) or "unselected"
     return "unselected"
 
 
@@ -16,7 +18,8 @@ def recovery(action, error=None, route=""):
     code = str(error.get("code") or "").strip().lower()
     detail = str(error.get("detail") or error.get("message") or "")
     channel = str(action.get("channel") or "")
-    route = route or _route("", channel)
+    route = transports.canonical_route(route) or _route(
+        "", channel, str(action.get("action") or ""))
     if code in {"indeterminate", "waiting_verification", "execution_interrupted"}:
         return {
             "route": route,
@@ -35,7 +38,7 @@ def recovery(action, error=None, route=""):
             "tab_not_found", "tab_hidden", "bridge_unavailable", "action_rejected",
         }
     )
-    if (route == "browser-attach" or channel == "x") and identity_or_browser:
+    if route == "browser-attach" and identity_or_browser:
         urls = {"x": "https://x.com/home", "github": "https://github.com/notifications",
                 "discord": "https://discord.com/channels/@me"}
         return {
@@ -67,7 +70,8 @@ def recovery(action, error=None, route=""):
 def _solution(action, result, context):
     mode = str(result.get("execution_mode") or "")
     channel = str(action.get("channel") or "")
-    route = _route(mode, channel)
+    route = str(result.get("selected_route") or
+                _route(mode, channel, str(action.get("action") or "")))
     if mode == "manual_handoff":
         steps = [
             {"operation": "prepare_complete_work_package", "automatic": True},
@@ -104,6 +108,22 @@ def _solution(action, result, context):
     return solution
 
 
+def _available_mode(route, availability):
+    if route == "browser-attach":
+        return "cdp" if availability.get("browser-attach") is True or availability.get("cdp") is True else ""
+    if route == "api":
+        for name in ("github_app", "official_api", "official-api", "api"):
+            if availability.get(name) is True:
+                return "github_app" if name == "github_app" else str(transports.canonical_route(name))
+    if route == "protocol":
+        for name in ("gmail_api", "smtp", "protocol"):
+            if availability.get(name) is True:
+                return name
+    if route == "browser-cdp":
+        return "legacy_cdp" if availability.get("browser-cdp") is True or availability.get("legacy_cdp") is True else ""
+    return route if availability.get(route) is True else ""
+
+
 def _resolve(action, context=None):
     context = context or {}
     execution = action.get("execution") or {}
@@ -113,33 +133,55 @@ def _resolve(action, context=None):
     if action.get("kind") != "channel":
         return {"execution_mode": "local", "blocked": False, "reason": "local_action"}
     channel = action.get("channel") or ""
+    action_name = action.get("action") or ""
     availability = (context.get("channels") or {}).get(channel) or {}
     structured = context.get("capabilities") if "capabilities" in context else None
     account = str(context.get("account") or "default")
+    selected = transports.selection(channel, action_name)
+    explicit = ("browser-cdp" if execution.get("legacy_cdp") is True else
+                transports.canonical_route(execution.get("transport")))
+    if explicit:
+        rows = [{"adapter_id": explicit}]
+    else:
+        rows = [selected.get("selected") or {}] + list(selected.get("fallbacks") or [])
+        rows = [row for row in rows
+                if transports.canonical_route(row.get("adapter_id")) != "browser-cdp"]
+    selected_route = explicit or transports.canonical_route(
+        (selected.get("selected") or {}).get("adapter_id"))
     missing = []
-    for transport in execution.get("preferred_transports") or []:
-        if transport == "manual_handoff":
+    for candidate in rows:
+        route = transports.canonical_route(candidate.get("adapter_id"))
+        if not route:
             continue
         if structured is not None:
-            row = next((item for item in structured
-                        if item.get("account") == account and item.get("platform") == channel
-                        and item.get("action") == action.get("action")
-                        and item.get("route") == transport), None)
-            if row and row.get("executable") is True:
-                return {"execution_mode": transport, "blocked": False,
-                        "reason": "channel_ready", "capability": row}
-            missing.extend(row.get("missing") if row else ["capability_record_missing"])
-        elif availability.get(transport) is True:
-            return {"execution_mode": transport, "blocked": False, "reason": "channel_ready"}
+            matches = [item for item in structured
+                       if item.get("account") == account and item.get("platform") == channel
+                       and item.get("action") == action_name
+                       and transports.canonical_route(item.get("route")) == route]
+            for row in matches:
+                if row.get("executable") is True:
+                    mode = str(row.get("route") or route)
+                    return {"execution_mode": mode, "selected_route": route,
+                            "blocked": False, "reason": "channel_ready", "capability": row}
+            for row in matches:
+                missing.extend(row.get("missing") or [])
+            if not matches:
+                missing.append("capability_record_missing")
+        else:
+            mode = _available_mode(route, availability)
+            if mode:
+                return {"execution_mode": mode, "selected_route": route,
+                        "blocked": False, "reason": "channel_ready"}
     missing = list(dict.fromkeys(missing))
     if execution.get("on_channel_blocked") == "manual_handoff":
         return {
             "execution_mode": "manual_handoff",
+            "selected_route": selected_route,
             "blocked": False,
             "reason": "live_channel_unavailable_manual_handoff",
             "handoff": {
                 "target": channel,
-                "action": action.get("action") or "",
+                "action": action_name,
                 "asset_ref": action.get("asset_ref") or "",
                 "cta": action.get("cta") or "",
                 "requires_human": True,
@@ -148,6 +190,7 @@ def _resolve(action, context=None):
         }
     return {
         "execution_mode": "blocked",
+        "selected_route": selected_route,
         "blocked": True,
         "code": "LIVE_BLOCKED",
         "reason": "requested_live_execution_but_no_authorized_channel_is_ready",

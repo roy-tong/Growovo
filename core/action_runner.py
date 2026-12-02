@@ -249,11 +249,17 @@ def _dispatch_action_inner(*, channel, action, data_dir=None, campaign="", go=Fa
     data = Path(data_dir or resolve())
     channel = (channel or "").strip().lower()
     action = (action or "").strip().lower()
-    transport = str(transport or "").strip().lower()
-    if channel == "x" and action in {"publish", "reply"} and not transport and not legacy_cdp:
-        transport = "browser-attach"
-    if transport not in {"", "browser-attach", "gmail-api"}:
-        raise ActionError("未知传输 %r（可选: browser-attach、gmail-api；缺省走原渠道适配器）" % transport)
+    from . import transports
+    transport = transports.canonical_route(transport)
+    if transport == "browser-cdp":
+        legacy_cdp = True
+        transport = ""
+    if transport not in {"", "browser-attach", "gmail-api", "api"}:
+        raise ActionError("transport_unavailable: %s/%s 未实现传输 %r；不改用其他通道"
+                          % (channel, action, transport))
+    if transport == "api" and channel != "github":
+        raise ActionError("transport_unavailable: %s/%s 未实现官方 API 写；不改用其他通道"
+                          % (channel, action))
     if action in READ_ACTIONS:
         raise ActionError("读动作请用 mkt search/inbox/audit，不走 run_action")
     if not go:

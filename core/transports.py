@@ -141,6 +141,25 @@ def known(name):
     return name in TRANSPORTS
 
 
+ROUTE_ALIASES = {
+    "official_api": "api",
+    "official-api": "api",
+    "github_app": "api",
+    "cdp": "browser-cdp",
+    "legacy_cdp": "browser-cdp",
+    "legacy-cdp": "browser-cdp",
+    "browser_attach": "browser-attach",
+    "webbridge": "browser-attach",
+    "gmail_api": "gmail-api",
+}
+
+
+def canonical_route(name):
+    """Return the stable route identity used by dispatch and receipt comparison."""
+    normalized = str(name or "").strip().lower()
+    return ROUTE_ALIASES.get(normalized, normalized)
+
+
 # ---- S-04：把本产品的通道注册表声明给族级执行契约 --------------------------------------
 # 家族契约只认四类适配器；这里是对本产品自身通道的诚实归类，不是平台许可声明。
 ADAPTER_KINDS = {

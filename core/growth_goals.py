@@ -124,12 +124,6 @@ def _action(action_id, kind, service_id, goal, goal_ids, *, channel="", action="
         "execution": {
             "intent": goal["execution_intent"],
             "on_channel_blocked": goal["on_channel_blocked"],
-            "preferred_transports": {
-                "x": ["official_api", "cdp", "manual_handoff"],
-                "github": ["github_app", "api", "cdp", "manual_handoff"],
-                "email": ["gmail_api", "smtp", "manual_handoff"],
-                "": ["local"],
-            }[channel],
         },
     }
 

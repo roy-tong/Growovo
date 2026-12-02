@@ -65,38 +65,35 @@ class LeaseState:
 
 
 def resolve_transport(kwargs):
-    """返回补齐默认传输后的 kwargs；不修改调用方字典。"""
+    """Resolve one canonical route; only this gateway supplies an omitted default."""
     kwargs = dict(kwargs)
     channel = str(kwargs.get("channel") or "").strip().lower()
     action = str(kwargs.get("action") or "").strip().lower()
-    transport = str(kwargs.get("transport") or "").strip().lower()
-    legacy = bool(kwargs.get("legacy_cdp", False) or transport in {"cdp", "legacy-cdp"})
-    if channel == "x" and action in _X_BROWSER_ATTACH_ACTIONS:
-        if legacy or transport in {"cdp", "legacy-cdp"}:
-            transport = ""
-        else:
-            # routine X 写也不再默认走 9222：没有 owner-attested 时会明确报
-            # authorization_missing，而不是静默改用 routine CDP。
-            if kwargs.get("routine"):
-                kwargs["routine"] = False
-            if not transport:
-                transport = "browser-attach"
-    elif transport in {"cdp", "legacy-cdp"}:
-        transport = ""
     from . import transports
-    if channel and action and not transport and not legacy:
-        selected = transports.selection(channel, action)
-    else:
-        selected = {"source": "explicit", "selected": {"adapter_id": transport},
+    requested = str(kwargs.get("transport") or "").strip().lower()
+    transport = transports.canonical_route(requested)
+    legacy = bool(kwargs.get("legacy_cdp", False) or transport == "browser-cdp")
+    explicit = bool(requested or legacy)
+    if explicit:
+        selected_name = "browser-cdp" if legacy else transport
+        selected = {"source": "explicit", "selected": {"adapter_id": selected_name},
                     "missing": [], "fallbacks": []}
-    selected_name = str((selected.get("selected") or {}).get("adapter_id") or "")
-    if not transport and selected_name == "browser-attach":
+    else:
+        selected = transports.selection(channel, action)
+        selected_name = transports.canonical_route(
+            (selected.get("selected") or {}).get("adapter_id"))
         transport = selected_name
+    if legacy:
+        kwargs["legacy_cdp"] = True
+        transport = ""
+    elif channel == "x" and action in _X_BROWSER_ATTACH_ACTIONS and kwargs.get("routine"):
+        # The selected browser route has its own owner-attested authorization.
+        kwargs["routine"] = False
     kwargs["transport"] = transport
     kwargs["_transport_selection"] = {
         "selected": selected_name, "source": selected.get("source") or "unknown",
         "missing": list(selected.get("missing") or []),
-        "fallbacks": [str((row or {}).get("adapter_id") or "")
+        "fallbacks": [transports.canonical_route((row or {}).get("adapter_id"))
                       for row in selected.get("fallbacks") or []],
         "boundary": "选择进入实际执行器；账号授权、平台许可与回执仍由产品门禁和适配器确认",
     }
@@ -177,9 +174,12 @@ def execute(**kwargs):
             result = run_action(lease_guard=state, **kwargs)
             if isinstance(result, dict):
                 result = dict(result)
-                actual = str(result.get("transport") or "")
+                from . import transports
+                reported_actual = str(result.get("transport") or "")
+                actual = transports.canonical_route(reported_actual)
                 transport_selection.update({
                     "actual": actual,
+                    "receipt_transport": reported_actual,
                     "matches_receipt": bool(transport_selection["selected"]) and
                     actual == transport_selection["selected"],
                     "receipt_id": str(result.get("receipt_id") or result.get("ref") or result.get("id") or ""),

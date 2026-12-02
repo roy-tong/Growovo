@@ -62,7 +62,9 @@ class GrowthDomainStateTest(unittest.TestCase):
                     "stop_rule": "stop"}
             growth_experiments.create(data, "svc-test", spec)
             events = [{"id": f"event-{index}", "type": "activation", "subject": f"user-{index}", "source": "test",
-                       "at": "2026-11-24T00:00:00Z"} for index in range(2)]
+                       "at": "2026-11-24T00:00:00Z", "source_ref": f"product://events/event-{index}",
+                       "verification": {"status": "verified", "method": "product_database_export",
+                                        "ref": "buyer-controlled-export-1"}} for index in range(2)]
             with ThreadPoolExecutor(max_workers=2) as pool:
                 list(pool.map(lambda event: growth_experiments.observe(data, "svc-test", "exp-1", [event]), events))
             result = growth_experiments.diagnose(data, "svc-test", "exp-1")

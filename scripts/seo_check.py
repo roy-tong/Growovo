@@ -26,7 +26,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
@@ -74,7 +74,10 @@ class SiteCheck:
         self.site_dir = site_dir.resolve()
         self.site_base = site_base
         self.repo_root = repo_root.resolve()
-        self.today = today or date.today()
+        # Compare in UTC: commit dates carry their own offset, and CI runs in
+        # UTC. Mixing a local-offset commit date with the runner's date makes a
+        # same-day change look like a future lastmod.
+        self.today = today or datetime.now(timezone.utc).date()
         self.max_age = max_age
         self.exempt = set(SITEMAP_EXEMPT if exempt is None else exempt)
         self.allow_noindex = set(ALLOW_NOINDEX if allow_noindex is None else allow_noindex)
@@ -152,7 +155,7 @@ class SiteCheck:
     def git_last_commit(self, path: Path) -> date | None:
         try:
             out = subprocess.run(
-                ["git", "log", "-1", "--format=%ad", "--date=short", "--", str(path)],
+                ["git", "log", "-1", "--format=%aI", "--", str(path)],
                 cwd=self.repo_root, capture_output=True, text=True, check=False, timeout=20,
             ).stdout.strip()
         except (OSError, subprocess.SubprocessError):
@@ -160,7 +163,7 @@ class SiteCheck:
         if not out:
             return None
         try:
-            return datetime.strptime(out.splitlines()[0], "%Y-%m-%d").date()
+            return datetime.fromisoformat(out.splitlines()[0]).astimezone(timezone.utc).date()
         except ValueError:
             return None
 

@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.8.0 — 2026-12-03
+
+### Added
+
+- **Queue-capacity feasibility.** `mkt cycle feasibility` now reconciles actual queue rows by account, channel, action and execution window, carries hourly/nightly/daily/shared usage across jobs, and binds the projection digest to approval. Policy self-checks and assumption-bound business gaps stay separate from actual queue capacity.
+- **Single transport decision.** Growth resolution, gateway, runner and cycle execution share one canonical route decision; selected/actual/receipt identities are recorded, aliases compare canonically, and explicit legacy CDP is never selected as an automatic fallback.
+- **Verified follow-up.** Worker reconciliation reuses frozen attempts for read-only retries, conversation completion binds ledger attempt/account/target/readback identity, manual attestation stays separate, and activation metrics share lifecycle qualification.
+
+### Changed
+
+- Weekly result cards use plain business language and distinguish confirmed sends, platform-reported readings and business outcomes.
+- Account-scoped usage is isolated while legacy unscoped usage remains conservatively inherited.
+
+### Verification
+
+- 3161 tests, the offline demo, `twine check` and isolated wheel smoke pass. No real sends, account access or business growth are claimed by the release.
+
 ## 1.7.4 — 2026-12-03
 
 ### Fixed

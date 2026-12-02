@@ -5,6 +5,7 @@ import tempfile
 import threading
 import unittest
 import urllib.request
+from pathlib import Path
 from unittest import mock
 
 from core import github_events, growth_engagement, growth_execution, growth_runtime, growth_service
@@ -58,6 +59,13 @@ class GitHubGoldenChainTest(unittest.TestCase):
             self.assertEqual("completed", first["status"])
             self.assertEqual("completed", second["status"])
             self.assertEqual(1, send.call_count)
+            attempts = growth_runtime.attempts(data, sid)
+            from core.ledger import Ledger
+            Ledger(Path(data) / "ledger.jsonl").append(
+                channel="github", action="reply", target=execution["target"], result="committed",
+                campaign=sid, transport="github-api", evidence=receipt, ref="ledger-reply-1",
+                claim_key="claim-reply-1", finished_at="2026-11-24T00:03:00Z",
+                growth_action_id="github-engage", attempt_id=attempts[0]["id"], account="default")
             growth_engagement.record_terminal(
                 data, sid, conversation["id"], "committed", by="tester", receipt_ref=receipt)
             attempts = growth_runtime.attempts(data, sid)

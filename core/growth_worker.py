@@ -6,7 +6,7 @@ import threading
 import uuid
 
 from . import (engagement_cycle, github_app, github_events, gmail_api, gmail_events,
-               growth_cycle, growth_engagement, growth_host, growth_runtime)
+               growth_cycle, growth_engagement, growth_execution, growth_host, growth_runtime)
 
 
 def _now():
@@ -39,6 +39,8 @@ def run_once(data_dir, service_id, github_repo=None, gmail_sync=False, watch_top
                                 "detail": str(exc)[:200]}
 
     capture("recovery", lambda: growth_runtime.recover_expired(data_dir))
+    capture("reconciliation", lambda: growth_execution.reconcile_pending(
+        data_dir, service_id, by="growth-worker"))
     capture("cycle", lambda: growth_cycle.due(data_dir, service_id))
     if host_adapter:
         capture("host_wake", lambda: growth_host.wake_due(

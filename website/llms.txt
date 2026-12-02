@@ -1,6 +1,6 @@
 # Growovo website entry
 
-Growovo is now presented inside the unified OVO website, not as a separately styled homepage.
+Growovo is OVO Lab’s revenue growth and B2B sales development direction, presented inside the unified OVO website rather than as a separately styled homepage. It researches the target market, runs a small acquisition and follow-up batch inside authorized channels, and delivers qualified opportunities or attended meetings — not send volume.
 
 - Unified product home: https://roy-tong.github.io/ovo/
 - English home: https://roy-tong.github.io/ovo/en.html

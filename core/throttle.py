@@ -25,6 +25,11 @@ DAY_BOUNDARY = "utc"
 def _now():
     return datetime.now(timezone.utc)
 
+
+def utc_date(value):
+    return value.astimezone(timezone.utc).date()
+
+
 # (min_s, max_s, run_cap, daily_cap)；None = 不设
 # 默认预算低于平台官方参考上限；账号级日预算只由 account-quotas.json 显式覆盖
 INTERVALS = {
@@ -95,11 +100,18 @@ class ThrottleError(Exception):
 
 
 class Throttle:
-    def __init__(self, state_dir, day_boundary=None, account="", strict=False):
+    def __init__(self, state_dir, day_boundary=None, account="", strict=False, now=None):
         self.state_dir = Path(state_dir)
         self.day_boundary = day_boundary or DAY_BOUNDARY
         self.account = str(account or "").strip().lstrip("@").lower()
         self.strict = bool(strict)
+        self.at = now
+
+    def _clock(self):
+        value = self.at or _now()
+        if value.tzinfo is None:
+            raise ThrottleError("额度窗口时间必须带时区")
+        return value
 
     def _account_rows(self, channel):
         """该平台的全部额度行；无配置文件返回 None（表示沿用系统默认）。"""
@@ -259,10 +271,10 @@ class Throttle:
         return "；".join(parts)
 
     def _day_key(self):
-        now = _now()
+        now = self._clock()
         if self.day_boundary == "local":
             return now.astimezone().date().isoformat()
-        return now.date().isoformat()
+        return utc_date(now).isoformat()
 
     def _state_file(self):
         if self.day_boundary == "rolling_24h":
@@ -271,15 +283,59 @@ class Throttle:
         prefix = "utc-" if self.day_boundary != "local" else ""
         return self.state_dir / f"mkt-daily-{prefix}{self._day_key()}.json"
 
+    def _validate_state(self, state, path):
+        def counter(value, key):
+            if type(value) is not int or value < 0:
+                raise ThrottleError(f"额度状态计数无效：{path}：{key}")
+
+        if not isinstance(state, dict):
+            raise ThrottleError(f"额度状态顶层必须是对象：{path}")
+        for key, value in state.items():
+            if key in {"schema", "accounts", "events"}:
+                continue
+            counter(value, key)
+        if "accounts" in state:
+            accounts = state["accounts"]
+            if not isinstance(accounts, dict):
+                raise ThrottleError(f"额度状态 accounts 必须是对象：{path}")
+            for account, bucket in accounts.items():
+                if not isinstance(bucket, dict):
+                    raise ThrottleError(f"账号额度必须是对象：{path}：{account}")
+                for key, value in bucket.items():
+                    counter(value, f"{account}:{key}")
+        if "events" in state:
+            events = state["events"]
+            if not isinstance(events, list):
+                raise ThrottleError(f"滚动额度 events 必须是数组：{path}")
+            for item in events:
+                if not isinstance(item, dict) or not isinstance(item.get("at"), str):
+                    raise ThrottleError(f"滚动额度事件必须是带 at 的对象：{path}")
+                try:
+                    at = datetime.fromisoformat(item["at"].replace("Z", "+00:00"))
+                except ValueError as exc:
+                    raise ThrottleError(f"滚动额度事件时间无效：{path}") from exc
+                if at.tzinfo is None:
+                    raise ThrottleError(f"滚动额度事件时间必须带时区：{path}")
+                if "account" in item and not isinstance(item["account"], str):
+                    raise ThrottleError(f"滚动额度事件账号无效：{path}")
+
     def _read_state(self, f=None):
         f = f or self._state_file()
         if not f.exists():
             return {}
         try:
             value = json.loads(f.read_text(encoding="utf-8"))
-            return value if isinstance(value, dict) else {}
-        except (json.JSONDecodeError, ValueError):
+        except OSError as exc:
+            if self.strict:
+                raise ThrottleError(f"额度状态不可读：{f}：{exc}") from exc
+            raise
+        except (json.JSONDecodeError, ValueError) as exc:
+            if self.strict:
+                raise ThrottleError(f"额度状态不可读：{f}：{exc}") from exc
             return {}
+        if self.strict:
+            self._validate_state(value, f)
+        return value if isinstance(value, dict) else {}
 
     @contextmanager
     def _locked(self):
@@ -298,7 +354,7 @@ class Throttle:
 
     def _rolling_events(self):
         state = self._read_state()
-        cutoff = _now() - timedelta(hours=24)
+        cutoff = self._clock() - timedelta(hours=24)
         events = []
         for item in state.get("events", []):
             try:
@@ -307,26 +363,43 @@ class Throttle:
                 continue
             if at.tzinfo is None:
                 at = at.replace(tzinfo=timezone.utc)
+            event_account = str(item.get("account") or "").strip().lstrip("@").lower()
+            if self.account and event_account not in {"", self.account}:
+                continue
             if at >= cutoff:
                 events.append(at)
         return events
 
+    def _state_usage(self, state, channel, action):
+        key = f"{channel}/{action}"
+
+        def number(value):
+            try:
+                return max(0, int(value or 0))
+            except (TypeError, ValueError):
+                return 0
+
+        legacy = number(state.get(key, 0))
+        accounts = state.get("accounts") or {}
+        if not isinstance(accounts, dict):
+            return legacy
+        if self.account:
+            return legacy + number((accounts.get(self.account) or {}).get(key))
+        return legacy + sum(number((row or {}).get(key)) for row in accounts.values()
+                            if isinstance(row, dict))
+
     def _legacy_local_used(self, channel, action):
         if self.day_boundary in ("local", "rolling_24h"):
             return 0
-        now = _now()
-        utc_start = datetime.combine(now.date(), datetime.min.time(), tzinfo=timezone.utc)
+        now = self._clock()
+        utc_start = datetime.combine(utc_date(now), datetime.min.time(), tzinfo=timezone.utc)
         local_start = utc_start.astimezone().date()
         local_end = (utc_start + timedelta(days=1) - timedelta(microseconds=1)).astimezone().date()
-        key = f"{channel}/{action}"
         total = 0
         day = local_start
         while day <= local_end:
             state = self._read_state(self.state_dir / f"mkt-daily-{day.isoformat()}.json")
-            try:
-                total += max(0, int(state.get(key, 0) or 0))
-            except (TypeError, ValueError):
-                pass
+            total += self._state_usage(state, channel, action)
             day += timedelta(days=1)
         return total
 
@@ -334,11 +407,7 @@ class Throttle:
         if self.day_boundary == "rolling_24h":
             return len(self._rolling_events())
         state = self._read_state()
-        try:
-            current = int(state.get(f"{channel}/{action}", 0))
-        except (TypeError, ValueError):
-            current = 0
-        return current + self._legacy_local_used(channel, action)
+        return self._state_usage(state, channel, action) + self._legacy_local_used(channel, action)
 
     def daily_used(self, channel, action):
         if self.day_boundary == "rolling_24h":
@@ -421,14 +490,23 @@ class Throttle:
                     f"不能再预留 {n} 次；{self.advice(channel, action, n)}")
             if self.day_boundary == "rolling_24h":
                 events = list(state.get("events", []))
-                events.extend({"at": _now().isoformat()} for _ in range(n))
+                events.extend({"at": self._clock().isoformat(), "account": self.account}
+                              for _ in range(n))
                 state = {"schema": "growovo.rolling-24h/1", "events": events}
                 f.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
                 return len(self._rolling_events())
-            current_used = self._daily_used_one(channel, action)
-            state[key] = current_used + n
+            if self.account:
+                accounts = state.setdefault("accounts", {})
+                bucket = accounts.setdefault(self.account, {})
+                bucket[key] = self._state_usage({"accounts": {self.account: bucket}},
+                                                channel, action) + n
+            else:
+                state[key] = self._state_usage(state, channel, action) - sum(
+                    self._state_usage({"accounts": {name: row}}, channel, action)
+                    for name, row in (state.get("accounts") or {}).items()
+                    if isinstance(row, dict)) + n
             f.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
-            return state[key]
+            return self.daily_used(channel, action)
 
     def daily_charge(self, channel, action, n=1):
         """兼容旧调用：原子增加已用额度（发送成功后调用）。"""
@@ -437,12 +515,17 @@ class Throttle:
                 f = self._state_file()
                 state = self._read_state(f)
                 events = list(state.get("events", []))
-                events.extend({"at": _now().isoformat()} for _ in range(n))
+                events.extend({"at": self._clock().isoformat(), "account": self.account}
+                              for _ in range(n))
                 f.write_text(json.dumps({"schema": "growovo.rolling-24h/1", "events": events}, ensure_ascii=False, indent=1), encoding="utf-8")
             return
         key = f"{channel}/{action}"
         with self._locked():
             f = self._state_file()
             state = self._read_state(f)
-            state[key] = int(state.get(key, 0) or 0) + n
+            if self.account:
+                bucket = state.setdefault("accounts", {}).setdefault(self.account, {})
+                bucket[key] = int(bucket.get(key, 0) or 0) + n
+            else:
+                state[key] = int(state.get(key, 0) or 0) + n
             f.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")

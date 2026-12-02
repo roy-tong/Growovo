@@ -7,9 +7,11 @@
 
 <p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
 
-开源 AI 市场进入与增长运营服务。找到目标市场，执行增长运营，并从真实市场结果中持续学习。
+开源 AI 收入增长与销售开发服务。研究目标市场，执行一小批获客与跟进，交付合格商机或实际到会的会议。
 
-Growovo 是一项 AI 原生增长服务，面向独立开发者、开源维护者和缺少专职运营的小团队。给出产品事实、目标受众和授权范围，Growovo 发现真实机会、处理日常运营、跟进用户关系，并分别记录执行回执、互动、激活和留存。日常运营由服务承接，你只需要给出目标、授权并验收业务结果。
+*边界：交付合格商机与真实到会，不以发送量、名单数量或内容数量作为成功标准。*
+
+Growovo 是一项 AI 原生收入增长与销售开发服务，面向已有可销售产品、缺少完整销售开发团队的 B2B 软件与科技企业。给出产品事实、目标市场、渠道授权和预算，Growovo 研究合格机会、执行触达与跟进，并分别记录发送、回复、首用、合格商机和实际到会。
 
 [OVO Lab 统一官网](https://roy-tong.github.io/ovo/) · [受控执行示例](https://roy-tong.github.io/Growovo/examples/controlled-run.html) · [当前能力](docs/feature-status.md) · [English README](README.en.md)
 
@@ -17,10 +19,10 @@ Growovo 是一项 AI 原生增长服务，面向独立开发者、开源维护�
 
 ```bash
 # 稳定版
-<!--OVO:growovo-stable-->pipx install growovo==1.7.3
+<!--OVO:growovo-stable-->pipx install growovo==1.8.0
 mkt demo<!--/OVO:growovo-stable-->
 # 预发行验收版
-<!--OVO:growovo-preview-->pipx install growovo==1.7.3
+<!--OVO:growovo-preview-->pipx install growovo==1.8.0
 mkt demo<!--/OVO:growovo-preview-->
 # 零网络零账号：授权、离线回执、三次拦截和结果卡；写入 ./data/demo
 ```
@@ -165,11 +167,12 @@ Growovo 不需要重新发明一套增长方法论，而是把成熟方法组织
 
 ## OVO 产品生态
 
-OVO 是围绕产品建设的 AI 原生专业服务，分别解决三个问题：
+OVO Lab 是 AI 原生专业服务。我们选择能够充分利用模型能力、但仍需要专业资产、经营状态和履约责任的工作。
 
-- **Askovo** — 研究与验证：判断什么值得做。
-- **Growovo** — 市场进入与增长：让产品找到真实用户。
-- **Verovo** — 经济度量：知道工作花了多少钱、值不值。
+- **Verovo** — AI 经济核验与财务运营：把 AI 支出核到实际任务。
+- **Growovo** — 收入增长与销售开发：交付合格商机，不是发送量。
+- **Askovo** — 实证研究与需求验证：用一手证据验证产品决定。
+- **Folovo** — 专业信息与内容运营（early preview）：把持续信息优势变成专业内容。
 
 ## 继续了解
 

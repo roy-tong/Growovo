@@ -207,14 +207,46 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(got["usage"]["x/publish"]["night"], 10)
         self.assertEqual(got["usage"]["x/publish"]["hour"], 0)
 
-    def test_failed_and_non_browser_rows_do_not_consume_quota(self):
+    def test_failed_and_unknown_rows_do_not_consume_quota(self):
         write_rows(self.data / "ledger.jsonl", [
             row("x", "publish", ts="2026-11-20T22:01:00+08:00", result="failed"),
-            row("x", "publish", ts="2026-11-20T22:02:00+08:00", transport="cdp"),
+            row("x", "publish", ts="2026-11-20T22:02:00+08:00", transport="cdp",
+                result="failed"),
             row("x", "publish", ts="2026-11-20T22:03:00+08:00", result="indeterminate"),
         ])
         got = self.plan([row("x", "publish")])
         self.assertEqual(len(got["scheduled"]), 1)
+
+    def test_committed_api_transport_consumes_hourly_quota(self):
+        policy = json.loads(json.dumps(cycle.DEFAULT_POLICY))
+        policy["platforms"]["x"]["publish"]["per_hour"] = 1
+        write_rows(self.data / "ledger.jsonl", [
+            row("x", "publish", ts="2026-11-20T22:02:00+08:00", transport="official-api"),
+        ])
+
+        got = self.plan([row("x", "publish")], policy=policy)
+
+        self.assertEqual([s["reason"] for s in got["skipped"]], ["hour_quota_exhausted"])
+
+    def test_scoped_usage_does_not_mix_accounts_but_inherits_legacy_rows(self):
+        policy = json.loads(json.dumps(cycle.DEFAULT_POLICY))
+        policy["platforms"]["x"]["publish"]["per_hour"] = 1
+        write_rows(self.data / "ledger.jsonl", [
+            dict(row("x", "publish", ts="2026-11-20T22:02:00+08:00",
+                     transport="official-api"), account="other"),
+        ])
+
+        independent = self.plan([row("x", "publish")], policy=policy,
+                                accounts={"x": "owner"})
+        self.assertEqual(1, len(independent["scheduled"]))
+
+        write_rows(self.data / "ledger.jsonl", [
+            row("x", "publish", ts="2026-11-20T22:02:00+08:00", transport="official-api"),
+        ])
+        legacy = self.plan([row("x", "publish")], policy=policy,
+                           accounts={"x": "owner"})
+        self.assertEqual([s["reason"] for s in legacy["skipped"]],
+                         ["hour_quota_exhausted"])
 
     def test_already_replied_thread_is_skipped(self):
         write_rows(self.data / "ledger.jsonl", [
@@ -796,6 +828,32 @@ class WaveReliabilityTest(unittest.TestCase):
         self.assertEqual(kwargs["transport"], "browser-attach")
         self.assertEqual(kwargs["operator"], "cycle:2205")
         self.assertEqual(kwargs["run_id"], got["campaign"])
+
+    def test_github_cycle_row_uses_selected_api_instead_of_forced_browser(self):
+        queued = row("github", "reply", "roy-tong/Growovo#1", text="hello",
+                     transport="")
+        cycle.save_queue(self.queue_file, [queued])
+        fake = {"ok": True, "result": "success", "ledger_result": "committed",
+                "ref": "gh-api-1", "transport": "api"}
+        with mock.patch.object(cycle, "_now", return_value=self.now), \
+                mock.patch("core.action_runner.run_action", return_value=fake) as execute:
+            got = cycle.run(self.data, go=True, queue_path=self.queue_file,
+                            wave_id="2205", log=lambda *_: None)
+        self.assertEqual("api", execute.call_args.kwargs["transport"])
+        self.assertEqual(1, execute.call_count)
+        self.assertEqual("gh-api-1", got["results"][0]["ref"])
+
+    def test_cycle_preserves_an_explicit_queue_transport(self):
+        queued = row("github", "reply", "roy-tong/Growovo#1", text="hello",
+                     transport="browser-attach")
+        cycle.save_queue(self.queue_file, [queued])
+        fake = {"ok": True, "result": "success", "ledger_result": "committed",
+                "ref": "gh-browser-1", "transport": "browser-attach"}
+        with mock.patch.object(cycle, "_now", return_value=self.now), \
+                mock.patch("core.action_runner.run_action", return_value=fake) as execute:
+            cycle.run(self.data, go=True, queue_path=self.queue_file,
+                      wave_id="2205", log=lambda *_: None)
+        self.assertEqual("browser-attach", execute.call_args.kwargs["transport"])
 
 
     def test_run_marks_pool_row_used_after_commit(self):

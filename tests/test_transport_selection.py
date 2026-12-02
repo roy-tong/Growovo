@@ -168,9 +168,41 @@ class ExecutionWiringTest(unittest.TestCase):
         self.assertEqual("api", got["transport_selection"]["selected"])
         self.assertTrue(got["transport_selection"]["matches_receipt"])
         self.assertEqual("r1", got["transport_selection"]["receipt_id"])
-        self.assertEqual("", run.call_args.kwargs["transport"])
+        self.assertEqual("api", run.call_args.kwargs["transport"])
         self.assertEqual("github", run.call_args.kwargs["channel"])
         self.assertEqual("reply", run.call_args.kwargs["action"])
+
+    def test_only_selected_route_is_dispatched_without_failure_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            selected = {"source": "shared", "missing": [],
+                        "selected": {"adapter_id": "api"},
+                        "fallbacks": [{"adapter_id": "browser-attach"}]}
+            with mock.patch.object(transports, "selection", return_value=selected), \
+                    mock.patch("core.action_runner.run_action", return_value={
+                        "result": "indeterminate", "channel": "github", "action": "reply",
+                        "transport": "official_api", "receipt_id": "unknown-1"}) as run:
+                got = action_gateway.execute(
+                    data_dir=Path(tmp), channel="github", action="reply", go=True,
+                    target="roy-tong/Growovo#1", text="test", account="a")
+        self.assertEqual(1, run.call_count)
+        self.assertEqual("api", run.call_args.kwargs["transport"])
+        self.assertEqual("indeterminate", got["result"])
+        self.assertTrue(got["transport_selection"]["matches_receipt"])
+        self.assertEqual("unknown-1", got["transport_selection"]["receipt_id"])
+
+    def test_explicit_unavailable_route_does_not_select_a_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(transports, "selection") as select, \
+                    mock.patch("core.action_runner.run_action", return_value={
+                        "result": "failed", "transport": "api"}) as run:
+                got = action_gateway.execute(
+                    data_dir=Path(tmp), channel="github", action="reply", go=True,
+                    target="roy-tong/Growovo#1", text="test", transport="official-api")
+        select.assert_not_called()
+        self.assertEqual(1, run.call_count)
+        self.assertEqual("api", run.call_args.kwargs["transport"])
+        self.assertEqual("api", got["transport_selection"]["selected"])
+        self.assertEqual("explicit", got["transport_selection"]["source"])
 
     def test_browser_selection_is_the_transport_really_passed_to_runner(self):
         with tempfile.TemporaryDirectory() as tmp:

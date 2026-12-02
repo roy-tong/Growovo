@@ -7,9 +7,11 @@
 
 <p align="center"><a href="README.md">简体中文</a> · <strong>English</strong></p>
 
-Open-source AI go-to-market and growth operator. Find users, execute growth workflows, and learn from real market outcomes.
+Open-source AI revenue growth and B2B sales development service. Research the target market, run a small acquisition and follow-up batch, and deliver qualified opportunities or attended meetings.
 
-Growovo is an AI-native growth service for independent developers, open-source maintainers and small teams without a dedicated operations function. Provide product facts, a target audience and authorized channels. Growovo finds qualified opportunities, handles routine operations, follows up relationships, and keeps execution, engagement, activation and retention on separate evidence layers.
+*Scope: qualified opportunities and attended meetings, not send volume or list size.*
+
+Growovo is an AI-native revenue growth and B2B sales development service for software and technology teams that have a sellable product but no full sales-development function. Provide product facts, a target market, authorized channels and a budget. Growovo researches qualified opportunities, runs outreach and follow-up, and keeps sends, replies, first use, qualified opportunities and attended meetings on separate evidence layers.
 
 [OVO Lab unified website](https://roy-tong.github.io/ovo/en.html) · [Controlled-run example](https://roy-tong.github.io/Growovo/examples/controlled-run.en.html) · [Current capabilities](docs/feature-status.md) · [中文 README](README.md)
 
@@ -17,10 +19,10 @@ Growovo is an AI-native growth service for independent developers, open-source m
 
 ```bash
 # Stable
-<!--OVO:growovo-stable-->pipx install growovo==1.7.3
+<!--OVO:growovo-stable-->pipx install growovo==1.8.0
 mkt demo<!--/OVO:growovo-stable-->
 # Preview
-<!--OVO:growovo-preview-->pipx install growovo==1.7.3
+<!--OVO:growovo-preview-->pipx install growovo==1.8.0
 mkt demo<!--/OVO:growovo-preview-->
 # Zero network and accounts: authorization, offline receipts, three refusals and a result card; writes ./data/demo
 ```
@@ -153,7 +155,7 @@ Growovo does not reinvent growth methodology. It organizes mature practice into 
 | Growth experimentation | Continuous experiments and strategy iteration |
 | GEO / agent distribution | AI-mediated information and service discovery |
 
-The long-term goal is an **autonomous go-to-market service**: a one-person company with an AI growth team that keeps working.
+The long-term goal is an **autonomous revenue growth and sales development service**: a one-person company with an AI growth team that keeps working.
 
 ## Roadmap
 
@@ -165,11 +167,12 @@ See [feature status](docs/feature-status.md) for implementation boundaries.
 
 ## OVO ecosystem
 
-OVO is AI-native professional services for the three problems that surround building a product:
+OVO Lab is AI-native professional services. We choose work that benefits from stronger models and general agents, yet still needs professional assets, operations and accountability.
 
-- **Askovo** — research and validation: decide what is worth building.
-- **Growovo** — go-to-market and growth: help the product find real users.
-- **Verovo** — economic measurement: know what the work cost and what it was worth.
+- **Verovo** — AI economics and financial verification: audit AI spend back to actual tasks.
+- **Growovo** — revenue growth and sales development: deliver qualified opportunities, not send volume.
+- **Askovo** — empirical research and demand validation: validate product decisions with primary evidence.
+- **Folovo** — professional information and content operations (early preview): turn sustained information advantage into content.
 
 ## Continue
 

@@ -1,5 +1,6 @@
 import unittest
 
+from core import action_gateway, transports
 from core.action_resolution import resolve
 
 
@@ -12,10 +13,39 @@ def action(intent="live", on_blocked="manual_handoff"):
 
 
 class ActionResolutionTest(unittest.TestCase):
-    def test_official_api_is_preferred_over_cdp(self):
+    def test_growth_and_gateway_use_the_same_shared_x_route(self):
         got = resolve(action(), {"channels": {"x": {"official_api": True, "cdp": True}}})
-        self.assertEqual("official_api", got["execution_mode"])
+        gateway = action_gateway.resolve_transport({"channel": "x", "action": "publish"})
+        selected = gateway["_transport_selection"]["selected"]
+        self.assertEqual("browser-attach", selected)
+        self.assertEqual(selected, got["selected_route"])
+        self.assertEqual(selected, got["solution"]["route"])
+        self.assertEqual("cdp", got["execution_mode"])
         self.assertFalse(got["blocked"])
+
+    def test_github_app_is_an_api_credential_mode_not_a_second_route_priority(self):
+        row = action()
+        row.update(id="github-engage", channel="github", action="reply")
+        row["execution"]["preferred_transports"] = ["github_app", "api", "cdp"]
+        got = resolve(row, {"channels": {"github": {"github_app": True, "cdp": True}}})
+        self.assertEqual("api", transports.selected_transport("github", "reply"))
+        self.assertEqual("api", got["selected_route"])
+        self.assertEqual("api", got["solution"]["route"])
+        self.assertEqual("github_app", got["execution_mode"])
+
+    def test_explicit_unavailable_route_does_not_fall_back_to_available_api(self):
+        row = action(on_blocked="stop")
+        row["execution"]["transport"] = "browser-attach"
+        got = resolve(row, {"channels": {"x": {"official_api": True}}})
+        self.assertTrue(got["blocked"])
+        self.assertEqual("browser-attach", got["selected_route"])
+        self.assertEqual("LIVE_BLOCKED", got["code"])
+
+    def test_compiled_goals_do_not_carry_a_duplicate_route_priority_list(self):
+        from core.growth_goals import compile_goal
+        from tests.test_growth_goals import goal
+        for row in compile_goal(goal())["actions"]:
+            self.assertNotIn("preferred_transports", row["execution"])
 
     def test_cdp_is_used_when_api_is_unavailable(self):
         got = resolve(action(), {"channels": {"x": {"cdp": True}}})

@@ -126,6 +126,32 @@ class GrowthSchedulerTest(unittest.TestCase):
             self.assertTrue((data / "state" / "growth-engagement" / (sid + ".json")).is_file())
 
 
+    def test_experiment_observation_job_uses_existing_verified_event_contract(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            from core import growth_experiments
+            growth_experiments.create(data, "svc-test", {
+                "id": "activation", "hypothesis": "verified product use", "primary_metric": "activation",
+                "target": 1, "window": {"start": NOW, "end": "2026-11-24T07:00:00+08:00"},
+                "stop_rule": "stop on missing evidence",
+            })
+            (data / "events.json").write_text(json.dumps([{
+                "id": "activation-1", "type": "activation", "subject": "u1", "source": "product",
+                "at": NOW, "source_ref": "product://events/activation-1",
+                "verification": {"status": "verified", "method": "product_database_export",
+                                 "ref": "buyer-controlled-export-1"},
+            }]), encoding="utf-8")
+            config = data / "jobs.json"
+            config.write_text(json.dumps({"jobs": [{
+                "id": "observe-activation", "kind": "experiment-observe", "at": NOW,
+                "service_id": "svc-test", "experiment": "activation", "file": "events.json",
+            }]}), encoding="utf-8")
+            got = cycle_scheduler.tick(data, config, now=NOW, go=True)
+            self.assertEqual("succeeded", got["jobs"][0]["status"])
+            self.assertEqual(1, growth_experiments.diagnose(
+                data, "svc-test", "activation")["funnel"]["activation"])
+
+
 class LiveObservationSchedulerTest(unittest.TestCase):
     def test_baseline_job_can_read_live_sources_without_metrics_file(self):
         with tempfile.TemporaryDirectory() as tmp:

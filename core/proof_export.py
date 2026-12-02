@@ -368,12 +368,18 @@ def _shared_validation(bundle: Dict[str, Any]) -> Dict[str, Any]:
     except Exception as exc:  # noqa: BLE001 验证器报错不能让导出失败
         return {"checked": False, "reason": "shared validator failed: %s" % exc,
                 "boundary": SHARED_VALIDATOR_BOUNDARY}
-    return {"checked": True, "ok": bool(result.get("ok")),
+    body = {"checked": True, "ok": bool(result.get("ok")),
             "verdict": result.get("verdict"),
             "contract_id": result.get("contract_id"),
             "errors": len(result.get("errors") or []),
             "validator": "ovo_acceptance.model.validate_bundle",
             "boundary": SHARED_VALIDATOR_BOUNDARY}
+    try:
+        from ovo_acceptance import runtime_manifest  # type: ignore
+        body["module"] = runtime_manifest.module_record(shared_model, distribution="ovo-lab")
+    except (ImportError, OSError, TypeError, ValueError):
+        pass
+    return body
 
 
 
