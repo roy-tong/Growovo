@@ -55,6 +55,8 @@ def _load_config(path) -> Dict[str, Any]:
             row.setdefault("strategy", payload["strategy"])
             if payload.get("strategy_sha256"):
                 row.setdefault("strategy_sha256", payload["strategy_sha256"])
+        if payload.get("policy_overrides") and row.get("kind") == "wave":
+            row.setdefault("policy_overrides", payload["policy_overrides"])
         if hourly and row.get("kind") == "wave":
             slot = row.get("slot")
             if type(slot) is not int or slot < 0:
@@ -443,26 +445,34 @@ def _default_reconciler(config_path, data_dir):
     data_dir = Path(data_dir)
 
     def reconcile(job, stored):
-        from . import cycle_report, receipt_audit
-        night = str(job.get("wave") or job.get("id") or "")
+        from . import receipt_audit
+        wave_id = str(job.get("wave") or job.get("id") or "")
         base = {"ok": True, "results": [{"result": "indeterminate"}],
                 "reason": "reconciliation_pending"}
-        if job.get("kind") != "wave" or not night:
+        if job.get("kind") != "wave" or not wave_id:
             return dict(base, reconciliation={"verified": 0, "writes": 0, "retries": 0})
-        report = receipt_audit.audit(
-            data_dir, night=night, scheduled_only=True, live=True)
-        unknown = [row for row in report.get("items") or []
-                   if str(row.get("wave_state") or "") == "indeterminate"]
-        _, paths = cycle_report._source_paths(data_dir, night)
+        paths = sorted(path for path in (data_dir / "state").glob("engagement-*/wave-*.json")
+                       if path.stem == "wave-%s" % wave_id)
+        if len(paths) > 1:
+            return dict(base, reconciliation={"verified": 0, "writes": 0, "retries": 0,
+                                              "detail": "wave_source_ambiguous"})
         payload = None
+        source_path = None
         for path in paths:
             candidate = json.loads(path.read_text(encoding="utf-8"))
-            if str(candidate.get("wave") or path.stem.replace("wave-", "", 1)) == night:
+            if str(candidate.get("wave") or path.stem.replace("wave-", "", 1)) == wave_id:
                 payload = candidate
+                source_path = path
                 break
         if payload is None:
             return dict(base, reconciliation={"verified": 0, "writes": 0, "retries": 0,
                                               "detail": "wave_source_not_found"})
+        night = source_path.parent.name.replace("engagement-", "", 1)
+        report = receipt_audit.audit(
+            data_dir, night=night, scheduled_only=True, live=True)
+        unknown = [row for row in report.get("items") or []
+                   if str(row.get("wave") or "") == wave_id
+                   and str(row.get("wave_state") or "") == "indeterminate"]
         result = dict(payload)
         import copy
         result["results"] = copy.deepcopy(payload.get("results") or [])

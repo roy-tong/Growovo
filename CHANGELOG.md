@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.7.3 — 2026-12-02
+
+### Fixed
+
+- **Top-level scheduled policy overrides.** `_load_config` now inherits the job file's top-level `policy_overrides` into each wave while preserving a wave's own explicit override. Previously a signed seven-day run could be approved with its intended window and quota but execute against the default policy, producing a false `outside_window` before any external write. Overrides remain inside the signed scope and the existing allowlist, window and content checks are unchanged.
+
+### Verification
+
+- A regression covering inheritance, effective `night_start` and the signed approval record failed before the fix and passes after it. The original w02 configuration now observes its intended window and `x/publish per_night=1` without executing the wave.
+- 81 related tests, 3110 full-suite tests and the offline demo pass. The failed w02 remains terminal with zero external writes; this release does not retry it or claim seven-day completion.
+
+## 1.7.2 — 2026-12-02
+
+### Fixed
+
+- **Wave reconciliation source lookup.** The default read-only reconciler no longer treats a complete hyphenated wave ID as an `engagement-<night>` directory. It locates the exact persisted wave under its date directory, audits only that wave, and returns `wave_source_not_found` without writes or retries when no source exists. Duplicate wave sources across date directories return `wave_source_ambiguous` without auditing either one. Existing ledgers, summaries and `needs_reconciliation` states are not rewritten.
+
+### Verification
+
+- A real-path regression failed with `state/engagement-ovo-growth-20261201-r2-w04` before the fix and passes from `state/engagement-2026-12-01/wave-ovo-growth-20261201-r2-w04.json` after it. 36 focused tests, 3109 full-suite tests and the offline demo pass.
+- Calling the reconciler against the original w04 record now returns `reconciliation_pending` / `wave_source_not_found` with zero writes and retries. The original wave still lacks a persisted summary and remains unsettled; this fix does not claim business recovery or external growth.
+
 ## 1.7.1 — 2026-12-01
 
 ### Fixed
