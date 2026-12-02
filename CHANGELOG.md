@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.7.2 — 2026-12-02
+
+### Fixed
+
+- **Wave reconciliation source lookup.** The default read-only reconciler no longer treats a complete hyphenated wave ID as an `engagement-<night>` directory. It locates the exact persisted wave under its date directory, audits only that wave, and returns `wave_source_not_found` without writes or retries when no source exists. Existing ledgers, summaries and `needs_reconciliation` states are not rewritten.
+
+### Verification
+
+- A real-path regression failed with `state/engagement-ovo-growth-20261201-r2-w04` before the fix and passes from `state/engagement-2026-12-01/wave-ovo-growth-20261201-r2-w04.json` after it. 35 focused tests, 3108 full-suite tests and the offline demo pass.
+- Calling the reconciler against the original w04 record now returns `reconciliation_pending` / `wave_source_not_found` with zero writes and retries. The original wave still lacks a persisted summary and remains unsettled; this fix does not claim business recovery or external growth.
+
 ## 1.7.1 — 2026-12-01
 
 ### Fixed
