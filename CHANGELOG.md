@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.7.3 — 2026-12-02
+
+### Fixed
+
+- **Top-level scheduled policy overrides.** `_load_config` now inherits the job file's top-level `policy_overrides` into each wave while preserving a wave's own explicit override. Previously a signed seven-day run could be approved with its intended window and quota but execute against the default policy, producing a false `outside_window` before any external write. Overrides remain inside the signed scope and the existing allowlist, window and content checks are unchanged.
+
+### Verification
+
+- A regression covering inheritance, effective `night_start` and the signed approval record failed before the fix and passes after it. The original w02 configuration now observes its intended window and `x/publish per_night=1` without executing the wave.
+- 81 related tests, 3110 full-suite tests and the offline demo pass. The failed w02 remains terminal with zero external writes; this release does not retry it or claim seven-day completion.
+
 ## 1.7.2 — 2026-12-02
 
 ### Fixed
