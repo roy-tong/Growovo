@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.7.4 — 2026-12-03
+
+### Fixed
+
+- **Queue-level channel/action and `body` were dropped at approval and execution.** `QueueStore` now carries the documented top-level `channel`/`action` into each row when the row omits them, and `engagement_cycle._normalize` reads `body` (and `body_file`) as the same text field `queue lint` already used. A queue produced by `mkt queue build` no longer fails `scheduled_scope.approve` with `scheduled_account_or_channel_missing` or `queue_text_missing`.
+
+### Verification
+
+- Regressions cover a top-level-channel queue and an email row using `body`; both pass `queue_text_errors` and approval. The historical G-S16 history-regression case passes 7/7 checks.
+
 ## 1.7.3 — 2026-12-02
 
 ### Fixed

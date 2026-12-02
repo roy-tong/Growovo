@@ -137,6 +137,29 @@ class ApprovalContentBindingTest(unittest.TestCase):
         self.assertTrue(got.get("ok"), got)
         self.assertEqual(1, got["committed"])
 
+    def test_email_body_field_is_not_treated_as_missing_text(self):
+        """`body` 是队列文档字段；审批必须和 queue lint 读同一字段。"""
+        self.row = {"id": "one", "channel": "email", "action": "message",
+                    "target": "a@example.com", "body": "approved email body"}
+        self.job["accounts"] = {"email": "owner"}
+        self.job["targets"] = {"email/message": 1}
+        self.queue.write_text(json.dumps([self.row]))
+        self.config.write_text(json.dumps({"jobs": [self.job]}))
+        approved = self.approve()
+        self.assertTrue(approved["ok"], approved)
+        self.assertEqual([], cycle.queue_text_errors([self.row]))
+
+    def test_queue_level_channel_action_are_inherited_by_rows(self):
+        """文档队列把 channel/action 放在顶层；审批不能要求每行重复。"""
+        queue = {"campaign": "email-batch", "channel": "email", "action": "message",
+                 "items": [{"id": "one", "target": "a@example.com", "body": "approved"}]}
+        self.queue.write_text(json.dumps(queue))
+        self.job["accounts"] = {"email": "owner"}
+        self.job["targets"] = {"email/message": 1}
+        self.config.write_text(json.dumps({"jobs": [self.job]}))
+        approved = self.approve()
+        self.assertTrue(approved["ok"], approved)
+
     def test_execution_queue_list_is_readable_during_fingerprint_verification(self):
         plan = {"waves": [{"queue": self.queue.name}]}
         payloads = approval._queue_payloads(plan, data_dir=self.data)
