@@ -118,7 +118,7 @@ def _default_executor(config_path, data_dir):
             return cycle.merge_inbox(data_dir, rows)
         if kind in {"goal-compile", "baseline-observe", "final-observe", "goal-evaluate",
                     "next-experiment", "asset-prepare", "opportunity-scan", "inbox-resolve", "github-sync",
-                    "operator-tick"}:
+                    "experiment-observe", "operator-tick"}:
             def input_file(name="file"):
                 file = Path(job[name])
                 return file if file.is_absolute() else config_path.parent / file
@@ -155,6 +155,12 @@ def _default_executor(config_path, data_dir):
                 metrics = json.loads(input_file().read_text(encoding="utf-8"))
                 return dict(growth_service.observe(
                     data_dir, service_id, phase, metrics, by=operator), ok=True)
+            if kind == "experiment-observe":
+                from . import growth_experiments
+                events = json.loads(input_file().read_text(encoding="utf-8"))
+                return dict(growth_experiments.observe(
+                    data_dir, service_id, str(job.get("experiment") or job.get("experiment_id") or ""),
+                    events), ok=True)
             if kind == "goal-evaluate":
                 from . import growth_service
                 metrics = json.loads(input_file().read_text(encoding="utf-8"))

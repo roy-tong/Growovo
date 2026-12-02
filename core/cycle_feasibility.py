@@ -2,8 +2,9 @@
 
 AGENTS.md hard rule: a scheduled job with at least 5 waves or 100 external
 actions must pass `mkt cycle feasibility` before `jobs-approve`; an INFEASIBLE
-plan cannot be signed. This module estimates from the effective policy and the
-queue sizes only. It never approves, executes or sends anything.
+plan cannot be signed. This module separates policy self-consistency, chronological
+actual-queue capacity and assumption-bound business targets. Projections never
+reserve quota, append ledger rows, approve, execute or send anything.
 """
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from typing import Any, Dict, List
 
 from . import policy_source, scheduled_scope
 from .cycle_scheduler import _load_config
-from .engagement_cycle import load_queue
+from .engagement_cycle import load_queue, night_start
 
 SCHEMA = "growovo.cycle-feasibility/1"
 LARGE_WAVES = 5
@@ -58,44 +59,120 @@ def receipt_path(data_dir, config) -> Path:
 
 
 def evaluate(data_dir, config) -> Dict[str, Any]:
-    """Compute per-wave feasibility and persist a reviewable receipt."""
+    """Project actual queues read-only; keep policy and business targets separate."""
     data = Path(data_dir)
     settings = _load_config(config)
     waves = [job for job in settings["jobs"] if job.get("kind") == "wave"]
     if not waves:
         raise FeasibilityError("作业配置没有 wave 作业，无法做计划可行性检查")
+    size = job_size(config)
     jobs: List[Dict[str, Any]] = []
-    feasible = True
-    for job in waves:
+    errors = list(size["queue_errors"])
+    preview = None
+    try:
+        for job in waves:
+            policy = scheduled_scope.effective_policy(data, job)
+            report = policy_source.feasibility(policy)
+            facts = policy_source.self_check(policy)
+            jobs.append({
+                "job_id": str(job.get("id") or ""),
+                "feasible": report["feasible"] and not facts,
+                "window_hours": report["window_hours"],
+                "gaps": report["gaps"], "facts": facts,
+                "policy_sha256": policy_source.canonical_sha256(policy),
+            })
+        if not errors:
+            preview = scheduled_scope.approve(data, config, preview=True)
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
+        errors.append({"job_id": "", "reason": str(exc)})
+
+    projected = {row["job_id"]: row for row in (preview or {}).get("projection", [])}
+    capacity_reasons = {"wave_budget", "hour_quota_exhausted", "night_quota_exhausted",
+                        "daily_quota_exhausted", "safety_cap_exhausted", "wave_cap"}
+    queue_jobs = []
+    business_gaps = []
+    business_windows = {}
+    actual_keys = {item["channel"] + "/" + item["action"]
+                   for row in projected.values()
+                   for item in (row.get("scheduled") or []) + (row.get("skipped") or [])}
+    for job, policy_job in zip(waves, jobs):
+        job_id = policy_job["job_id"]
+        row = projected.get(job_id, {})
+        blockers = (row.get("capacity") or {}).get("blockers") or {}
+        shortfalls = {reason: count for reason, count in blockers.items()
+                      if reason in capacity_reasons and count}
+        queue_jobs.append({"job_id": job_id, "queued": row.get("queued", 0),
+                           "scheduled": len(row.get("scheduled") or []),
+                           "shortfalls": shortfalls,
+                           "feasible": not shortfalls and not errors})
+        try:
+            ovo = job.get("ovo") or {}
+            if not isinstance(ovo, dict):
+                raise ValueError("invalid_scheduled_targets")
+            explicit = ovo.get("business_targets") or job.get("targets") or {}
+            if (not isinstance(explicit, dict) or any(
+                    type(value) is not int or value < 0 for value in explicit.values())):
+                raise ValueError("invalid_scheduled_targets")
+        except (TypeError, ValueError, AttributeError) as exc:
+            errors.append({"job_id": job_id, "reason": str(exc)})
+            explicit = {}
+        eligible = (row.get("capacity") or {}).get("eligible") or {}
+        for key, target in explicit.items():
+            gap = max(0, target - int(eligible.get(key, 0)))
+            if gap:
+                business_gaps.append({"job_id": job_id, "key": key,
+                                      "target": target, "gap": gap, "source": "job"})
         policy = scheduled_scope.effective_policy(data, job)
         report = policy_source.feasibility(policy)
-        if not report["feasible"]:
-            feasible = False
-        jobs.append({
-            "job_id": str(job.get("id") or ""),
-            "feasible": report["feasible"],
-            "window_hours": report["window_hours"],
-            "gaps": report["gaps"],
-            "policy_sha256": policy_source.canonical_sha256(policy),
-        })
-    size = job_size(config)
-    determinate = not size["queue_errors"]
-    if not determinate:
-        feasible = False
+        when = datetime.fromisoformat(str(job["at"]).replace("Z", "+00:00"))
+        window = night_start(when, policy)
+        window_id = window.isoformat() if window else "unwindowed:" + job_id
+        group_key = (policy_job["policy_sha256"], window_id)
+        group = business_windows.setdefault(group_key, {"targets": {}, "scheduled": {}})
+        for key, action in (report.get("actions") or {}).items():
+            if key in actual_keys:
+                group["targets"][key] = int(action["nightly_target"])
+        for item in row.get("scheduled") or []:
+            key = item["channel"] + "/" + item["action"]
+            group["scheduled"][key] = group["scheduled"].get(key, 0) + 1
+    scheduled_total = sum(len(row.get("scheduled") or []) for row in projected.values())
+    for (policy_sha256, window_id), group in business_windows.items():
+        for key, target in group["targets"].items():
+            gap = max(0, target - group["scheduled"].get(key, 0))
+            if gap:
+                business_gaps.append({"job_id": "", "key": key, "target": target,
+                                      "gap": gap, "source": "policy_assumption",
+                                      "window": window_id, "policy_sha256": policy_sha256})
+    determinate = not errors
+    queue_feasible = determinate and all(row["feasible"] for row in queue_jobs)
     receipt = {
         "schema": SCHEMA,
-        "status": "INDETERMINATE" if not determinate else ("FEASIBLE" if feasible else "INFEASIBLE"),
-        "feasible": feasible,
+        "status": "INDETERMINATE" if not determinate else ("FEASIBLE" if queue_feasible else "INFEASIBLE"),
+        "feasible": queue_feasible,
         "determinate": determinate,
         "config": str(Path(config).resolve()),
         "config_sha256": _sha(config),
         "waves": size["waves"],
         "actions": size["actions"],
         "large": size["large"],
-        "queue_errors": size["queue_errors"],
+        "queue_errors": errors,
         "jobs": jobs,
+        "projection_sha256": (preview or {}).get("projection_sha256"),
+        "layers": {
+            "policy": {"status": "FEASIBLE" if all(row["feasible"] for row in jobs) else "INFEASIBLE",
+                       "feasible": all(row["feasible"] for row in jobs), "jobs": jobs},
+            "queue": {"status": "INDETERMINATE" if not determinate else
+                      ("FEASIBLE" if queue_feasible else "INFEASIBLE"),
+                      "feasible": queue_feasible, "queued": sum(row["queued"] for row in queue_jobs),
+                      "scheduled": scheduled_total, "jobs": queue_jobs},
+            "business": {"status": "ASSUMPTION_BOUND", "feasible": not business_gaps,
+                         "configured_target": sum(sum(group["targets"].values())
+                                                  for group in business_windows.values()),
+                         "gaps": business_gaps,
+                         "assumptions": ["目标可达性不代表真实业务结果", "供给、授权与平台风控仍由执行门禁判定"]},
+        },
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "boundary": "只读配置级估算；不替代授权、供给、平台风控与真实执行回执",
+        "boundary": "只读实际队列投影；不预留额度、不写账本，不替代真实执行回执",
     }
     path = receipt_path(data, config)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -116,6 +193,9 @@ def require_feasible(data_dir, config) -> Dict[str, Any]:
                 "large": False, **size}
     receipt, _ = evaluate(data_dir, config)
     if not receipt["feasible"]:
-        gaps = sum(len(job["gaps"]) for job in receipt["jobs"])
-        raise FeasibilityError("INFEASIBLE: %d 个目标缺口" % gaps, receipt)
+        if receipt.get("status") == "INDETERMINATE":
+            raise FeasibilityError("INDETERMINATE: 队列、额度或目标输入不可判定", receipt)
+        gaps = sum(sum(job["shortfalls"].values())
+                   for job in receipt["layers"]["queue"]["jobs"])
+        raise FeasibilityError("INFEASIBLE: %d 条实际队列容量缺口" % gaps, receipt)
     return receipt

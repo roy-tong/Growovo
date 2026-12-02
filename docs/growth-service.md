@@ -106,7 +106,7 @@ python3 mkt.py growth reconcile SERVICE_ID --action github-engage \
   --target issue:owner/repo#7 --text "原始回复正文" --by "$USER"
 ```
 
-外部动作租约过期后进入 `waiting_verification`，本地无副作用动作才重新变为 `pending`。GitHub 对账只读评论：唯一正文匹配且有真实 URL 才完成原动作；零匹配保持待核验，多匹配转人工。命令中的 `--target/--text` 只用于没有冻结 payload 的旧记录，新 Attempt 一律读取认领时冻结的值。授权额度在动作认领后按 Attempt 预留；明确未执行会释放，已完成或外部结果未知保留，进程崩溃不会自动变成可重试额度。定时作业在写兼容状态文件前先保存最终结果，状态文件写盘失败不会导致成功作业再次执行。
+外部动作租约过期后进入 `waiting_verification`，本地无副作用动作才重新变为 `pending`。GitHub 对账只读评论：唯一正文匹配且有真实 URL 才完成原动作；零匹配保持待核验，多匹配转人工。命令中的 `--target/--text` 只用于没有冻结 payload 的旧记录，新 Attempt 一律读取认领时冻结的值。Worker 每轮在恢复租约后、生成新 cycle 提案前，对全部 `waiting_verification` 动作执行同一只读对账；不支持自动对账的渠道转人工，任何分支都不发起第二次写入。重复 Worker 轮次复用已结算动作，不重复读回或追加回执账本。授权额度在动作认领后按 Attempt 预留；明确未执行会释放，已完成或外部结果未知保留，进程崩溃不会自动变成可重试额度。定时作业在写兼容状态文件前先保存最终结果，状态文件写盘失败不会导致成功作业再次执行。
 
 所有外部写都先取 `action_gateway` 的账号/路线执行租约。`action`、队列、周期、workflow 重放和 growth 执行走 `action_gateway → action_runner → pipeline`；仍直接调用原渠道实现的 CLI 快捷入口（`mkt github/hn/reddit/linkedin`、`mkt email`、`mkt x --legacy-cdp/message/engage`）也在执行前取同一把 lease。SQLite `execution_leases` 按账号和执行路线串行化写入，第二个执行者返回 `account_busy`，只读工作不受影响；租约在 `finally` 中释放。夜间波次先用本地队列、停写状态、配额和授权计算可执行集合，显式波次收件在零可执行动作时不打开浏览器；策略配置的常驻观测独立运行，即使零发送也报告私信。
 
@@ -212,7 +212,7 @@ python3 mkt.py growth inbox-terminal SERVICE_ID \
 python3 mkt.py growth inbox-status SERVICE_ID --stale-minutes 60
 ```
 
-已有用户互动优先于陌生触达。忽略需要原因，`committed` 需要真实回执；没有证据时保持未知，不把扫描数量当成处理完成。
+已有用户互动优先于陌生触达。忽略需要原因；没有证据时保持未知，不把扫描数量当成处理完成。会话 `committed` 不再只检查非空字符串：`receipt_ref` 必须唯一命中同服务、同渠道的 committed 账本，且账本完整携带 `growth_action_id/attempt_id/account/target/claim_key/readback` 与完成时间。attempt/account/target 必须与持久动作的冻结 Attempt 完全一致，target 还必须匹配会话的 Issue/Discussion 或邮件身份；同一 attempt/readback 不能再结算另一个会话。缺这些持久绑定的旧记录只能人工声明，不能升级为 verified。重复提交同一 verified 回执（包括只传 `completion.receipt.readback`）幂等返回，但任何身份冲突都拒绝且不写历史。确需人工声明时使用 API `completion={"kind": "attested_manual", "reason": "..."}` 并署名，完成类型明确为未核验，不与 verified 回执混用。
 
 ## 4. 可复现资产与渠道复用
 
@@ -233,7 +233,7 @@ python3 mkt.py growth advise SERVICE_ID
 python3 mkt.py growth benchmark --manual manual.json --assisted assisted.json
 ```
 
-实验按信号、点击、安装、激活、Star/关注分层，区分人群、内容、首次成功和辅助资产问题。人工对照只在工作定义一致时比较人工分钟、验收任务、质量和重大错误；所有因果功劳保持 `not_claimed`。
+实验按信号、点击、安装、激活、Star/关注分层，区分人群、内容、首次成功和辅助资产问题。实验诊断的 activation/retention/payment 与生命周期共用同一资格判定：缺 `verification(method,ref)`、`source_ref` 或仍属近似事件时计入 `unqualified_events`，不进入主指标；`activated/retained/paid` 等价值阶段别名归入 activation/retention/payment，signal/click/install 等上层漏斗键保持原名。进程成功、首次价值或首次使用不会自动改写成 activation。人工对照只在工作定义一致时比较人工分钟、验收任务、质量和重大错误；所有因果功劳保持 `not_claimed`。
 
 ### 渠道投入效率
 
@@ -296,8 +296,9 @@ python3 mkt.py growth report SERVICE_ID \
 - `baseline-observe` / `final-observe`
 - `goal-evaluate`
 - `next-experiment`
+- `experiment-observe`
 
-它们复用既有依赖、锁、过期、失败和人工未决语义。旧的 `wave / inbox-update / inbox-collect / receipts / readiness` 继续可用。
+`experiment-observe` 通过 `service_id`、`experiment`（或 `experiment_id`）和 JSON `file` 复用现有 `growth_experiments.observe` 事件合同；activation 仍需上述核验字段。它不增加网络通道或常驻进程，只使用调度器既有授权作业、依赖和持久状态。上述作业复用既有依赖、锁、过期、失败和人工未决语义。旧的 `wave / inbox-update / inbox-collect / receipts / readiness` 继续可用。
 
 ## 6.1 引导式执行策略与备料波次
 

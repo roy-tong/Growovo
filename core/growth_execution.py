@@ -110,21 +110,25 @@ def _run_channel(data_dir, service, action, by, payload):
             _finish(data_dir, service["id"], action["id"], "blocked", by, evidence)
             return dict(evidence, status="blocked", action_id=action["id"])
     from . import action_gateway
-    # growth 的 mode="cdp" 是历史命名，实际传输是 browser-attach（WebBridge 受管标签），
-    # 不是调试浏览器 9222；X 的真实路由由 action_gateway 统一决定。
-    record = action_gateway.execute(
-        channel=action["channel"], action=action["action"], data_dir=data_dir,
-        campaign=service["id"], go=True, target=target, text=text, account=account,
-        growth_action_id=action["id"], attempt_id=str(payload.get("_attempt_id") or ""),
-        transport=("gmail-api" if mode == "gmail_api"
-                   else "browser-attach" if mode == "cdp" else ""),
-        title=payload.get("title"), url=payload.get("url"), github_token=github_token,
-        thread_id=payload.get("thread_id"), gmail_token=None,
-        subject=payload.get("subject") or "", in_reply_to=payload.get("in_reply_to") or "")
+    from .browser_write import ActionBlocked
+    route = str(resolution.get("selected_route") or "")
+    try:
+        record = action_gateway.execute(
+            channel=action["channel"], action=action["action"], data_dir=data_dir,
+            campaign=service["id"], go=True, target=target, text=text, account=account,
+            growth_action_id=action["id"], attempt_id=str(payload.get("_attempt_id") or ""),
+            transport=("gmail-api" if mode == "gmail_api" else route),
+            legacy_cdp=(route == "browser-cdp"),
+            title=payload.get("title"), url=payload.get("url"), github_token=github_token,
+            thread_id=payload.get("thread_id"), gmail_token=None,
+            subject=payload.get("subject") or "", in_reply_to=payload.get("in_reply_to") or "")
+    except ActionBlocked as exc:
+        exc.growth_route = route
+        raise
     result = str(record.get("result") or "")
     if result != "committed":
-        route = ("browser-attach" if mode == "cdp"
-                 else "gmail-api" if mode == "gmail_api" else mode)
+        selection = record.get("transport_selection") or {}
+        route = str(selection.get("actual") or selection.get("selected") or route)
         record.setdefault("recovery", action_resolution.recovery(
             action, {"code": result or "execution_failed",
                      "detail": str(record.get("detail") or record.get("error") or "")},
@@ -259,7 +263,8 @@ def run(data_dir, service_id, action_id, by, payload=None, *, on_claimed=None):
         action = next(row for row in service["actions"] if row["id"] == action_id)
         if isinstance(exc, ActionBlocked):
             recovery = action_resolution.recovery(
-                action, {"code": exc.code, "detail": str(exc)}, route="browser-attach")
+                action, {"code": exc.code, "detail": str(exc)},
+                route=str(getattr(exc, "growth_route", "") or ""))
             evidence = {"code": exc.code, "detail": str(exc)[:300],
                         "attempt_id": claim["attempt_id"], "recovery": recovery}
             _finish(data_dir, service_id, action_id, "blocked", by, evidence)
@@ -365,3 +370,10 @@ def reconcile(data_dir, service_id, action_id, by, payload=None):
     evidence = {"code": "matching_comment_not_found",
                 "target": f"{'discussion' if discussion else 'issue'}:{slug}#{number}"}
     return {"status": "waiting_verification", "action_id": action_id, "evidence": evidence}
+
+
+def reconcile_pending(data_dir, service_id, by):
+    service = growth_service.load(data_dir, service_id)
+    waiting = [row["id"] for row in service["actions"]
+               if row.get("status") == "waiting_verification"]
+    return [reconcile(data_dir, service_id, action_id, by) for action_id in waiting]

@@ -2,8 +2,8 @@
 
 分工：
   inbox_replies  只读收集通知里的回复（不发送）
-  engagement_cycle（本模块）排序、限流、调度，逐条调用 action_runner
-  action_runner  统一回执、任务结果与操作日志，选择 browser-attach 传输
+  engagement_cycle（本模块）排序、限流、调度，逐条调用 action_gateway
+  action_gateway 统一选择传输；action_runner 统一回执、任务结果与操作日志
   browser_write  owner-attested 单条门禁 + 执行 + 回读 + 账本（不重复记账）
 
 三条硬约束贯穿全模块：
@@ -289,7 +289,22 @@ def interleave_rules(policy: Dict[str, Any]):
             max(0, int(cfg.get("rotation_gap_sec") or 0)))
 
 
-def recent_streak(ledger, policy: Dict[str, Any], *, now: _dt.datetime):
+def _ledger_account(row):
+    identity = row.get("identity") or {}
+    value = (row.get("account") or row.get("identity_handle")
+             or row.get("authorized_account") or row.get("handle")
+             or (identity.get("handle") if isinstance(identity, dict) else ""))
+    return str(value or "").strip().lstrip("@").casefold()
+
+
+def _usage_in_scope(row, channel, accounts):
+    expected = str((accounts or {}).get(channel) or "").strip().lstrip("@").casefold()
+    actual = _ledger_account(row)
+    # 旧账本没有账号字段，无法归因时保守计入每个账号；新账本互不串号。
+    return not expected or not actual or actual == expected
+
+
+def recent_streak(ledger, policy: Dict[str, Any], *, now: _dt.datetime, accounts=None):
     """从账本恢复最近一段连续的同平台已提交动作。
 
     只看 rotation_gap_sec 内的记录；超过这个间隔视为自然中断，避免把上一波
@@ -308,7 +323,7 @@ def recent_streak(ledger, policy: Dict[str, Any], *, now: _dt.datetime):
         if not when or when.timestamp() < cutoff:
             break
         current = str(row.get("channel") or "")
-        if not current:
+        if not current or not _usage_in_scope(row, current, accounts):
             continue
         if not channel:
             channel, count = current, 1
@@ -383,7 +398,8 @@ def hour_mode(policy: Dict[str, Any]) -> str:
     return "calendar" if configured == "calendar" else "rolling"
 
 
-def usage(ledger: Ledger, policy: Dict[str, Any], *, now: _dt.datetime) -> Dict[str, Any]:
+def usage(ledger: Ledger, policy: Dict[str, Any], *, now: _dt.datetime,
+          accounts=None) -> Dict[str, Any]:
     """从账本统计当前夜间与小时窗口的已用额度，以及每对象动作数。"""
     start = night_start(now, policy)
     tz = now.tzinfo
@@ -394,13 +410,12 @@ def usage(ledger: Ledger, policy: Dict[str, Any], *, now: _dt.datetime) -> Dict[
         "by_key_actors": {}, "night_start": start.isoformat() if start else "",
     }
     for row in ledger.all():
-        if str(row.get("transport") or "") not in {"", "browser-attach"}:
-            continue
         if str(row.get("result") or "") != "committed":
             continue
         channel = str(row.get("channel") or "")
         action = str(row.get("action") or "")
-        if not action_spec(policy, channel, action):
+        if (not action_spec(policy, channel, action)
+                or not _usage_in_scope(row, channel, accounts)):
             continue
         when = _parse(row.get("ts"), tz)
         if not when:
@@ -639,7 +654,8 @@ def _channel_holds(policy: Dict[str, Any]) -> Dict[str, _dt.datetime]:
 def plan(queue: List[Dict[str, Any]], policy: Dict[str, Any], *, ledger: Ledger,
          now: _dt.datetime, budget_sec: int = 3000, max_actions: int = 0,
          campaign: str = "", throttle=None, data_dir=None, accounts=None,
-         runtime_gates=False, policy_load: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+         runtime_gates=False, policy_load: Optional[Dict[str, Any]] = None,
+         account_throttles=None) -> Dict[str, Any]:
     """把候选队列排成带 scheduled_at 的执行计划；纯计算，无副作用。
 
     throttle 传 Throttle 实例时，日预算不足的行在计划阶段就判
@@ -654,7 +670,8 @@ def plan(queue: List[Dict[str, Any]], policy: Dict[str, Any], *, ledger: Ledger,
     start = night_start(now, policy)
     from .effective_policy import EffectivePolicy
     effective_policy = EffectivePolicy.compile(policy, now, data_dir=data_dir)
-    used = usage(ledger, policy, now=now)
+    channel_accounts = accounts or {}
+    used = usage(ledger, policy, now=now, accounts=channel_accounts)
     from .ledger_index import LedgerIndex
     ledger_index = LedgerIndex.build(ledger.all())
     cap = int((policy.get("inbox") or {}).get("per_actor_cap", 2))
@@ -683,7 +700,8 @@ def plan(queue: List[Dict[str, Any]], policy: Dict[str, Any], *, ledger: Ledger,
         last_any = max(last_any, stamp)
     global_gap = int((policy.get("interleave") or {}).get("min_gap_sec") or 0)
     max_consec, rotation_gap = interleave_rules(policy)
-    streak_channel, streak = recent_streak(ledger, policy, now=now)
+    streak_channel, streak = recent_streak(ledger, policy, now=now,
+                                           accounts=channel_accounts)
     planned: Dict[str, int] = {}
     actors: Dict[str, int] = dict(used["actors"])
 
@@ -753,8 +771,7 @@ def plan(queue: List[Dict[str, Any]], policy: Dict[str, Any], *, ledger: Ledger,
 
     from . import platform_compliance, scheduled_scope
     from .throttle import ThrottleError
-    channel_accounts = accounts or {}
-    scoped_throttles = {}
+    scoped_throttles = dict(account_throttles or {})
     runtime_blockers = {}
     if runtime_gates and data_dir is not None:
         for channel in policy.get("platforms", {}):
@@ -1556,6 +1573,8 @@ def _run(data_dir, *, go: bool = False, queue_path=None, max_actions: int = 0,
     policy = scheduled_scope.effective_policy(data_dir)
     if scheduled_scope.targets():
         policy.setdefault("supply", {})["wave_targets"] = scheduled_scope.targets()
+    account_map = {name: scheduled_scope.account(name) for name in (policy.get("platforms") or {})
+                   if scheduled_scope.account(name)}
     # 0/未给时按策略 window.budget_sec；签名作业显式传自己的预算。
     budget_sec = wave_budget_sec(policy, budget_sec)
     used_session = _use_session(session or bridge_session(policy))
@@ -1623,7 +1642,7 @@ def _run(data_dir, *, go: bool = False, queue_path=None, max_actions: int = 0,
     readiness_plan = plan(
         readiness_eligible, policy, ledger=Ledger(data_dir / "ledger.jsonl"), now=now,
         budget_sec=budget_sec, max_actions=max_actions, campaign=campaign,
-        throttle=Throttle(data_dir / "state"), data_dir=data_dir,
+        throttle=Throttle(data_dir / "state"), data_dir=data_dir, accounts=account_map,
         runtime_gates=bool(scheduled_scope.targets()), policy_load=policy_load)
     ready_preview = bool(readiness_plan["scheduled"])
     inbox_config = policy.get("inbox") or {}
@@ -1728,7 +1747,7 @@ def _run(data_dir, *, go: bool = False, queue_path=None, max_actions: int = 0,
     prepared = plan(eligible,
                     policy, ledger=ledger, now=now, budget_sec=budget_sec,
                     max_actions=max_actions, campaign=campaign,
-                    throttle=Throttle(data_dir / "state"), data_dir=data_dir,
+                    throttle=Throttle(data_dir / "state"), data_dir=data_dir, accounts=account_map,
         runtime_gates=bool(scheduled_scope.targets()), policy_load=policy_load)
     prepared["skipped"].extend(platform_skipped)
     summary: Dict[str, Any] = {
@@ -1933,7 +1952,8 @@ def _run(data_dir, *, go: bool = False, queue_path=None, max_actions: int = 0,
                 got = run_action(
                     channel=row["channel"], action=row["action"], data_dir=data_dir,
                     text=row["text"], target=row["target"], go=True, campaign=campaign,
-                    actor=row["actor"], log=log, transport="browser-attach",
+                    actor=row["actor"], log=log, transport=str(row.get("transport") or ""),
+                    legacy_cdp=bool(row.get("legacy_cdp", False)),
                     operator="cycle:%s" % wave, run_id=campaign,
                     attempt_id=context.attempt_id,
                     queue_item_id=str(row.get("id") or ""))

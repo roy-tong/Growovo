@@ -45,9 +45,36 @@ class XTransportResolutionTest(unittest.TestCase):
                 cdp.connect(site="x")
 
 
-    def test_other_channels_are_unchanged(self):
+    def test_other_channels_use_the_same_shared_selector(self):
         got = action_gateway.resolve_transport({"channel": "github", "action": "reply"})
-        self.assertEqual("", got["transport"])
+        self.assertEqual("api", got["transport"])
+        self.assertEqual("api", got["_transport_selection"]["selected"])
+
+    def test_explicit_unavailable_api_never_falls_back_to_x_vendor(self):
+        from core import action_runner
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch("core.browser_write.execute") as browser, \
+                mock.patch("channels.x.adapter.run") as vendor:
+            with self.assertRaisesRegex(action_runner.ActionError, "transport_unavailable"):
+                action_runner.run_action(
+                    channel="x", action="publish", data_dir=tmp, text="synthetic",
+                    go=False, transport="api", log=lambda *_: None)
+        browser.assert_not_called()
+        vendor.assert_not_called()
+
+    def test_legacy_receipt_alias_matches_explicit_browser_cdp_selection(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch("core.action_runner.run_action", return_value={
+                    "result": "indeterminate", "transport": "cdp", "ref": "legacy-unknown"
+                }) as runner:
+            got = action_gateway.execute(
+                channel="x", action="reply", data_dir=tmp, legacy_cdp=True,
+                target="https://x.com/a/status/1", text="synthetic", go=True)
+        self.assertEqual(1, runner.call_count)
+        self.assertEqual("browser-cdp", got["transport_selection"]["selected"])
+        self.assertEqual("browser-cdp", got["transport_selection"]["actual"])
+        self.assertTrue(got["transport_selection"]["matches_receipt"])
+        self.assertEqual("legacy-unknown", got["transport_selection"]["receipt_id"])
 
     def test_execute_passes_browser_attach_to_action_runner(self):
         with tempfile.TemporaryDirectory() as tmp, \

@@ -2,7 +2,9 @@ import tempfile
 import unittest
 from unittest import mock
 
-from core import growth_runtime, growth_worker
+from core import (growth_engagement, growth_execution, growth_experiments, growth_lifecycle,
+                  growth_period_report, growth_runtime, growth_service, growth_worker)
+from tests.test_growth_goals import goal
 
 
 class GrowthWorkerTest(unittest.TestCase):
@@ -66,6 +68,74 @@ class GrowthWorkerTest(unittest.TestCase):
                 list(pool.map(lambda _: growth_worker.run_once(data, "svc-test"), range(4)))
             self.assertEqual(4, len(growth_worker.history(data, "svc-test")))
             self.assertEqual(4, len({row["cycle_id"] for row in growth_worker.history(data, "svc-test")}))
+
+    def test_restart_reconciles_frozen_attempt_without_second_write(self):
+        with tempfile.TemporaryDirectory() as data:
+            service = growth_service.start(data, goal())
+            sid = service["id"]
+            payload = {"target": "issue:owner/repo#1", "text": "Original answer",
+                       "channels": {"github": {"api": True}}}
+            with mock.patch("core.action_runner.run_action",
+                            return_value={"result": "indeterminate", "evidence": ""}) as send:
+                growth_execution.run(data, sid, "github-engage", by="worker-a", payload=payload)
+                comment = {"id": 9, "html_url": "https://github.com/owner/repo/issues/1#issuecomment-9"}
+                with mock.patch("channels.github.find_replies", return_value=[comment]) as read:
+                    got = growth_worker.run_once(data, sid)
+                    growth_worker.run_once(data, sid)
+                self.assertEqual(1, send.call_count)
+                self.assertEqual(1, read.call_count)
+            action = next(row for row in growth_service.load(data, sid)["actions"]
+                          if row["id"] == "github-engage")
+            self.assertEqual("completed", action["status"])
+            self.assertEqual("verified", action["completion"]["kind"])
+            self.assertEqual("Original answer", action["attempt_payload"]["text"])
+            self.assertEqual(1, len(growth_runtime.attempts(data, sid)))
+            self.assertTrue(got["components"]["reconciliation"]["ok"])
+
+    def test_offline_inbound_to_verified_activation_lifecycle_and_report(self):
+        with tempfile.TemporaryDirectory() as data:
+            service = growth_service.start(data, goal())
+            sid = service["id"]
+            inbound = {"source": "github", "external_id": "comment-1", "author": "alice",
+                       "actor_id": "alice", "body": "How do I run the demo?",
+                       "url": "https://github.com/owner/repo/issues/1#issuecomment-1",
+                       "received_at": "2026-11-23T22:00:00+08:00", "existing_user": True}
+            growth_engagement.import_interactions(data, sid, [inbound])
+            conversation = growth_engagement.list_conversations(data, sid)[0]
+            growth_engagement.draft(data, sid, conversation["id"], "Run python3 mkt.py demo", by="tester")
+            payload = {"target": "issue:owner/repo#1", "text": "Run python3 mkt.py demo",
+                       "channels": {"github": {"api": True}}}
+            with mock.patch("core.action_runner.run_action",
+                            return_value={"result": "indeterminate", "evidence": ""}) as send:
+                growth_execution.run(data, sid, "github-engage", by="worker-a", payload=payload)
+                receipt = "https://github.com/owner/repo/issues/1#issuecomment-9"
+                with mock.patch("channels.github.find_replies",
+                                return_value=[{"id": 9, "html_url": receipt}]):
+                    growth_worker.run_once(data, sid)
+                self.assertEqual(1, send.call_count)
+            committed = growth_engagement.record_terminal(
+                data, sid, conversation["id"], "committed", by="tester", receipt_ref=receipt)
+            self.assertEqual("verified", committed["completion"]["kind"])
+            growth_experiments.create(data, sid, {
+                "id": "activation", "hypothesis": "verified product use", "primary_metric": "activation",
+                "target": 1, "window": service["goal"]["window"], "stop_rule": "missing evidence",
+            })
+            growth_experiments.observe(data, sid, "activation", [{
+                "id": "activation-1", "type": "activation", "subject": "u1", "source": "product",
+                "at": "2026-11-23T23:00:00+08:00", "source_ref": "product://events/activation-1",
+                "verification": {"status": "verified", "method": "product_database_export",
+                                 "ref": "buyer-controlled-export-1"},
+            }])
+            lifecycle = growth_lifecycle.project(
+                data, sid, now="2026-11-24T00:00:00+08:00",
+                identity_map={"product:u1": "github:alice"})
+            contact = next(row for row in lifecycle["contacts"] if row["subject_id"] == "github:alice")
+            self.assertEqual("activation", contact["stage"])
+            report = growth_period_report.build(
+                data, sid, start="2026-11-23T00:00:00+08:00", end="2026-11-25T00:00:00+08:00",
+                identity_map={"product:u1": "github:alice"})
+            self.assertEqual(1, report["business_observations"]["activation_contacts"])
+            self.assertEqual(0, report["business_observations"]["unqualified_events"])
 
 
 if __name__ == "__main__":

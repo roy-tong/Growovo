@@ -98,10 +98,20 @@ def observe(data_dir, service_id, experiment_id, events):
 
 
 def diagnose(data_dir, service_id, experiment_id, secondary_targets=None):
+    from . import growth_lifecycle
+
     experiment = _load(data_dir, service_id, experiment_id)
     funnel = {}
+    unqualified = []
     for event in experiment["events"]:
-        funnel.setdefault(event["type"], set()).add(event["subject"])
+        stage = growth_lifecycle.EVENT_STAGES.get(str(event.get("type") or "").lower())
+        if stage:
+            qualified, _ = growth_lifecycle._qualify_event(event, stage)
+            if not qualified:
+                unqualified.append(event["id"])
+                continue
+        metric_type = stage if stage in {"activation", "retention", "payment"} else event["type"]
+        funnel.setdefault(metric_type, set()).add(event["subject"])
     funnel = {name: len(subjects) for name, subjects in funnel.items()}
     for name in ("signal", "click", "install", "activation", "star", "follow"):
         funnel.setdefault(name, 0)
@@ -128,5 +138,6 @@ def diagnose(data_dir, service_id, experiment_id, secondary_targets=None):
         "primary_metric": metric,
         "primary_count": primary_count,
         "primary_target": experiment["target"],
+        "unqualified_events": unqualified,
         "causal_credit": "not_claimed",
     }

@@ -51,6 +51,47 @@ class GrowthExecutionTest(unittest.TestCase):
         self.assertEqual("ensure_managed_tab", recovery.get("steps", [{}])[0].get("operation"))
         self.assertFalse(recovery.get("retry_write", True))
 
+    def test_x_legacy_availability_without_explicit_choice_never_dispatches(self):
+        payload = {"text": "A specific answer", "channels": {"x": {"legacy_cdp": True}}}
+        with mock.patch("core.action_gateway.execute",
+                        return_value={"result": "failed", "transport": "cdp"}) as send:
+            got = growth_execution.run(
+                self.data, self.sid, "x-publish", by="tester", payload=payload)
+        self.assertEqual("manual_handoff", got["status"])
+        send.assert_not_called()
+
+    def test_x_explicit_legacy_route_still_dispatches_that_route(self):
+        from core import growth_runtime
+
+        def choose_legacy(service):
+            row = next(row for row in service["actions"] if row["id"] == "x-publish")
+            row["execution"]["transport"] = "browser-cdp"
+
+        growth_runtime.update_service(self.data, self.sid, choose_legacy)
+        payload = {"text": "A specific answer", "channels": {"x": {"legacy_cdp": True}}}
+        with mock.patch("core.action_gateway.execute", return_value={
+                "result": "committed", "evidence": "", "transport": "cdp"}) as send:
+            got = growth_execution.run(
+                self.data, self.sid, "x-publish", by="tester", payload=payload)
+        self.assertEqual("completed", got["status"])
+        self.assertEqual(1, send.call_count)
+        self.assertEqual("browser-cdp", send.call_args.kwargs["transport"])
+        self.assertTrue(send.call_args.kwargs["legacy_cdp"])
+
+    def test_github_browser_fallback_action_blocked_keeps_browser_recovery(self):
+        from core.browser_write import ActionBlocked
+        payload = {"target": "issue:owner/repo#1", "text": "A specific answer",
+                   "channels": {"github": {"cdp": True}}}
+        with mock.patch("core.action_gateway.execute",
+                        side_effect=ActionBlocked("tab_hidden", "后台标签页")) as send:
+            got = growth_execution.run(
+                self.data, self.sid, "github-engage", by="tester", payload=payload)
+        self.assertEqual("blocked", got["status"])
+        self.assertEqual("browser-attach", send.call_args.kwargs["transport"])
+        recovery = got["record"]["recovery"]
+        self.assertEqual("browser-attach", recovery["route"])
+        self.assertEqual("ensure_managed_tab", recovery["steps"][0]["operation"])
+
     def test_indeterminate_write_is_not_executed_twice(self):
         payload = {"target": "issue:owner/repo#1", "text": "A specific answer",
                    "channels": {"github": {"api": True}}}
@@ -189,6 +230,65 @@ class GrowthExecutionTest(unittest.TestCase):
         self.assertEqual("completed", got["status"])
         self.assertEqual("gmail://threads/thread-1/messages/message-1", got["evidence"]["receipt"])
         find.assert_called_once_with("thread-1", "owner@example.com", payload["text"], token=None)
+
+    def test_reconcile_zero_matches_stays_unresolved_without_another_write(self):
+        payload = {"target": "issue:owner/repo#1", "text": "A specific answer",
+                   "channels": {"github": {"api": True}}}
+        with mock.patch("core.action_runner.run_action",
+                        return_value={"result": "indeterminate", "evidence": ""}) as send:
+            growth_execution.run(self.data, self.sid, "github-engage", by="worker-a", payload=payload)
+            with mock.patch("channels.github.find_replies", return_value=[]):
+                got = growth_execution.reconcile(
+                    self.data, self.sid, "github-engage", by="tester", payload=payload)
+            self.assertEqual("waiting_verification", got["status"])
+            self.assertEqual(1, send.call_count)
+        action = next(row for row in growth_service.load(self.data, self.sid)["actions"]
+                      if row["id"] == "github-engage")
+        self.assertEqual("waiting_verification", action["status"])
+
+    def test_reconcile_multiple_matches_requires_manual_without_another_write(self):
+        payload = {"target": "issue:owner/repo#1", "text": "A specific answer",
+                   "channels": {"github": {"api": True}}}
+        with mock.patch("core.action_runner.run_action",
+                        return_value={"result": "indeterminate", "evidence": ""}) as send:
+            growth_execution.run(self.data, self.sid, "github-engage", by="worker-a", payload=payload)
+            comments = [{"id": 9, "html_url": "https://github.com/owner/repo/issues/1#issuecomment-9"},
+                        {"id": 10, "html_url": "https://github.com/owner/repo/issues/1#issuecomment-10"}]
+            with mock.patch("channels.github.find_replies", return_value=comments):
+                got = growth_execution.reconcile(
+                    self.data, self.sid, "github-engage", by="tester", payload=payload)
+            self.assertEqual("waiting_manual", got["status"])
+            self.assertEqual(2, got["evidence"]["matches"])
+            self.assertEqual(1, send.call_count)
+
+    def test_reconcile_unsupported_channel_never_retries_write(self):
+        payload = {"text": "A specific answer", "channels": {"x": {"cdp": True}}}
+        with mock.patch("core.action_runner.run_action",
+                        return_value={"result": "indeterminate", "evidence": ""}) as send:
+            growth_execution.run(self.data, self.sid, "x-publish", by="worker-a", payload=payload)
+            got = growth_execution.reconcile(
+                self.data, self.sid, "x-publish", by="tester", payload=payload)
+            self.assertEqual("waiting_manual", got["status"])
+            self.assertEqual("automatic_reconciliation_unsupported", got["evidence"]["code"])
+            self.assertEqual(1, send.call_count)
+
+    def test_reconcile_completion_is_idempotent(self):
+        payload = {"target": "issue:owner/repo#1", "text": "A specific answer",
+                   "channels": {"github": {"api": True}}}
+        with mock.patch("core.action_runner.run_action",
+                        return_value={"result": "indeterminate", "evidence": ""}):
+            growth_execution.run(self.data, self.sid, "github-engage", by="worker-a", payload=payload)
+        comment = {"id": 9, "html_url": "https://github.com/owner/repo/issues/1#issuecomment-9"}
+        with mock.patch("channels.github.find_replies", return_value=[comment]) as find:
+            first = growth_execution.reconcile(self.data, self.sid, "github-engage", by="tester")
+            second = growth_execution.reconcile(self.data, self.sid, "github-engage", by="tester")
+        self.assertEqual("completed", first["status"])
+        self.assertEqual("completed", second["status"])
+        self.assertEqual(1, find.call_count)
+        from core.ledger import Ledger
+        rows = [row for row in Ledger(Path(self.data) / "ledger.jsonl").all()
+                if row.get("transport") == "independent-readback"]
+        self.assertEqual(1, len(rows))
 
     def test_run_asset_uses_real_reproduction(self):
         got = growth_execution.run(

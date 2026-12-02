@@ -283,6 +283,81 @@ class TestAccountQuotaProfiles(TmpDir):
         self.assertEqual(Throttle(self.state, account="@other").policy(
             "x", "publish")[3], 300)
 
+    def test_daily_usage_is_isolated_by_account_and_legacy_usage_is_inherited(self):
+        self.write_profiles([
+            self.premium_profile(handle="@alice", daily_caps={"publish": 1}),
+            self.premium_profile(handle="@bob", daily_caps={"publish": 1}),
+        ])
+        alice = Throttle(self.state, account="alice")
+        bob = Throttle(self.state, account="bob")
+
+        alice.daily_charge("x", "publish")
+        self.assertEqual(0, alice.remaining("x", "publish"))
+        self.assertEqual(1, bob.remaining("x", "publish"))
+
+        legacy = json.loads((self.state / alice._state_file().name).read_text())
+        legacy["x/publish"] = 1
+        (self.state / alice._state_file().name).write_text(json.dumps(legacy))
+        self.assertEqual(0, Throttle(self.state, account="bob").remaining("x", "publish"))
+
+    def test_non_utc_after_local_midnight_uses_the_existing_utc_quota_day(self):
+        self.write_profiles([self.premium_profile(handle="@owner", daily_caps={"reply": 1})])
+        now = datetime.fromisoformat("2026-12-02T00:30:00+08:00")
+        th = Throttle(self.state, account="owner", now=now)
+        th._state_file().parent.mkdir(parents=True)
+        (self.state / "mkt-daily-utc-2026-12-01.json").write_text(json.dumps({
+            "accounts": {"owner": {"x/reply": 1}},
+        }), encoding="utf-8")
+
+        self.assertEqual("2026-12-01", th._day_key())
+        self.assertEqual(0, th.remaining("x", "reply"))
+
+    def test_non_utc_legacy_local_usage_uses_the_same_utc_day(self):
+        now = datetime.fromisoformat("2026-12-02T00:30:00+08:00")
+        th = Throttle(self.state, now=now)
+        self.state.mkdir(parents=True)
+        (self.state / "mkt-daily-2026-12-01.json").write_text(
+            json.dumps({"x/publish": 1}), encoding="utf-8")
+
+        self.assertEqual(1, th.daily_used("x", "publish"))
+
+    def test_strict_reads_reject_structurally_corrupt_quota_state(self):
+        payloads = [
+            [],
+            {"x/publish": "bad"},
+            {"x/publish": -1},
+            {"accounts": []},
+            {"accounts": {"owner": []}},
+            {"accounts": {"owner": {"x/publish": False}}},
+        ]
+        for payload in payloads:
+            with self.subTest(payload=payload):
+                th = Throttle(self.state, account="owner", strict=True)
+                self.state.mkdir(parents=True, exist_ok=True)
+                th._state_file().write_text(json.dumps(payload), encoding="utf-8")
+                with self.assertRaises(ThrottleError):
+                    th.daily_used("x", "publish")
+
+    def test_strict_rolling_reads_reject_malformed_event_structures(self):
+        for payload in ({"events": {}}, {"events": ["bad"]},
+                        {"events": [{"at": "bad"}]}):
+            with self.subTest(payload=payload):
+                th = Throttle(self.state, day_boundary="rolling_24h", strict=True)
+                self.state.mkdir(parents=True, exist_ok=True)
+                th._state_file().write_text(json.dumps(payload), encoding="utf-8")
+                with self.assertRaises(ThrottleError):
+                    th.daily_used("email", "message")
+
+    def test_non_strict_read_oserror_propagates_and_strict_wraps_it(self):
+        path = mock.Mock()
+        path.exists.return_value = True
+        path.read_text.side_effect = OSError("read denied")
+
+        with self.assertRaisesRegex(OSError, "read denied"):
+            Throttle(self.state, strict=False)._read_state(path)
+        with self.assertRaisesRegex(ThrottleError, "read denied"):
+            Throttle(self.state, strict=True)._read_state(path)
+
     def test_shared_daily_cap_counts_publish_and_reply_together(self):
         self.write_profiles([self.premium_profile(
             shared_daily_caps=[{"actions": ["publish", "reply"], "cap": 500}])])

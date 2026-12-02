@@ -9,15 +9,36 @@ import hashlib
 import json
 from pathlib import Path
 
-from . import approval
+from . import approval, policy_source
 from .run_manifest import source_fingerprint
 from .storage import atomic_write_text
+from .throttle import Throttle, ThrottleError, utc_date
 
 _active = ContextVar("scheduled_wave_scope", default=None)
 
 
 class ScopeError(ValueError):
     pass
+
+
+class _ProjectionLedger:
+    def __init__(self, rows):
+        self.rows = list(rows)
+
+    def all(self):
+        return list(self.rows)
+
+
+class _ProjectionThrottle(Throttle):
+    def __init__(self, *args, projected=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.projected = projected if projected is not None else Counter()
+
+    def daily_used(self, channel, action):
+        day = self._day_key()
+        extra = sum(self.projected.get((day, self.account, channel, item), 0)
+                    for item in self.quota_actions(channel, action))
+        return super().daily_used(channel, action) + extra
 
 
 def digest(value):
@@ -120,6 +141,18 @@ def _policy_overrides(job, *, start=None, end=None):
     return value
 
 
+def _requested_targets(job):
+    ovo = job.get("ovo")
+    if ovo is not None and not isinstance(ovo, dict):
+        raise ScopeError("INDETERMINATE: invalid_scheduled_targets")
+    requested = (ovo or {}).get("business_targets") or job.get("targets") or {}
+    if (not isinstance(requested, dict) or any(
+            not isinstance(value, int) or isinstance(value, bool) or value < 0
+            for value in requested.values())):
+        raise ScopeError("INDETERMINATE: invalid_scheduled_targets")
+    return requested
+
+
 def effective_policy(data, job=None):
     from .engagement_cycle import load_policy
     policy = load_policy(data)
@@ -155,7 +188,10 @@ def approve(data, config, *, by="", preview=False):
     scopes = {}
     capacities = {}
     prior_items = {}
-    held_daily = {}
+    projection_usage = Counter()
+    projection_records = []
+    from .ledger import Ledger
+    projected_ledger = _ProjectionLedger(Ledger(data / "ledger.jsonl").all())
     for job in sorted(settings["jobs"], key=lambda row: datetime.fromisoformat(row["at"].replace("Z", "+00:00"))):
         if job.get("kind") != "wave":
             continue
@@ -208,8 +244,6 @@ def approve(data, config, *, by="", preview=False):
         if int(job.get("expire_after_sec", job.get("budget_sec", 3000))) <= 0:
             raise ScopeError("positive_window_required")
         from . import engagement_cycle as cycle
-        from .ledger import Ledger
-        from .throttle import Throttle
         when = datetime.fromisoformat(job["at"].replace("Z", "+00:00"))
         end = when + timedelta(seconds=int(job.get("expire_after_sec", job.get("budget_sec", 3000))))
         if job.get("retry_of"):
@@ -221,13 +255,9 @@ def approve(data, config, *, by="", preview=False):
                 raise ScopeError("recovery_outside_original_window")
         overrides = _policy_overrides(job, start=when, end=end)
         policy = effective_policy(data, job)
-        requested = (job.get("ovo") or {}).get("business_targets") or job.get("targets") or {}
-        if not isinstance(requested, dict):
-            raise ScopeError("invalid_scheduled_targets")
+        approved_policy_sha256 = policy_source.canonical_sha256(policy)
+        requested = _requested_targets(job)
         if requested:
-            if any(not isinstance(value, int) or isinstance(value, bool) or value < 0
-                   for value in requested.values()):
-                raise ScopeError("invalid_scheduled_targets")
             if any(not requested.get(row["channel"] + "/" + row["action"]) for row in rows):
                 raise ScopeError("action_outside_scheduled_targets")
             policy.setdefault("supply", {})["wave_targets"] = requested
@@ -237,12 +267,26 @@ def approve(data, config, *, by="", preview=False):
             identity = (row["channel"], accounts[row["channel"]], cycle._candidate_key(row))
             if identity not in prior_items:
                 projected_rows.append(row)
-        projection = cycle.plan(projected_rows, policy, ledger=Ledger(data / "ledger.jsonl"),
+        account_throttles = {}
+        for row in rows:
+            channel = row["channel"]
+            account = accounts[channel]
+            if channel not in account_throttles:
+                account_throttles[channel] = _ProjectionThrottle(
+                    data / "state", account=account, strict=True, now=when,
+                    projected=projection_usage)
+            try:
+                account_throttles[channel].validate_identity(channel, row["action"])
+                account_throttles[channel].remaining(channel, row["action"])
+            except ThrottleError as exc:
+                raise ScopeError("INDETERMINATE: %s" % exc) from exc
+        projection = cycle.plan(projected_rows, policy, ledger=projected_ledger,
                                 now=when, budget_sec=min(int(job.get("budget_sec", 3000)),
                                                          int(job.get("expire_after_sec", 3000))),
-                                throttle=Throttle(data / "state"), data_dir=data,
-                                accounts=accounts, runtime_gates=True)
-        targets = ((job.get("ovo") or {}).get("business_targets") or job.get("targets") or {})
+                                throttle=_ProjectionThrottle(data / "state", now=when),
+                                data_dir=data, accounts=accounts, runtime_gates=True,
+                                account_throttles=account_throttles)
+        targets = requested
         if not targets:
             for row in rows:
                 action = row["channel"] + "/" + row["action"]
@@ -254,14 +298,12 @@ def approve(data, config, *, by="", preview=False):
         for row in projection["scheduled"]:
             channel, action = row["channel"], row["action"]
             account = accounts[channel]
-            throttle = Throttle(data / "state", account=account)
-            key = (when.astimezone(timezone.utc).date().isoformat(), channel, account,
-                   tuple(sorted(throttle.quota_actions(channel, action))))
-            left = throttle.remaining(channel, action)
-            if left is not None and held_daily.get(key, 0) >= left:
-                blockers["daily_quota_reserved"] += 1
-                continue
-            held_daily[key] = held_daily.get(key, 0) + 1
+            scheduled_at = datetime.fromisoformat(row["scheduled_at"])
+            day = utc_date(scheduled_at).isoformat()
+            projection_usage[(day, account, channel, action)] += 1
+            projected_ledger.rows.append(dict(
+                row, ts=row["scheduled_at"], result="committed",
+                transport="read-only-projection", account=account))
             eligible[channel + "/" + action] += 1
             prior_items[(channel, account, cycle._candidate_key(row))] = job["id"]
         gaps = {key: value - eligible[key] for key, value in targets.items() if value > eligible[key]}
@@ -272,20 +314,48 @@ def approve(data, config, *, by="", preview=False):
                      accounts=accounts, plan_id=job.get("plan_id"), plan_sha256=plan_fp,
                      capacity=capacities[job["id"]], plan_spec=plan_spec,
                      policy_overrides=overrides,
+                     policy_sha256=approved_policy_sha256,
                      strategy_sha256=(binding or {}).get("sha256"),
                      start=when.isoformat(), end=end.isoformat())
         scope["content_sha256"] = content_sha256(scope)
         scopes[job["id"]] = scope
+        projection_records.append({
+            "job_id": job["id"], "queue": str(path), "items": items,
+            "queued": len(projected_rows), "policy_sha256": scope["policy_sha256"],
+            "scheduled": projection["scheduled"], "skipped": projection["skipped"],
+            "capacity": {key: capacities[job["id"]].get(key)
+                         for key in ("targets", "eligible", "blockers")},
+        })
+    projection_sha256 = digest(projection_records)
+    for scope in scopes.values():
+        scope["projection_sha256"] = projection_sha256
     if preview:
-        return {"ok": True, "writes": 0, "capacity": capacities}
+        return {"ok": True, "writes": 0, "capacity": capacities,
+                "projection_sha256": projection_sha256,
+                "projection": projection_records}
+    from . import cycle_feasibility
+    large = len(scopes) >= cycle_feasibility.LARGE_WAVES or sum(
+        len(scope["items"]) for scope in scopes.values()) >= cycle_feasibility.LARGE_ACTIONS
+    if large:
+        receipt_file = cycle_feasibility.receipt_path(data, config)
+        if not receipt_file.is_file():
+            raise ScopeError("feasibility_required")
+        reviewed = json.loads(receipt_file.read_text(encoding="utf-8"))
+        if reviewed.get("projection_sha256") != projection_sha256:
+            raise ScopeError("feasibility_projection_changed")
+        if reviewed.get("status") == "INDETERMINATE":
+            raise ScopeError("INDETERMINATE: feasibility_indeterminate")
+        if reviewed.get("status") != "FEASIBLE":
+            raise ScopeError("INFEASIBLE: feasibility_infeasible")
     from . import scheduled_build
     record = dict(by=by, workspace=str(data), jobs=scopes, schedule=digest(settings["jobs"]),
+                  projection_sha256=projection_sha256,
                   build=scheduled_build.freeze(data),
                   approved_at=datetime.now().astimezone().isoformat(),
                   source=source_fingerprint(Path(__file__).resolve().parents[1])["sha256"])
     atomic_write_text(_record(data, config), json.dumps(record, ensure_ascii=False, sort_keys=True))
     return {"ok": True, "approved_jobs": len(scopes), "source_sha256": record["source"],
-            "capacity": capacities}
+            "projection_sha256": projection_sha256, "capacity": capacities}
 
 
 def rebind(data, config, *, by="", now=None):
@@ -356,6 +426,12 @@ def _frozen_build_matches(data, record):
     return current_root == expected_root and scheduled_build.fingerprint(current_root) == record["build"]
 
 
+def _check_policy(data, job, scope):
+    expected = str(scope.get("policy_sha256") or "")
+    if expected and policy_source.canonical_sha256(effective_policy(data, job)) != expected:
+        raise ScopeError("scheduled_policy_changed")
+
+
 @contextmanager
 def activate(data, config, job):
     path = _queue(config, job)
@@ -374,6 +450,7 @@ def activate(data, config, job):
         raise ScopeError("strategy_changed")
     if record["workspace"] != str(Path(data).resolve()):
         raise ScopeError("scheduled_workspace_changed")
+    _check_policy(data, job, scope)
     if source_fingerprint(Path(__file__).resolve().parents[1])["sha256"] != record["source"]:
         from . import scheduled_build
         if not _frozen_build_matches(data, record):
@@ -396,7 +473,8 @@ def activate(data, config, job):
         raise ScopeError("strategy_item_mismatch")
     start = datetime.fromisoformat(job["at"].replace("Z", "+00:00"))
     end = start + timedelta(seconds=int(job.get("expire_after_sec", job.get("budget_sec", 3000))))
-    token = _active.set(dict(scope, job_id=job["id"], start=start, end=end, data=data, config=config, record=approval_path,
+    token = _active.set(dict(scope, job_id=job["id"], job_specification=job,
+                             start=start, end=end, data=data, config=config, record=approval_path,
                              approval_digest=digest(record), source_sha256=str(record.get("source") or "")))
     try:
         check_window()
@@ -420,6 +498,7 @@ def check_window():
         raise ScopeError("scheduled_job_changed")
     if digest(json.loads(scope["record"].read_text())) != scope["approval_digest"]:
         raise ScopeError("schedule_approval_changed")
+    _check_policy(scope["data"], scope["job_specification"], scope)
     if scope["plan_id"]:
         plan, _ = approval.find_plan(scope["data"], scope["plan_id"])
         review = (plan or {}).get("review") or {}
