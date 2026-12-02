@@ -445,6 +445,9 @@ def _default_reconciler(config_path, data_dir):
             return dict(base, reconciliation={"verified": 0, "writes": 0, "retries": 0})
         paths = sorted(path for path in (data_dir / "state").glob("engagement-*/wave-*.json")
                        if path.stem == "wave-%s" % wave_id)
+        if len(paths) > 1:
+            return dict(base, reconciliation={"verified": 0, "writes": 0, "retries": 0,
+                                              "detail": "wave_source_ambiguous"})
         payload = None
         source_path = None
         for path in paths:

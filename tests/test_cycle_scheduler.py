@@ -208,6 +208,23 @@ class CycleSchedulerTests(unittest.TestCase):
         self.assertEqual("committed", result["results"][0]["result"])
         self.assertEqual("2026-12-01", audit.call_args.kwargs["night"])
 
+    def test_default_reconciler_rejects_duplicate_wave_sources(self):
+        wave_id = "ovo-growth-20261201-r2-w04"
+        job = self.job(wave_id)
+        self.jobs([job])
+        for night in ("2026-12-01", "2026-12-02"):
+            directory = self.data / "state" / ("engagement-%s" % night)
+            directory.mkdir(parents=True)
+            (directory / ("wave-%s.json" % wave_id)).write_text(json.dumps({
+                "wave": wave_id, "campaign": "c1", "results": [],
+            }), encoding="utf-8")
+        with mock.patch("core.receipt_audit.audit") as audit:
+            result = cycle_scheduler._default_reconciler(self.config, self.data)(job, {})
+        self.assertEqual("reconciliation_pending", result["reason"])
+        self.assertEqual("wave_source_ambiguous", result["reconciliation"].get("detail"))
+        self.assertEqual(0, result["reconciliation"]["writes"])
+        audit.assert_not_called()
+
     def test_wave_lock_is_deferred_and_safe_to_recheck(self):
         self.jobs([self.job("wave")])
         outcomes = iter([{"ok": False, "reason": "wave_already_running"}, {"ok": True, "results": []}])
