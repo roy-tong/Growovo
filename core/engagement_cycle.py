@@ -518,7 +518,16 @@ def _normalize(item: Dict[str, Any]) -> Dict[str, Any]:
     row["channel"] = str(row.get("channel") or row.get("platform") or "").lower()
     row["action"] = str(row.get("action") or "reply").lower()
     row["target"] = str(row.get("target") or row.get("thread_ref") or "")
-    row["text"] = str(row.get("text") or "").strip()
+    # `body` is the documented queue field for email/message rows; `text` is the
+    # internal name. Approval must read the same fields as `queue lint`, or a
+    # valid `body` queue is rejected as `queue_text_missing`.
+    text = row.get("text") or row.get("body")
+    if not text and row.get("body_file"):
+        try:
+            text = Path(str(row["body_file"])).read_text(encoding="utf-8")
+        except OSError:
+            text = ""
+    row["text"] = str(text or "").strip()
     row["actor"] = str(row.get("actor") or row.get("handle") or row.get("author") or "").strip()
     row["source"] = str(row.get("source") or "queue")
     return row

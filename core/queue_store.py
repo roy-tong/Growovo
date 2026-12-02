@@ -23,11 +23,21 @@ class QueueStore:
             payload = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             raise StorageError("engagement queue 不可读 %s：%s" % (self.path, exc))
+        queue_channel = queue_action = ""
         if isinstance(payload, dict):
+            queue_channel = str(payload.get("channel") or "")
+            queue_action = str(payload.get("action") or "")
             payload = payload.get("items") or []
         if not isinstance(payload, list):
             raise StorageError("engagement queue 必须是数组或 items 对象")
         rows = [dict(row) for row in payload if isinstance(row, dict)]
+        # 队列级 channel/action 是文档字段；行里可以省略。审批与执行读取
+        # QueueStore 时必须继承它，否则合法队列会被判成“缺渠道/账号”。
+        for row in rows:
+            if queue_channel and not row.get("channel"):
+                row["channel"] = queue_channel
+            if queue_action and not row.get("action"):
+                row["action"] = queue_action
         from .engagement_cycle import stable_id
         for row in rows:
             row.setdefault("id", stable_id(row))
