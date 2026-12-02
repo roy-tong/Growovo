@@ -168,15 +168,16 @@ class CycleSchedulerTests(unittest.TestCase):
 
     def test_default_reconciler_uses_live_readback_and_preserves_wave_source(self):
         self.jobs([self.job("wave")])
-        wave = self.data / "wave.json"
+        directory = self.data / "state" / "engagement-2026-11-23"
+        directory.mkdir(parents=True)
+        wave = directory / "wave-wave.json"
         payload = {"wave": "wave", "campaign": "c1", "ok": True,
                    "results": [{"ref": "r1", "result": "indeterminate", "channel": "github"}]}
         wave.write_text(json.dumps(payload), encoding="utf-8")
         report = {"items": [{"wave": "wave", "index": 0, "ref": "r1",
                              "wave_state": "indeterminate", "status": "verified",
                              "detail": "comment_read_back"}]}
-        with mock.patch("core.cycle_report._source_paths", return_value=(None, [wave])), \
-                mock.patch("core.receipt_audit.audit", return_value=report) as audit:
+        with mock.patch("core.receipt_audit.audit", return_value=report) as audit:
             result = cycle_scheduler._default_reconciler(self.config, self.data)(
                 json.loads(self.config.read_text(encoding="utf-8"))["jobs"][0], {})
         self.assertEqual("committed", result["results"][0]["result"])
@@ -184,6 +185,45 @@ class CycleSchedulerTests(unittest.TestCase):
         self.assertEqual("indeterminate", json.loads(wave.read_text(encoding="utf-8"))["results"][0]["result"])
         self.assertTrue(audit.call_args.kwargs["live"])
         self.assertTrue(audit.call_args.kwargs["scheduled_only"])
+
+    def test_default_reconciler_resolves_hyphenated_wave_inside_date_directory(self):
+        wave_id = "ovo-growth-20261201-r2-w04"
+        job = self.job(wave_id)
+        self.jobs([job])
+        directory = self.data / "state" / "engagement-2026-12-01"
+        directory.mkdir(parents=True)
+        wave = directory / ("wave-%s.json" % wave_id)
+        wave.write_text(json.dumps({
+            "wave": wave_id, "campaign": "c1", "ok": True,
+            "results": [{"ref": "r1", "result": "indeterminate", "channel": "github"}],
+        }), encoding="utf-8")
+        report = {"items": [{"wave": wave_id, "index": 0, "ref": "r1",
+                             "wave_state": "indeterminate", "status": "verified",
+                             "detail": "comment_read_back"}]}
+        with mock.patch("core.receipt_audit.audit", return_value=report) as audit:
+            try:
+                result = cycle_scheduler._default_reconciler(self.config, self.data)(job, {})
+            except ValueError as exc:
+                self.fail("wave ID was used as a date directory: %s" % exc)
+        self.assertEqual("committed", result["results"][0]["result"])
+        self.assertEqual("2026-12-01", audit.call_args.kwargs["night"])
+
+    def test_default_reconciler_rejects_duplicate_wave_sources(self):
+        wave_id = "ovo-growth-20261201-r2-w04"
+        job = self.job(wave_id)
+        self.jobs([job])
+        for night in ("2026-12-01", "2026-12-02"):
+            directory = self.data / "state" / ("engagement-%s" % night)
+            directory.mkdir(parents=True)
+            (directory / ("wave-%s.json" % wave_id)).write_text(json.dumps({
+                "wave": wave_id, "campaign": "c1", "results": [],
+            }), encoding="utf-8")
+        with mock.patch("core.receipt_audit.audit") as audit:
+            result = cycle_scheduler._default_reconciler(self.config, self.data)(job, {})
+        self.assertEqual("reconciliation_pending", result["reason"])
+        self.assertEqual("wave_source_ambiguous", result["reconciliation"].get("detail"))
+        self.assertEqual(0, result["reconciliation"]["writes"])
+        audit.assert_not_called()
 
     def test_wave_lock_is_deferred_and_safe_to_recheck(self):
         self.jobs([self.job("wave")])
