@@ -286,7 +286,7 @@ def _evidence(run: Dict[str, Any], layers: Dict[str, Any], *,
         blind_spots.append(
             f"有 {len(l3.get('unverified') or [])} 条来源方宣称未核验：一律不计入")
     if not blind_spots:
-        blind_spots.append("本周覆盖内没发现明显盲点；committed 仍只证明发出")
+        blind_spots.append("本周覆盖内没发现明显盲点；已确认发出仍只证明发出")
     stops: List[str] = []
     status = str(run.get("status") or "")
     if status == "needs_attention":
@@ -458,9 +458,9 @@ def _render_business(card: Dict[str, Any]) -> List[str]:
     funnel = business.get("funnel") or {}
     lines += ["| 阶段 | 数量 |", "|---|---|"]
     for stage in FUNNEL_STAGES:
-        lines.append(f"| {stage}（{FUNNEL_LABELS[stage]}） | "
+        lines.append(f"| {FUNNEL_LABELS[stage]} | "
                      f"{_fmt_int(funnel.get(stage))} |")
-    lines += ["", "比值口径，不证明因果；committed 只证明发出，不证明转化。"]
+    lines += ["", "比例只表示账本里的先后关系，不证明因果；已确认发出只证明发出，不证明转化。"]
     return lines
 
 
@@ -687,22 +687,22 @@ def render(card: Dict[str, Any]) -> str:
         "",
         "## 这一周交付了什么",
         "",
-        "| 口径 | 数值 | 证据口径 |",
+        "| 指标 | 数值 | 数据口径 |",
         "|---|---|---|",
-        (f"| 发布量（committed） | {_fmt_int(pub.get('total'))}"
-         f"（计划 {card.get('planned_actions') or 0}） | 账本已确认发出，可逐条回查 |"),
+        (f"| 已确认发出 | {_fmt_int(pub.get('total'))}"
+         f"（计划 {card.get('planned_actions') or 0}） | 已确认发出，可逐条回查 |"),
         (f"| 日均曝光 | {_fmt_int(imp.get('avg_daily'))}"
          f"（{imp.get('days_read', 0)}/{imp.get('days_in_week', 7)} 天有读数）"
-         " | 平台后台自报数，approximated |"),
+         " | 平台后台自报 |"),
         (f"| 新增粉丝 | {_fmt_int(fol.get('new'))}"
          f"（{fol.get('base', '取不到')} → {fol.get('latest', '取不到')}）"
-         " | 粉丝数日快照差值，approximated |"),
+         " | 粉丝数日快照差值（平台自报） |"),
     ]
     email = card.get("email") or {}
     if email.get("bounced"):
-        lines.append(f"| 退信 | {email['bounced']} | 账本 bounced 终态 |")
+        lines.append(f"| 退信 | {email['bounced']} | 退信记录 |")
     if card.get("dry_run"):
-        lines.append(f"| 干跑（未发送） | {card['dry_run']} | 闭环未开闸，不计发布量 |")
+        lines.append(f"| 试运行（未发送） | {card['dry_run']} | 未开闸，不计发布量 |")
         if not (pub.get("total") or 0):
             lines.append("")
             lines.append("本周全部是干跑：先 `mkt grow arm` 开闸，再让 tick 跑一周。")
@@ -714,9 +714,9 @@ def render(card: Dict[str, Any]) -> str:
         lines += ["", f"发布明细：{detail}"]
     adj = card.get("adjustments") or []
     if adj:
-        lines += ["", "## 本周自动调整", ""]
+        lines += ["", "## 本周调整", ""]
         for a in adj:
-            lines.append(f"- [{a.get('kind')}] {a.get('detail', '')}")
+            lines.append(f"- {a.get('detail', '')}")
     # v2 追加三节：业务事件 / 护栏与供给 / 下周动作（原三件套与边界声明不动）
     lines += _render_business(card)
     lines += _render_guardrails(card)
@@ -728,9 +728,9 @@ def render(card: Dict[str, Any]) -> str:
         "",
         "## 边界声明",
         "",
-        "- 发布量是「已发出且确认」，不等于业务转化；",
-        "- 曝光与粉丝是平台自报数（首周人工对数，UNVERIFIED 起步）；",
-        "- 缺数写「取不到」，不写 0；三层口径互不推导。",
+        "- 已确认发出不等于业务转化；",
+        "- 曝光与粉丝是平台自报数，首周人工对数，仍属未验证；",
+        "- 缺数写「取不到」，不写 0；三项数据互不推导。",
         "",
     ]
     return "\n".join(lines)

@@ -1,6 +1,6 @@
 # Growovo
 
-> AI-native growth service for independent developers, open-source maintainers and small teams. Use Growovo when an agent needs to keep real growth work moving: qualified opportunities, authorized execution, relationship follow-up, product activation and separate business evidence.
+> AI-native revenue growth and B2B sales development service for software and technology teams with a sellable product but no full sales-development function. Use Growovo when an agent needs to run a small acquisition and follow-up batch: qualified opportunities, authorized execution, relationship follow-up and separate business evidence. The delivery unit is a buyer-accepted qualified opportunity or an attended meeting, not send volume.
 
 ## Choose a service
 
@@ -24,10 +24,10 @@ A general agent chooses the operating path. Growovo preserves authorization, ide
 
 ```bash
 # Stable
-<!--OVO:growovo-stable-->pipx install growovo==1.7.3
+<!--OVO:growovo-stable-->pipx install growovo==1.8.0
 mkt demo<!--/OVO:growovo-stable-->
 # Preview
-<!--OVO:growovo-preview-->pipx install growovo==1.7.3
+<!--OVO:growovo-preview-->pipx install growovo==1.8.0
 mkt demo<!--/OVO:growovo-preview-->
 
 python3 mkt.py grow platforms

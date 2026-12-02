@@ -69,9 +69,9 @@ class BusinessEventsTests(TmpDir):
         self.assertIn("因果", business["note"])
         text = result_card.render(card)
         self.assertIn("## 业务事件", text)
-        self.assertIn("| signal（信号/访问） | 2 |", text)
-        self.assertIn("| paid（付费） | 1 |", text)
-        self.assertIn("比值口径，不证明因果", text)
+        self.assertIn("| 信号/访问 | 2 |", text)
+        self.assertIn("| 付费 | 1 |", text)
+        self.assertIn("比例只表示账本里的先后关系，不证明因果", text)
 
     def test_other_campaign_events_do_not_leak_in(self):
         # funnel(campaign=run id) 是精确归集：g1-w1 / 无 campaign 都不算 g1 的。
@@ -233,14 +233,14 @@ class CompatibilityTests(TmpDir):
         self.assertTrue(text.startswith("# 结果单：g1（2026-11-01 ~ 2026-11-07）"))
         for anchor in (
                 "## 这一周交付了什么",
-                "| 发布量（committed） | 12（计划 20） | 账本已确认发出，可逐条回查 |",
-                "| 日均曝光 | 200（3/7 天有读数） | 平台后台自报数，approximated |",
-                "| 新增粉丝 | 33（120 → 153） | 粉丝数日快照差值，approximated |",
-                "| 退信 | 1 | 账本 bounced 终态 |",
+                "| 已确认发出 | 12（计划 20） | 已确认发出，可逐条回查 |",
+                "| 日均曝光 | 200（3/7 天有读数） | 平台后台自报 |",
+                "| 新增粉丝 | 33（120 → 153） | 粉丝数日快照差值（平台自报） |",
+                "| 退信 | 1 | 退信记录 |",
                 "## 边界声明",
-                "- 发布量是「已发出且确认」，不等于业务转化；",
-                "- 曝光与粉丝是平台自报数（首周人工对数，UNVERIFIED 起步）；",
-                "- 缺数写「取不到」，不写 0；三层口径互不推导。"):
+                "- 已确认发出不等于业务转化；",
+                "- 曝光与粉丝是平台自报数，首周人工对数，仍属未验证；",
+                "- 缺数写「取不到」，不写 0；三项数据互不推导。"):
             self.assertIn(anchor, text)
 
     def test_new_keys_are_present(self):
@@ -254,7 +254,7 @@ class CompatibilityTests(TmpDir):
         self.assertLess(text.index("## 这一周交付了什么"),
                         text.index("## 业务事件"))
         self.assertLess(text.index("## 业务事件"), text.index("## 边界声明"))
-        self.assertTrue(text.rstrip().endswith("三层口径互不推导。"))
+        self.assertTrue(text.rstrip().endswith("三项数据互不推导。"))
 
 
 if __name__ == "__main__":
