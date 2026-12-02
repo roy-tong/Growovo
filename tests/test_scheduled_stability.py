@@ -312,6 +312,20 @@ class ScheduledStabilityTests(unittest.TestCase):
         self.assertEqual("succeeded", got["jobs"][0]["status"], got)
         self.assertEqual(0, got["jobs"][0]["business_result"]["execution"]["target"])
 
+    def test_top_level_policy_overrides_are_inherited_and_signed_by_wave(self):
+        overrides = {"window": {
+            "start_at": (self.now - dt.timedelta(minutes=1)).isoformat(),
+            "end_at": (self.now + dt.timedelta(minutes=5)).isoformat(),
+        }}
+        self.save(policy_overrides=overrides)
+        loaded = cycle_scheduler._load_config(self.config)
+        policy = scheduled_scope.effective_policy(self.data, loaded["jobs"][0])
+        self.assertIsNotNone(cycle.night_start(self.now, policy))
+        self.approve()
+        record_path = scheduled_scope._record(self.data, self.config)
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+        self.assertEqual(overrides, record["jobs"]["first"]["policy_overrides"])
+
     def test_explicit_window_must_cover_the_job_deadline(self):
         self.job["policy_overrides"] = {"window": {
             "start_at": (self.now - dt.timedelta(minutes=1)).isoformat(),

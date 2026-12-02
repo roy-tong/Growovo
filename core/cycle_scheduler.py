@@ -55,6 +55,8 @@ def _load_config(path) -> Dict[str, Any]:
             row.setdefault("strategy", payload["strategy"])
             if payload.get("strategy_sha256"):
                 row.setdefault("strategy_sha256", payload["strategy_sha256"])
+        if payload.get("policy_overrides") and row.get("kind") == "wave":
+            row.setdefault("policy_overrides", payload["policy_overrides"])
         if hourly and row.get("kind") == "wave":
             slot = row.get("slot")
             if type(slot) is not int or slot < 0:
