@@ -168,6 +168,13 @@ def effective_policy(data, job=None):
                 target[key] = value
 
     merge(policy, overrides)
+    # 旧 override 里的任务参数翻译到 plan；它们不是策略，不能留在 policy 里。
+    interleave_override = overrides.get("interleave") or {}
+    if "max_actions_per_wave" in interleave_override:
+        policy.setdefault("plan", {})["max_actions_per_wave"] = interleave_override["max_actions_per_wave"]
+    window_override = overrides.get("window") or {}
+    if "waves_per_night" in window_override:
+        policy.setdefault("plan", {})["waves_per_night"] = window_override["waves_per_night"]
     # `policy_overrides` 故意不过事故下限：它是 Owner 对单个作业签下的例外
     # （见 tests/test_scheduled_stability.py 的 signed immediate window），
     # 已随队列内容、账号、窗口一起绑进审批记录。下限守的是长期策略文件的漂移。
@@ -260,7 +267,7 @@ def approve(data, config, *, by="", preview=False):
         if requested:
             if any(not requested.get(row["channel"] + "/" + row["action"]) for row in rows):
                 raise ScopeError("action_outside_scheduled_targets")
-            policy.setdefault("supply", {})["wave_targets"] = requested
+            policy.setdefault("plan", {})["wave_targets"] = requested
         # Simulate competing jobs without reserving real quota or writing a ledger.
         projected_rows = []
         for row in rows:

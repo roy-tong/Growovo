@@ -7,6 +7,10 @@ data/*
 !data/brief-patterns.json
 !data/policies/
 !data/policies/supply-strategy.json
+# 任务计划是随包发布的配置，不是运行态数据。
+!data/plans/
+data/plans/*
+!data/plans/engagement-plan.json
 # 运行态：ManagedTabs 等持久化状态；data/state 之外的裸 state/ 同样不入库
 state/
 profiles/

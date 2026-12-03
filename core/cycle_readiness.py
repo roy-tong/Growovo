@@ -235,8 +235,20 @@ def save_report(data_dir, report: Dict[str, Any], *, now=None) -> Dict[str, Any]
 
 def _policy_block(data_dir: Path, warnings: List[Dict[str, Any]]) -> Dict[str, Any]:
     """生效节奏与来源哈希：这一波究竟按哪份策略、哪几个键还是代码缺省。"""
-    from . import policy_source
+    from . import policy_lint, policy_source
     block = policy_source.display(data_dir)
+    lint = policy_lint.lint(data_dir)
+    block["lint"] = lint
+    for row in lint["errors"]:
+        warnings.append({
+            "code": "POLICY_CONFLICT:" + str(row.get("code") or ""),
+            "fact": str(row.get("detail") or ""),
+        })
+    for row in lint["warnings"]:
+        warnings.append({
+            "code": "POLICY_WARNING:" + str(row.get("code") or ""),
+            "fact": str(row.get("detail") or ""),
+        })
     if block["status"] in ("invalid", "unreadable"):
         warnings.append({
             "code": "POLICY_FILE_UNUSABLE",

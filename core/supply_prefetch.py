@@ -10,7 +10,7 @@ import threading
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from . import supply_pool
+from . import policy_source, supply_pool
 from .ledger import Ledger
 
 LOCK_NAME = "supply-prefetch.lock"
@@ -47,7 +47,7 @@ def plan_prefetch(data_dir, policy: Dict[str, Any]) -> Dict[str, Any]:
         if str(item.get("text") or "").strip():
             ready[key] = ready.get(key, 0) + 1
     needed: Dict[str, Dict[str, Any]] = {}
-    for key, per_wave in (supply.get("wave_targets") or {}).items():
+    for key, per_wave in (policy_source.plan_of(policy).get("wave_targets") or {}).items():
         source = _SOURCE_FOR.get(str(key))
         if not source:
             continue

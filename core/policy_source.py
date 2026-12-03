@@ -14,6 +14,11 @@
   4. `effective_policy.sha256` 哈希的是**合并结果**，升级代码就会变，
      没法用它回答"这一波到底按哪份配置跑的"。
 
+本模块还把**任务计划**和**策略**分开：`data/plans/engagement-plan.json` 定义
+本次做多少条、多少波（任务参数）；`data/policies/engagement-cycle.json` 只定义
+平台/账号在什么量级触发风控、什么动作不允许、额度上限。旧策略文件里的任务参数
+只在迁移时读入计划，并从策略中移除，加载结果会记 `legacy_task_parameters`。
+
 本模块把三件事分开，别的模块不再自己合并：
 
   结构    `SECTIONS` / `REQUIRED_SECTIONS` 声明允许出现哪些段、必需哪些段；
@@ -39,11 +44,32 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 SCHEMA = "growovo.policy-source/1"
 FILE_RELATIVE = Path("policies") / "engagement-cycle.json"
+PLAN_RELATIVE = Path("plans") / "engagement-plan.json"
+
+#: 任务计划不是策略：每次活动做多少条、多少波，属于任务参数。
+#: 策略只定义平台/账号在什么量级会触发风控、什么动作不允许、额度上限。
+DEFAULT_PLAN = {
+    "schema": "growovo.engagement-plan/1",
+    "version": 1,
+    "plan_id": "default-nightly",
+    "waves_per_night": 9,
+    "max_actions_per_wave": 54,
+    "wave_targets": {"x/publish": 10, "x/reply": 20,
+                     "github/reply": 15, "discord/publish": 9},
+    "stretch_targets": {},
+    "target_mode": "capacity_capped",
+    "note": "默认夜间的任务计划；实际活动应使用自己的 plan 文件或作业 targets",
+}
+PLAN_SECTIONS = {
+    "schema": str, "version": int, "plan_id": str, "waves_per_night": int,
+    "max_actions_per_wave": int, "wave_targets": dict,
+    "stretch_targets": dict, "target_mode": str, "note": str,
+}
 
 # 代码里的缺省是"保守下限 + 结构"，不是第二份策略：文件写了的键一律以文件为准，
 # 没写的键才会落到这里，并且每一个都进报告的 `defaulted`。
 DEFAULT_POLICY = {
-    "window": {"start_hour": 22, "end_hour": 7, "waves_per_night": 9,
+    "window": {"start_hour": 22, "end_hour": 7,
                # 单波预算：一行最早能排到多久之后。缺省 3000 秒与旧的
                # `--budget-sec` 缺省一致；文件里可写大（线上 3600）。
                "budget_sec": 3000},
@@ -59,9 +85,6 @@ DEFAULT_POLICY = {
                     "reply": {"min_gap_sec": 25, "per_hour": 6, "per_night": 60}},
     },
     "interleave": {"priority": ["x", "github", "discord"], "min_gap_sec": 15,
-                   # 默认 wave_targets 合计 54（10+20+15+9）；上限低于这个数时
-                   # 每波都会静默丢掉差额，看起来像缺货。
-                   "max_actions_per_wave": 54,
                    "max_consecutive_per_channel": 2,
                    "rotation_gap_sec": 120},
     "inbox": {"per_actor_cap": 2, "lookback_hours": 36, "auto_collect": False,
@@ -69,8 +92,6 @@ DEFAULT_POLICY = {
     "queue": {"max_age_hours": 12},
     "quota": {"hour_mode": "rolling"},
     "supply": {
-        "wave_targets": {"x/publish": 10, "x/reply": 20,
-                         "github/reply": 15, "discord/publish": 9},
         "prefetch": {"enabled": False, "lookahead_waves": 2,
                      "sources": ["github", "content"], "max_queries": 3,
                      "per_query": 10, "gap_sec": 15, "days": 14},
@@ -257,7 +278,8 @@ def _capacity_per_hour(spec: Dict[str, Any]) -> float:
     return capacity
 
 
-def feasibility(policy: Dict[str, Any], *, window_hours: float = 0.0) -> Dict[str, Any]:
+def feasibility(policy: Dict[str, Any], plan: Optional[Dict[str, Any]] = None,
+                *, window_hours: float = 0.0) -> Dict[str, Any]:
     """计划可行性：按配置产能估算每夜可达动作数，并与供给目标对账。
 
     产能 = min(per_hour, 3600/min_gap_sec) × 窗口小时数，再以 per_night 封顶；
@@ -267,11 +289,12 @@ def feasibility(policy: Dict[str, Any], *, window_hours: float = 0.0) -> Dict[st
     """
     window = policy.get("window") if isinstance(policy, dict) else None
     window = window if isinstance(window, dict) else {}
+    plan = plan or plan_of(policy)
     hours = float(window_hours or 0.0) or _window_hours(window)
-    waves = window.get("waves_per_night")
+    waves = plan.get("waves_per_night")
     if isinstance(waves, bool) or not isinstance(waves, int) or waves <= 0:
         waves = 1
-    targets = (policy.get("supply") or {}).get("wave_targets") or {}
+    targets = plan.get("wave_targets") or {}
     platforms = policy.get("platforms") or {}
     actions: Dict[str, Dict[str, Any]] = {}
     gaps: List[Dict[str, Any]] = []
@@ -310,12 +333,123 @@ def feasibility(policy: Dict[str, Any], *, window_hours: float = 0.0) -> Dict[st
     }
 
 
-def self_check(policy: Dict[str, Any]) -> List[Dict[str, str]]:
+def plan_of(policy: Dict[str, Any]) -> Dict[str, Any]:
+    """任务计划读取：优先 `policy["plan"]`，旧策略字段只作兼容回退。"""
+    plan = policy.get("plan") if isinstance(policy, dict) else None
+    if isinstance(plan, dict) and plan:
+        return plan
+    return {
+        "wave_targets": (policy.get("supply") or {}).get("wave_targets") or {},
+        "max_actions_per_wave": ((policy.get("interleave") or {}).get("max_actions_per_wave")
+                                  or DEFAULT_PLAN["max_actions_per_wave"]),
+        "waves_per_night": ((policy.get("window") or {}).get("waves_per_night")
+                            or DEFAULT_PLAN["waves_per_night"]),
+        "stretch_targets": (policy.get("supply") or {}).get("stretch_targets") or {},
+        "target_mode": (policy.get("supply") or {}).get("target_mode") or "",
+    }
+
+
+def _read_plan_file(data_dir) -> Dict[str, Any]:
+    path = Path(data_dir) / PLAN_RELATIVE
+    out: Dict[str, Any] = {"path": path, "payload": None, "text": "",
+                           "status": POLICY_LOAD_MISSING, "error": ""}
+    if not path.is_file():
+        out["error"] = "plans/engagement-plan.json 不存在，使用默认任务计划"
+        return out
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        out.update(status=POLICY_LOAD_UNREADABLE, error=str(exc))
+        return out
+    out["text"] = text
+    try:
+        payload = json.loads(text)
+    except ValueError as exc:
+        out.update(status=POLICY_LOAD_INVALID, error=str(exc))
+        return out
+    if not isinstance(payload, dict):
+        out.update(status=POLICY_LOAD_INVALID, error="任务计划顶层不是 JSON 对象")
+        return out
+    out.update(status=POLICY_LOAD_OK, payload=payload)
+    return out
+
+
+def _plan_shape_problems(payload: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[str]]:
+    invalid = []
+    for key, expected in PLAN_SECTIONS.items():
+        if key not in payload:
+            continue
+        value = payload[key]
+        ok = isinstance(value, expected) and not (
+            expected is int and isinstance(value, bool))
+        if not ok:
+            invalid.append({"key": key, "expected": expected.__name__,
+                            "got": type(value).__name__})
+    unknown = sorted(str(key) for key in payload if key not in PLAN_SECTIONS)
+    return invalid, unknown
+
+
+def _legacy_task_parameters(payload: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """旧策略文件里的任务参数：迁移时读入计划，并从策略中移除。"""
+    if not isinstance(payload, dict):
+        return {}
+    supply = payload.get("supply") if isinstance(payload.get("supply"), dict) else {}
+    interleave = payload.get("interleave") if isinstance(payload.get("interleave"), dict) else {}
+    window = payload.get("window") if isinstance(payload.get("window"), dict) else {}
+    legacy = {}
+    if "wave_targets" in supply:
+        legacy["wave_targets"] = supply["wave_targets"]
+    if "stretch_targets" in supply:
+        legacy["stretch_targets"] = supply["stretch_targets"]
+    if "target_mode" in supply:
+        legacy["target_mode"] = supply["target_mode"]
+    if "max_actions_per_wave" in interleave:
+        legacy["max_actions_per_wave"] = interleave["max_actions_per_wave"]
+    if "waves_per_night" in window:
+        legacy["waves_per_night"] = window["waves_per_night"]
+    return legacy
+
+
+def load_plan(data_dir, legacy: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    read = _read_plan_file(data_dir)
+    plan = copy.deepcopy(DEFAULT_PLAN)
+    if legacy:
+        _merge(plan, legacy)
+    invalid: List[Dict[str, Any]] = []
+    unknown: List[str] = []
+    if read["payload"] is not None:
+        invalid, unknown = _plan_shape_problems(read["payload"])
+        usable = {key: value for key, value in read["payload"].items()
+                  if key not in {row["key"] for row in invalid}}
+        for key in ("wave_targets", "stretch_targets"):
+            if key in usable:
+                plan[key] = copy.deepcopy(usable.pop(key))
+        _merge(plan, usable)
+    for key in ("waves_per_night", "max_actions_per_wave"):
+        value = plan.get(key)
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            plan[key] = DEFAULT_PLAN[key]
+    report = {
+        "path": str(read["path"]),
+        "status": read["status"],
+        "defaults": read["payload"] is None,
+        "error": read["error"],
+        "version": plan.get("version"),
+        "file_sha256": _sha256_text(read["text"]) if read["text"] else "",
+        "unknown_sections": unknown,
+        "invalid_sections": invalid,
+        "legacy_from_policy": bool(legacy),
+    }
+    return {"plan": plan, "report": report}
+
+
+def self_check(policy: Dict[str, Any],
+               plan: Optional[Dict[str, Any]] = None) -> List[Dict[str, str]]:
     """策略自洽性：配置之间互相矛盾时给出事实，不改值。"""
     facts: List[Dict[str, str]] = []
-    interleave = policy.get("interleave") or {}
-    limit = int(interleave.get("max_actions_per_wave") or 0)
-    targets = (policy.get("supply") or {}).get("wave_targets") or {}
+    plan = plan or plan_of(policy)
+    limit = int(plan.get("max_actions_per_wave") or 0)
+    targets = plan.get("wave_targets") or {}
     total = sum(int(value or 0) for value in targets.values()
                 if isinstance(value, int) and not isinstance(value, bool))
     if limit and total > limit:
@@ -341,13 +475,13 @@ def self_check(policy: Dict[str, Any]) -> List[Dict[str, str]]:
                             "按间隔一小时最多 %d 条"
                             % (channel, action, gap, per_hour, 3600 // gap),
                 })
-    plan = feasibility(policy)
-    for gap in plan["gaps"]:
+    feasibility_report = feasibility(policy, plan)
+    for gap in feasibility_report["gaps"]:
         facts.append({
             "code": "TARGET_UNREACHABLE",
             "fact": "%s 每夜目标 %d 条，但按 per_hour/min_gap 与 %.1f 小时窗口"
                     "最多 %s 条，缺口 %s 条（覆盖率 %s%%）"
-                    % (gap["key"], gap["target"], plan["window_hours"],
+                    % (gap["key"], gap["target"], feasibility_report["window_hours"],
                        gap["capacity"], gap["gap"],
                        round(100.0 * gap["capacity"] / gap["target"], 1)),
         })
@@ -396,7 +530,7 @@ def _shape_problems(payload: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List
 
 
 def load(data_dir) -> Dict[str, Any]:
-    """唯一的策略加载入口：返回 `{"policy": ..., "report": ...}`。"""
+    """唯一的策略/计划加载入口：策略与任务计划分开返回。"""
     read = _read_file(data_dir)
     payload = read["payload"]
     policy = copy.deepcopy(DEFAULT_POLICY)
@@ -412,10 +546,20 @@ def load(data_dir) -> Dict[str, Any]:
         _merge(policy, usable)
     source = "file" if payload is not None else "default"
     apply_floors(policy, source=source, applied=applied)
-    defaulted = [".".join(parts) for parts, _ in _leaves(policy)
+    # 旧策略文件里的任务参数只用于迁移；加载后从 policy 中移除，归入 plan。
+    legacy = _legacy_task_parameters(payload)
+    for key in ("wave_targets", "stretch_targets", "target_mode"):
+        (policy.get("supply") or {}).pop(key, None)
+    (policy.get("interleave") or {}).pop("max_actions_per_wave", None)
+    (policy.get("window") or {}).pop("waves_per_night", None)
+    plan_loaded = load_plan(data_dir, legacy)
+    plan = plan_loaded["plan"]
+    policy["plan"] = plan
+    policy_only = {key: value for key, value in policy.items() if key != "plan"}
+    defaulted = [".".join(parts) for parts, _ in _leaves(policy_only)
                  if payload is None or not _has_leaf(payload, parts)]
     version = payload.get("version") if payload else None
-    facts = self_check(policy)
+    facts = self_check(policy, plan)
     if payload is not None and not (isinstance(version, int)
                                     and not isinstance(version, bool) and version > 0):
         facts.insert(0, {"code": "POLICY_VERSION_MISSING",
@@ -429,6 +573,9 @@ def load(data_dir) -> Dict[str, Any]:
         "version": version,
         "file_sha256": file_sha,
         "effective_sha256": canonical_sha256(policy),
+        "plan_sha256": canonical_sha256(plan),
+        "plan": plan_loaded["report"],
+        "legacy_task_parameters": sorted(legacy),
         "complete": not missing,
         "missing_sections": missing,
         "unknown_sections": unknown,
@@ -436,9 +583,9 @@ def load(data_dir) -> Dict[str, Any]:
         "defaulted": defaulted,
         "floors_applied": applied,
         "self_check": facts,
-        "feasibility": feasibility(policy),
+        "feasibility": feasibility(policy, plan),
     }
-    return {"policy": policy, "report": report}
+    return {"policy": policy, "plan": plan, "report": report}
 
 
 def load_policy(data_dir) -> Dict[str, Any]:
@@ -452,9 +599,9 @@ def report(data_dir) -> Dict[str, Any]:
 
 
 def display(data_dir) -> Dict[str, Any]:
-    """readiness 用的紧凑投影：生效值 + 来源哈希 + 自洽性事实。"""
+    """readiness 用的紧凑投影：策略、任务计划、来源哈希与自洽性事实分开。"""
     loaded = load(data_dir)
-    policy, report_in = loaded["policy"], loaded["report"]
+    policy, report_in, plan = loaded["policy"], loaded["report"], loaded["plan"]
     platforms: Dict[str, Any] = {}
     for channel, actions in (policy.get("platforms") or {}).items():
         if not isinstance(actions, dict):
@@ -464,7 +611,7 @@ def display(data_dir) -> Dict[str, Any]:
             for action, spec in actions.items() if isinstance(spec, dict)}
     window = policy.get("window") or {}
     interleave = policy.get("interleave") or {}
-    targets = (policy.get("supply") or {}).get("wave_targets") or {}
+    targets = plan.get("wave_targets") or {}
     configured = sum(int(value or 0) for value in targets.values()
                      if isinstance(value, int) and not isinstance(value, bool))
     return {
@@ -474,6 +621,21 @@ def display(data_dir) -> Dict[str, Any]:
         "version": report_in["version"],
         "file_sha256": report_in["file_sha256"],
         "effective_sha256": report_in["effective_sha256"],
+        "plan_sha256": report_in["plan_sha256"],
+        "plan": {
+            "path": report_in["plan"]["path"],
+            "status": report_in["plan"]["status"],
+            "defaults": report_in["plan"]["defaults"],
+            "file_sha256": report_in["plan"]["file_sha256"],
+            "legacy_from_policy": report_in["plan"]["legacy_from_policy"],
+            "waves_per_night": plan.get("waves_per_night"),
+            "max_actions_per_wave": plan.get("max_actions_per_wave"),
+            "wave_targets": targets,
+            "configured_total": configured,
+            "stretch_targets": plan.get("stretch_targets") or {},
+            "target_mode": plan.get("target_mode") or "",
+        },
+        "legacy_task_parameters": report_in.get("legacy_task_parameters") or [],
         "defaults": report_in["defaults"],
         "complete": report_in["complete"],
         "missing_sections": report_in["missing_sections"],
@@ -484,20 +646,17 @@ def display(data_dir) -> Dict[str, Any]:
         "feasibility": report_in["feasibility"],
         "effective": {
             "window": {key: window.get(key)
-                       for key in ("start_hour", "end_hour", "windows",
-                                   "waves_per_night", "budget_sec")},
+                       for key in ("start_hour", "end_hour", "windows", "budget_sec")},
             "platforms": platforms,
             "interleave": {key: interleave.get(key)
-                           for key in ("min_gap_sec", "max_actions_per_wave",
-                                       "max_consecutive_per_channel", "rotation_gap_sec")},
-            "supply": {"wave_targets": targets, "configured_total": configured},
+                           for key in ("min_gap_sec", "max_consecutive_per_channel",
+                                       "rotation_gap_sec")},
+            "supply": dict(policy.get("supply") or {}),
             "wave_stops": dict(policy.get("wave_stops") or {}),
             "quota": dict(policy.get("quota") or {}),
         },
-        # 不写时间戳：readiness 报告要按内容哈希去重存档，多一个"现在几点"
-        # 会让同一份评估每次存成新证据，immutable 就去重不掉了。
-        "note": "生效值来自策略文件；未写在该文件里的键逐个列在 defaulted，"
-                "低于事故下限的值会被抬升并记在 floors_applied。",
+        "note": "策略定义风控/平台/额度边界；任务计划定义本次做多少条、多少波。"
+                "任务参数若仍写在旧策略文件里，会记入 legacy_task_parameters 并归入 plan。",
     }
 
 

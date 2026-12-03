@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.9.0 — 2026-12-03
+
+### Added
+
+- **Task plan separated from policy.** `data/plans/engagement-plan.json` owns `wave_targets`, `waves_per_night`, `max_actions_per_wave` and `stretch_targets`; `data/policies/engagement-cycle.json` owns platform cadence, risk thresholds, quotas, authorization, content and stop rules. `policy_source.load` returns `policy` and `plan` separately and migrates legacy task keys out of old policy files.
+- **Policy lint and decision trace.** `mkt cycle policy --lint` reports unknown targets, expired holds, targets above daily/shared caps, strategy-source drift and unreachable targets. `mkt cycle policy --usage` aggregates `state/policy-trace.jsonl` by configured/planned/shortfall action and skip reason.
+- **Execution recheck.** Approved waves re-plan before sending; authorization/content/queue blockers stop the wave as `capacity_recheck_failed`, while pure capacity shortfalls remain visible as `DEGRADED`.
+
+### Fixed
+
+- The shipped plan now uses 5+40+10+0=55 actions per wave and 11 waves; 41/15 remain `stretch_targets` only. The expired Discord hold and the two unreachable nightly targets are removed.
+- Feasibility and readiness include policy-lint errors; a large job with a contradictory policy cannot be signed.
+
+### Verification
+
+- 3173 tests pass; `mkt cycle policy --lint` returns PASS with 0 errors and 0 warnings; the 12-case family history regression passes.
+- No real sends, account access or business growth are claimed by this release.
+
 ## 1.8.0 — 2026-12-03
 
 ### Added

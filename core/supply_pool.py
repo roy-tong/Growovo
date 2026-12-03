@@ -405,9 +405,10 @@ def stats(data_dir, policy: Dict[str, Any], *, nights: int = 3,
     """
     now = now or _now()
     payload = load(data_dir)
-    window = (policy or {}).get("window") or {}
-    waves = int(window.get("waves_per_night") or 9)
-    targets = ((policy or {}).get("supply") or {}).get("wave_targets") or {}
+    from . import policy_source
+    plan = policy_source.plan_of(policy or {})
+    waves = int(plan.get("waves_per_night") or 9)
+    targets = plan.get("wave_targets") or {}
     caps = dict(per_night or {})
     counts: Dict[Tuple[str, str], Dict[str, int]] = {}
     for item in payload["items"].values():

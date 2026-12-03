@@ -33,7 +33,8 @@ def assess(data_dir, policy: Dict[str, Any], *, now=None, waves: int = 3, queue_
     remaining = [dict(row) for row in initial]
     ledger = Ledger(data_dir / "ledger.jsonl")
     simulation = policy
-    targets = (simulation.get("supply") or {}).get("wave_targets") or {}
+    from . import policy_source
+    targets = policy_source.plan_of(simulation).get("wave_targets") or {}
     eligible = {key: [] for key in targets}
     blockers = defaultdict(Counter)
     for wave_index in range(count):

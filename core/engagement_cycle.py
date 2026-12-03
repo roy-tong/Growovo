@@ -37,11 +37,12 @@ from . import supply_pool
 from . import transports
 # 策略单源在 policy_source：`DEFAULT_POLICY` 是代码给的保守缺省与结构，
 # 实际节奏值以 data/policies/engagement-cycle.json 为准，来源逐键可查。
-from .policy_source import (DEFAULT_POLICY, DEFAULT_WAVE_BUDGET_SEC, FLOORS,
+from .policy_source import (DEFAULT_PLAN, DEFAULT_POLICY, DEFAULT_WAVE_BUDGET_SEC, FLOORS,
                             POLICY_LOAD_INVALID, POLICY_LOAD_MISSING,
                             POLICY_LOAD_OK, POLICY_LOAD_UNREADABLE,
                             feasibility as _policy_source_feasibility,
                             load as _policy_source_load,
+                            plan_of as _policy_source_plan,
                             report as _policy_source_report,
                             wave_budget_sec)
 
@@ -689,9 +690,11 @@ def plan(queue: List[Dict[str, Any]], policy: Dict[str, Any], *, ledger: Ledger,
     allowed_dc = {str(x) for x in ((policy.get("channels") or {}).get("discord_allowed_ids") or [])}
     priority = [str(x) for x in ((policy.get("interleave") or {}).get("priority")
                                  or ["x", "github", "discord"])]
-    limit = int(max_actions or (policy.get("interleave") or {}).get("max_actions_per_wave") or 0)
+    plan_config = _policy_source_plan(policy)
+    limit = int(max_actions or plan_config.get("max_actions_per_wave")
+                or (policy.get("interleave") or {}).get("max_actions_per_wave") or 0)
     enforced = quota_enforced(policy)
-    targets = (policy.get("supply") or {}).get("wave_targets") or {}
+    targets = plan_config.get("wave_targets") or {}
     holds = _channel_holds(policy)
     safety = safety_rows(policy, used=used)
 
@@ -1581,7 +1584,7 @@ def _run(data_dir, *, go: bool = False, queue_path=None, max_actions: int = 0,
     policy_load = policy_load_report(data_dir)
     policy = scheduled_scope.effective_policy(data_dir)
     if scheduled_scope.targets():
-        policy.setdefault("supply", {})["wave_targets"] = scheduled_scope.targets()
+        policy.setdefault("plan", {})["wave_targets"] = scheduled_scope.targets()
     account_map = {name: scheduled_scope.account(name) for name in (policy.get("platforms") or {})
                    if scheduled_scope.account(name)}
     # 0/未给时按策略 window.budget_sec；签名作业显式传自己的预算。
@@ -1759,12 +1762,38 @@ def _run(data_dir, *, go: bool = False, queue_path=None, max_actions: int = 0,
                     throttle=Throttle(data_dir / "state"), data_dir=data_dir, accounts=account_map,
         runtime_gates=bool(scheduled_scope.targets()), policy_load=policy_load)
     prepared["skipped"].extend(platform_skipped)
+    approved_targets = scheduled_scope.targets()
+    execution_recheck = None
+    if approved_targets:
+        from .cycle_feasibility import recheck_execution
+        execution_recheck = recheck_execution(prepared, approved_targets,
+                                              max_actions=max_actions)
+        if go and execution_recheck["status"] == "BLOCKED":
+            return {"ok": False, "reason": "capacity_recheck_failed",
+                    "night": night, "wave": wave, "campaign": campaign,
+                    "planned": len(prepared["scheduled"]),
+                    "recheck": execution_recheck,
+                    "next": ("本波在发送前复核失败：授权、内容或队列状态与审批时不一致。"
+                             "先补齐阻断项再重跑，不发送半波。")}
+    policy_trace = {
+        "policy_sha256": str(policy_load.get("effective_sha256") or ""),
+        "approved_targets": approved_targets,
+        "planned": execution_recheck.get("planned") if execution_recheck else {},
+        "shortfalls": execution_recheck.get("shortfalls") if execution_recheck else {},
+        "blocking_reasons": execution_recheck.get("blocking_reasons") if execution_recheck else {},
+        "skipped_reasons": execution_recheck.get("skipped") if execution_recheck else {},
+        "max_actions": max_actions,
+    }
+    from . import policy_lint
+    policy_lint.append_trace(data_dir, policy_trace, night=night, wave=wave)
     summary: Dict[str, Any] = {
         "ok": True, "wave": wave, "campaign": campaign, "night": night,
         "run_context": context.correlation(),
         "dry": not go, "scheduled_job_id": scheduled_scope.job_id(), "bridge_session": used_session,
         "planned": len(prepared["scheduled"]),
         "skipped": prepared["skipped"], "results": [], "stopped": {},
+        "execution_recheck": execution_recheck,
+        "policy_trace": policy_trace,
         "deferred": [], "deferred_channels": [],
         "pruned_stale": 0, "gone": 0,
         "stale": [{"channel": row["channel"], "action": row["action"],

@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List
 
-from . import policy_source, scheduled_scope
+from . import policy_lint, policy_source, scheduled_scope
 from .cycle_scheduler import _load_config
 from .engagement_cycle import load_queue, night_start
 
@@ -101,9 +101,24 @@ def evaluate(data_dir, config) -> Dict[str, Any]:
         blockers = (row.get("capacity") or {}).get("blockers") or {}
         shortfalls = {reason: count for reason, count in blockers.items()
                       if reason in capacity_reasons and count}
-        queue_jobs.append({"job_id": job_id, "queued": row.get("queued", 0),
-                           "scheduled": len(row.get("scheduled") or []),
+        skipped = row.get("skipped") or []
+        skip_counts = {}
+        for item in skipped:
+            reason = str(item.get("reason") or "")
+            skip_counts[reason] = skip_counts.get(reason, 0) + 1
+        non_capacity = {reason: count for reason, count in skip_counts.items()
+                        if reason and reason not in capacity_reasons
+                        and reason not in ("reserved_by_earlier_job", "wave_target_met",
+                                           "already_done", "duplicate_in_queue",
+                                           "actor_cap", "wave_cap")}
+        scheduled = len(row.get("scheduled") or [])
+        queued = int(row.get("queued") or 0)
+        executable = scheduled > 0 if queued else True
+        queue_jobs.append({"job_id": job_id, "queued": queued,
+                           "scheduled": scheduled,
                            "shortfalls": shortfalls,
+                           "non_capacity_skips": non_capacity,
+                           "executable": executable,
                            "feasible": not shortfalls and not errors})
         try:
             ovo = job.get("ovo") or {}
@@ -143,12 +158,15 @@ def evaluate(data_dir, config) -> Dict[str, Any]:
                 business_gaps.append({"job_id": "", "key": key, "target": target,
                                       "gap": gap, "source": "policy_assumption",
                                       "window": window_id, "policy_sha256": policy_sha256})
+    lint = policy_lint.lint(data)
     determinate = not errors
     queue_feasible = determinate and all(row["feasible"] for row in queue_jobs)
+    execution_feasible = determinate and all(row["executable"] for row in queue_jobs)
+    overall_feasible = queue_feasible and execution_feasible
     receipt = {
         "schema": SCHEMA,
-        "status": "INDETERMINATE" if not determinate else ("FEASIBLE" if queue_feasible else "INFEASIBLE"),
-        "feasible": queue_feasible,
+        "status": "INDETERMINATE" if not determinate else ("FEASIBLE" if overall_feasible else "INFEASIBLE"),
+        "feasible": overall_feasible,
         "determinate": determinate,
         "config": str(Path(config).resolve()),
         "config_sha256": _sha(config),
@@ -156,6 +174,7 @@ def evaluate(data_dir, config) -> Dict[str, Any]:
         "actions": size["actions"],
         "large": size["large"],
         "queue_errors": errors,
+        "policy_lint": lint,
         "jobs": jobs,
         "projection_sha256": (preview or {}).get("projection_sha256"),
         "layers": {
@@ -165,6 +184,15 @@ def evaluate(data_dir, config) -> Dict[str, Any]:
                       ("FEASIBLE" if queue_feasible else "INFEASIBLE"),
                       "feasible": queue_feasible, "queued": sum(row["queued"] for row in queue_jobs),
                       "scheduled": scheduled_total, "jobs": queue_jobs},
+            "execution": {
+                "status": "INDETERMINATE" if not determinate else
+                          ("FEASIBLE" if execution_feasible else "INFEASIBLE"),
+                "feasible": execution_feasible,
+                "jobs": [{"job_id": row["job_id"], "executable": row["executable"],
+                          "non_capacity_skips": row["non_capacity_skips"]}
+                         for row in queue_jobs],
+                "rule": "所有队列行都被非容量原因跳过时，计划不能当作可执行",
+            },
             "business": {"status": "ASSUMPTION_BOUND", "feasible": not business_gaps,
                          "configured_target": sum(sum(group["targets"].values())
                                                   for group in business_windows.values()),
@@ -192,6 +220,10 @@ def require_feasible(data_dir, config) -> Dict[str, Any]:
         return {"schema": SCHEMA, "status": "NOT_REQUIRED",
                 "large": False, **size}
     receipt, _ = evaluate(data_dir, config)
+    lint = receipt.get("policy_lint") or {}
+    if lint.get("errors"):
+        raise FeasibilityError("INFEASIBLE: policy lint 有 %d 个冲突" % len(lint["errors"]),
+                               receipt)
     if not receipt["feasible"]:
         if receipt.get("status") == "INDETERMINATE":
             raise FeasibilityError("INDETERMINATE: 队列、额度或目标输入不可判定", receipt)
@@ -199,3 +231,50 @@ def require_feasible(data_dir, config) -> Dict[str, Any]:
                    for job in receipt["layers"]["queue"]["jobs"])
         raise FeasibilityError("INFEASIBLE: %d 条实际队列容量缺口" % gaps, receipt)
     return receipt
+
+
+EXECUTION_BLOCKING_REASONS = {
+    "account_authorization_required", "approval_required", "channel_not_allowed",
+    "safety_cap_missing", "text_empty", "target_required", "queue_text_missing",
+    "business_baseline_missing", "manual_resume_required", "unsupported",
+}
+
+
+def recheck_execution(prepared: Dict[str, Any], approved_targets: Dict[str, int],
+                      *, max_actions: int = 0) -> Dict[str, Any]:
+    """Replan-time capacity check before a wave sends anything.
+
+    Approval does not reserve quota. The fresh plan can therefore differ from
+    the approved targets when another job consumed quota, authorization
+    expired, or content went missing. Hard blockers stop the wave; pure
+    capacity shortfalls stay visible as DEGRADED.
+    """
+    from collections import Counter
+    planned = Counter(str(row.get("channel") or "") + "/" + str(row.get("action") or "")
+                      for row in prepared.get("scheduled") or [])
+    targets = {str(key): int(value) for key, value in (approved_targets or {}).items()}
+    shortfalls = {key: value - planned.get(key, 0) for key, value in targets.items()
+                  if planned.get(key, 0) < value}
+    skip_counts = Counter(str(row.get("reason") or "") for row in prepared.get("skipped") or [])
+    blocking = {reason: count for reason, count in skip_counts.items()
+                if reason in EXECUTION_BLOCKING_REASONS}
+    if not targets:
+        status = "NOT_REQUIRED"
+    elif blocking:
+        status = "BLOCKED"
+    elif shortfalls and int(max_actions or 0) <= 0:
+        status = "DEGRADED"
+    else:
+        status = "PASS"
+    return {
+        "schema": "growovo.execution-recheck/1",
+        "status": status,
+        "approved_targets": targets,
+        "planned": dict(planned),
+        "shortfalls": shortfalls,
+        "blocking_reasons": blocking,
+        "skipped": dict(skip_counts),
+        "max_actions": int(max_actions or 0),
+        "boundary": ("执行前按当前额度、授权与队列重算；不预留额度，"
+                     "不替代执行回执或业务结果"),
+    }
