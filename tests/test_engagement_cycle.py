@@ -467,8 +467,8 @@ class PlanTest(unittest.TestCase):
 
     def test_default_policy_targets_fit_its_own_wave_cap(self):
         """默认策略自己的目标不能超过自己的上限，否则每波静默丢条目。"""
-        targets = cycle.DEFAULT_POLICY["supply"]["wave_targets"]
-        limit = cycle.DEFAULT_POLICY["interleave"]["max_actions_per_wave"]
+        targets = cycle.DEFAULT_PLAN["wave_targets"]
+        limit = cycle.DEFAULT_PLAN["max_actions_per_wave"]
         self.assertLessEqual(sum(int(v or 0) for v in targets.values()), int(limit))
 
     def test_night_target_is_reduced_to_platform_daily_cap(self):
@@ -544,7 +544,8 @@ class PlanTest(unittest.TestCase):
         policy = json.loads(json.dumps(cycle.DEFAULT_POLICY))
         policy["platforms"]["x"]["reply"]["per_hour"] = 999
         policy["platforms"]["x"]["reply"]["per_night"] = 999
-        policy["supply"]["wave_targets"]["x/reply"] = 999
+        policy["plan"] = {"wave_targets": {"x/reply": 999},
+                          "max_actions_per_wave": 54, "waves_per_night": 9}
         got = self.plan(rows, policy=policy, throttle=th)
 
         self.assertEqual(len(got["scheduled"]), 20)

@@ -54,7 +54,7 @@ class PolicySourceTest(unittest.TestCase):
         self.assertNotIn("platforms.x.publish.per_hour", report["defaulted"])
         # 文件没写的键必须点名，不能假装它们也是配置值。
         self.assertIn("window.start_hour", report["defaulted"])
-        self.assertIn("supply.wave_targets.x/publish", report["defaulted"])
+        self.assertTrue(report["plan"]["defaults"])
         self.assertFalse(report["defaults"])
         self.assertEqual("ok", report["status"])
 
@@ -66,6 +66,29 @@ class PolicySourceTest(unittest.TestCase):
         self.assertEqual("", loaded["report"]["file_sha256"])
         self.assertEqual(cycle.DEFAULT_POLICY["interleave"]["priority"],
                          loaded["policy"]["interleave"]["priority"])
+
+    def test_task_parameters_belong_to_the_plan_not_the_policy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = self._data(tmp, {"version": 1,
+                                    "supply": {"wave_targets": {"x/publish": 99}},
+                                    "interleave": {"max_actions_per_wave": 99},
+                                    "window": {"waves_per_night": 99}})
+            (data / "plans").mkdir(exist_ok=True)
+            (data / "plans" / "engagement-plan.json").write_text(json.dumps({
+                "schema": "growovo.engagement-plan/1", "version": 1,
+                "plan_id": "fixture", "waves_per_night": 2,
+                "max_actions_per_wave": 3,
+                "wave_targets": {"x/publish": 1},
+            }), encoding="utf-8")
+            loaded = policy_source.load(data)
+        self.assertEqual({"x/publish": 1}, loaded["plan"]["wave_targets"])
+        self.assertEqual(2, loaded["plan"]["waves_per_night"])
+        self.assertEqual(3, loaded["plan"]["max_actions_per_wave"])
+        self.assertNotIn("wave_targets", loaded["policy"]["supply"])
+        self.assertNotIn("max_actions_per_wave", loaded["policy"]["interleave"])
+        self.assertNotIn("waves_per_night", loaded["policy"]["window"])
+        self.assertEqual("ok", loaded["report"]["plan"]["status"])
+        self.assertTrue(loaded["report"]["plan"]["legacy_from_policy"])
 
     def test_a_broken_file_falls_back_and_says_so(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -83,7 +106,8 @@ class PolicySourceTest(unittest.TestCase):
         self.assertEqual([{"key": "platforms", "expected": "dict", "got": "list"}],
                          report["invalid_sections"])
         self.assertEqual(cycle.DEFAULT_POLICY["platforms"], loaded["policy"]["platforms"])
-        self.assertEqual(40, loaded["policy"]["interleave"]["max_actions_per_wave"])
+        self.assertEqual(40, loaded["plan"]["max_actions_per_wave"])
+        self.assertNotIn("max_actions_per_wave", loaded["policy"]["interleave"])
 
     def test_a_file_without_the_core_sections_is_incomplete_not_ok(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -3436,6 +3436,15 @@ def cmd_cycle(args):
     if args.action == "policy":
         # 只读：这一波按哪份文件、哪些键还是代码缺省、哪里自相矛盾。
         from core import policy_source
+        if getattr(args, "lint", False):
+            from core import policy_lint
+            got = policy_lint.lint(DATA)
+            _emit(got)
+            return 0 if got.get("status") in ("PASS", "PASS_WITH_WARNINGS") else 2
+        if getattr(args, "usage", False):
+            from core import policy_lint
+            _emit(policy_lint.usage(DATA))
+            return 0
         got = policy_source.display(DATA)
         _emit(got)
         return 0 if got.get("status") in ("ok", "missing") else 2
@@ -6598,7 +6607,9 @@ def build_parser():
     sp = sub.add_parser("cycle", help="夜间互动循环：通知优先 → 实时选路 → 额度/间隔 → 回读记账")
     cysub = sp.add_subparsers(dest="action", required=True)
     cysub.add_parser("smoke", help="离线自检窗口、间隔与空队列计划")
-    cysub.add_parser("policy", help="生效策略、来源哈希、缺省键与自洽性问题（只读）")
+    a = cysub.add_parser("policy", help="生效策略、来源哈希、缺省键与自洽性问题（只读）")
+    a.add_argument("--lint", action="store_true", help="运行策略 lint：目标、额度、过期规则与重复源")
+    a.add_argument("--usage", action="store_true", help="汇总波次决策轨迹：目标、实际排程、缺口与跳过原因")
     a = cysub.add_parser("feasibility", help="大型定时任务签署前的计划可行性检查（只读，写回执）")
     a.add_argument("--file", required=True, help="作业配置 JSON")
     a = cysub.add_parser("quota", help="今夜与近一小时已用额度")

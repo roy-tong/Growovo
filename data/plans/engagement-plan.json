@@ -1,0 +1,19 @@
+{
+  "schema": "growovo.engagement-plan/1",
+  "version": 1,
+  "plan_id": "nightly-ovo-20261203",
+  "waves_per_night": 11,
+  "max_actions_per_wave": 55,
+  "wave_targets": {
+    "x/publish": 5,
+    "x/reply": 40,
+    "github/reply": 10,
+    "discord/publish": 0
+  },
+  "stretch_targets": {
+    "x/reply": 41,
+    "github/reply": 15
+  },
+  "target_mode": "capacity_capped",
+  "note": "本次夜间任务计划：5+40+10+0=55 条/波，11 波；41/15 只是 stretch，不作为可行目标。策略文件只定义平台风控、额度、间隔与内容边界。"
+}

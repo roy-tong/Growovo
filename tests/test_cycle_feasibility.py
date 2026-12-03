@@ -373,6 +373,57 @@ class CycleFeasibilityTest(unittest.TestCase):
         got = cycle_feasibility.require_feasible(self.data, self.config)
         self.assertEqual("NOT_REQUIRED", got["status"])
 
+    def test_all_rows_skipped_for_non_capacity_reason_is_infeasible(self):
+        projection = []
+        for index in range(5):
+            projection.append({
+                "job_id": "w%d" % index, "queued": 1, "scheduled": [],
+                "skipped": [{"channel": "x", "action": "reply",
+                             "reason": "account_authorization_required"}],
+                "capacity": {"blockers": {}, "eligible": {}},
+            })
+        with mock.patch.object(scheduled_scope, "approve",
+                               return_value={"projection": projection,
+                                             "projection_sha256": "fixture"}):
+            receipt, _ = cycle_feasibility.evaluate(self.data, self.config)
+        self.assertEqual("INFEASIBLE", receipt["status"])
+        self.assertFalse(receipt["layers"]["execution"]["feasible"])
+        self.assertTrue(all(not row["executable"]
+                            for row in receipt["layers"]["queue"]["jobs"]))
+        self.assertTrue(any("account_authorization_required" in row["non_capacity_skips"]
+                            for row in receipt["layers"]["queue"]["jobs"]))
+
+    def test_execution_recheck_is_idempotent(self):
+        prepared = {"scheduled": [{"channel": "x", "action": "reply"}],
+                    "skipped": [{"channel": "x", "action": "reply",
+                                 "reason": "hour_quota_exhausted"}]}
+        first = cycle_feasibility.recheck_execution(prepared, {"x/reply": 2})
+        second = cycle_feasibility.recheck_execution(prepared, {"x/reply": 2})
+        self.assertEqual(first, second)
+        self.assertEqual("DEGRADED", first["status"])
+
+    def test_execution_recheck_separates_capacity_from_authorization(self):
+        targets = {"x/reply": 2}
+        capacity_only = {
+            "scheduled": [{"channel": "x", "action": "reply"}],
+            "skipped": [{"channel": "x", "action": "reply",
+                         "reason": "hour_quota_exhausted"}],
+        }
+        degraded = cycle_feasibility.recheck_execution(capacity_only, targets)
+        self.assertEqual("DEGRADED", degraded["status"])
+        self.assertEqual({"x/reply": 1}, degraded["shortfalls"])
+        blocked = cycle_feasibility.recheck_execution({
+            "scheduled": [],
+            "skipped": [{"channel": "x", "action": "reply",
+                         "reason": "account_authorization_required"}],
+        }, targets)
+        self.assertEqual("BLOCKED", blocked["status"])
+        self.assertIn("account_authorization_required", blocked["blocking_reasons"])
+        partial = cycle_feasibility.recheck_execution(capacity_only, targets, max_actions=1)
+        self.assertEqual("PASS", partial["status"])
+        self.assertEqual("NOT_REQUIRED",
+                         cycle_feasibility.recheck_execution(capacity_only, {})["status"])
+
 
 if __name__ == "__main__":
     unittest.main()
