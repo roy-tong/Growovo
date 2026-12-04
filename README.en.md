@@ -17,15 +17,14 @@ Growovo is an AI-native revenue growth and B2B sales development service for sof
 
 **Follow the build:** [X @elliwoodtong](https://x.com/elliwoodtong) · [Join the OVO Lab Discord](https://discord.gg/UqrM8MCXb)
 
+<!--OVO:growovo-stable-->
 ```bash
-# Stable
-<!--OVO:growovo-stable-->pipx install growovo==1.9.0
-mkt demo<!--/OVO:growovo-stable-->
-# Preview
-<!--OVO:growovo-preview-->pipx install growovo==1.9.0
-mkt demo<!--/OVO:growovo-preview-->
-# Zero network and accounts: authorization, offline receipts, three refusals and a result card; writes ./data/demo
+pipx install growovo==1.9.0
+mkt demo
 ```
+<!--/OVO:growovo-stable-->
+
+*Zero network and accounts: runs authorization, offline receipts, three refusals and a result card locally (writes `./data/demo`).*
 
 ## Why we exist
 
