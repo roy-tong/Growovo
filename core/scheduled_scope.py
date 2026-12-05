@@ -222,7 +222,11 @@ def approve(data, config, *, by="", preview=False):
         names = job.get("accounts", {})
         if not isinstance(names, dict):
             raise ScopeError("accounts must map each channel to its account handle")
-        accounts = {k: _handle(v) for k, v in names.items()}
+        try:
+            accounts = {k: Throttle(data / "state", account=v).canonical_handle(k)
+                        for k, v in names.items()}
+        except ThrottleError as exc:
+            raise ScopeError("INDETERMINATE: %s" % exc) from exc
         plan_fp = None
         plan_spec = None
         if job.get("plan_id"):
@@ -540,6 +544,11 @@ def job_id():
 def approved_source_sha256():
     scope = _active.get() or {}
     return str(scope.get("source_sha256") or "")
+
+
+def business_targets():
+    job = (_active.get() or {}).get("job_specification") or {}
+    return (job.get("ovo") or {}).get("business_targets") or job.get("business_targets")
 
 
 def targets():

@@ -54,9 +54,11 @@ def _action_results(result, job=None):
                                     if entry["target"] else None)
         entry["gap"] = max(0, entry["target"] - entry["committed"])
     ovo = job.get("ovo") if isinstance(job, dict) and isinstance(job.get("ovo"), dict) else {}
-    bound_targets = "approved_targets" in result or "business_targets" in ovo or "targets" in (job or {})
+    bound_targets = "approved_targets" in result or "business_targets" in ovo or "business_targets" in (job or {}) or "targets" in (job or {})
     if "business_targets" in ovo:
         targets = ovo.get("business_targets") or {}
+    elif "business_targets" in (job or {}):
+        targets = job["business_targets"]
     elif "approved_targets" in result:
         targets = result.get("approved_targets") or {}
     else:

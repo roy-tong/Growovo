@@ -61,9 +61,9 @@ START_STEPS: Tuple[Tuple[str, str], ...] = (
 STEP_STATES = ("ok", "needs_input", "needs_review", "blocked", "pending_human")
 
 #: `ovo.task-result/1` 的六个业务态。正本是
-#: ovo-acceptance/contracts/task-result.schema.json 的 `properties.status.enum`。
+#: ovo-lab/contracts/task-result.schema.json 的 `properties.status.enum`。
 #: Growovo 可以单独安装，运行时读不到那个兄弟目录，所以这里声明同一份取值，
-#: 由 ovo-acceptance/tests/test_schema_registry_coverage.py 静态比对。
+#: 由 ovo-lab/tests/test_schema_registry_coverage.py 静态比对。
 #: 以前这六个值只出现在 `task_result_block` 的 if/elif 链和三张内联文案表里，
 #: 没有一处声明合法取值，也没有任何断言保证三处对齐。
 TASK_RESULT_STATUSES = (
@@ -1410,7 +1410,7 @@ def _data_coverage(data_dir, data: Dict[str, Any]) -> Dict[str, Any]:
 
 
 
-#: C-01-Lite 状态词表（冻结，见 ai输出/ovo-C01-Lite-最小委托契约-v1-20261115.md）。
+#: C-01-Lite 状态词表（冻结，见 01-族级文档/研发交付/ovo-C01-Lite-最小委托契约-v1-20261115.md）。
 _DELEGATION_STATE = {
     "draft": "NEEDS_INPUT",
     "ready_to_arm": "READY",

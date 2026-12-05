@@ -33,6 +33,28 @@ MCP 已提供只读的 `mkt_grow`（platforms/briefs/status/daily/report/stage�
 每日结果由 tick 自动生成并投递；用户据结果决定 `continue` 或 `optimize`，优化只改执行
 参数且带回滚。内容质量由 agent 自闭环（voice/tactic/编辑审稿 + 队列门禁），不承诺爆款。
 
+## 跨平台回复增长：先检查选帖、正文和主页
+
+用户要通过回帖吸引主页访问和关注时，先用 `reply-growth`，不要直接生成批量发送队列。策略覆盖 X、GitHub、小红书、LinkedIn、Reddit、知乎、Hacker News、Discord 和 YouTube；每个平台分别登记官方来源、选帖策略、回复结构、主页条件、指标和停止条件。
+
+```bash
+python3 mkt.py reply-growth platforms
+python3 mkt.py reply-growth show x
+python3 mkt.py reply-growth target --file target.json --json
+python3 mkt.py reply-growth draft --file draft.json --json
+python3 mkt.py reply-growth profile --file profile.json --json
+python3 mkt.py reply-growth review --file examples/reply-growth-review.json --json
+python3 mkt.py reply-growth measure --file metrics.json --json
+```
+
+- 目标缺主题、受众、上下文或社区规则观察时为 `NEEDS_REVIEW`，明确不匹配为 `REJECTED`。
+- 草稿必须引用原文中的具体片段并声明贡献类型；空话、重复、求关注和无证据主张不能进入候选。
+- `READY_FOR_HUMAN_REVIEW` 不等于语义通过或平台许可，`send_authorized=false`；真实写另走既有授权、配额和回读。
+- X、小红书、知乎和 HN 是人工执行边界；HN 正文必须人写且未经 AI 编辑。GitHub 技术链接需要完整相关性说明。
+- 曝光、主页访问、关注、合格对话和首次价值分别读数，零分母为 `null`，不把同期变化当因果。
+
+操作手册：`docs/playbooks/战术/跨平台回帖关注策略-20261204.md`。
+
 ## 持续运营、生命周期与 Agent Adoption
 
 ```bash
@@ -352,3 +374,5 @@ mkt campaign report <campaign>                     # 一页纸：计划/执行/�
 ## 内容写作与整篇审稿
 
 内容运营任务使用 `mkt content brief/audit/review`。先阅读 `docs/playbooks/战术/reader-first-editorial.md`：写作目标是读者能理解并做判断，博客也不能写成内部实验日志。`audit` 的结构通过不代表整篇合格；用 `review` 输出的十项清单逐篇审查并填写原文引用。修改正文后必须重做版本绑定审稿，发布状态继续以实际回执为准。
+
+用户给出灵活时间窗或要求随供给插入任务时，默认从 `examples/adaptive-window.json` 和 `cycle jobs-serve --planner-adapter` 进入。用任务的最早/最晚时间、合格供给和前一项的实收回执决定下一项。先用 `--dry-run` 查看当前候选。九平台选帖、草稿、主页与效果观察详见策略图谱的窗口用法。只有用户指定固定时刻时才预排定点波次。

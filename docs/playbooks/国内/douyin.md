@@ -59,5 +59,18 @@
 
 ---
 
+## 12. 官方 CLI 通道（2026-12 起）
+
+抖音开放平台发布了官方 `douyin-open-cli`（+ Agent Skill），Growovo 已把它接成 `douyin` 渠道，通道名 `douyin-cli`：
+
+- **登录**：`mkt douyin auth --begin` 生成二维码，本人用抖音扫码；登录态 1 天有效，过期重新扫。仓库不读、不存 token。
+- **投稿**：`mkt douyin publish --target <本地视频|video_id:媒体ID> --text '<标题>'`；默认 live，`--dry-run` 只做本地预览。标题上限 1000 字符（官方）。
+- **评论**：`mkt douyin reply --target <视频ID|视频链接> --text '<正文>'`；带 `--comment-id` 回复某条评论，不带则在作品下创建一级评论。
+- **只读**：`mkt douyin videos`、`mkt douyin comments --video-id`、`mkt douyin search --query`、`mkt douyin auth`。
+- **纪律**：写原语仍是 UNVERIFIED（首跑要 `--allow-unverified` 人工在场）；提交成功只代表平台受理，不代表审核通过或公开可见，发布后用 `videos`/`comments` 回读；超时或结果未知先回读，不自动重试。
+- **仍然有效的人工边界**：商业合作走巨量星图报备；AIGC 标识、站外导流、搬运混剪按 §3/§5 执行；工具类产品默认仍不建议把抖音当获客主渠道（§10）。
+
+---
+
 ## 附：六问对照
 分发与指标（§2）｜星图/巨量报备（§3）｜AI 标识（§3，国家规定）｜知识/工具类效果差异（§2+§10，B站深潜 vs 抖音钩子，36氪源）｜一条视频成本（§10）｜值不值得（§10 判断：默认不值得）。

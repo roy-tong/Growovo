@@ -31,7 +31,7 @@ python3 mkt.py cycle postmortem --night 2026-11-22 \
 
 - `--night`：夜间起始日；不填取最新有波次的一夜。
 - `--scheduled-only`：只复盘定时波次，补发/辅助波次单独计数（与 `cycle report` 同口径）。
-- `--case-id`：关联 `ai输出/ovo-真实任务资产库/registry/cases.jsonl` 的案例 id。
+- `--case-id`：关联 `01-族级文档/ovo-真实任务资产库/registry/cases.jsonl` 的案例 id。
 - `--by`：具名复盘人。没有署名的复盘不能进案例库。
 - `--out`：自定义路径；默认 `data/state/postmortem/<night>.json`。
 - `--force`：覆盖已有复盘。默认**拒绝覆盖**，避免把当晚结论改写成「事后看起来更好」的版本。
@@ -100,5 +100,5 @@ python3 mkt.py cycle report --night <night>            # 当波汇总
 python3 mkt.py cycle postmortem --night <night> --case-id <slug> --by <人>   # 复盘
 ```
 
-然后把 `postmortem` 的五段回填到真实任务资产库，并在 `ai输出/ovo-真实任务资产库/README.md`
+然后把 `postmortem` 的五段回填到真实任务资产库，并在 `01-族级文档/ovo-真实任务资产库/README.md`
 的对应章节说明这次任务解决了什么、留下了什么未决项。

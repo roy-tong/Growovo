@@ -348,6 +348,16 @@ def policy_row(platform: str) -> Dict[str, Any]:
             "next": "可选择官方 Bot 或授权浏览器路径，保留频道范围、配额和回执",
             "source": "docs/platform-automation-matrix.md",
         },
+        "douyin": {
+            "autonomous_write": True,
+            "preferred_route": "official_api",
+            "code": None,
+            "reason": "抖音开放平台官方 CLI（douyin-open-cli，扫码授权）是官方通道；"
+                      "投稿与评论按账号授权、配额和回执执行",
+            "next": "保持登录态有效（1 天）、逐条回执与 AIGC 标识；"
+                    "商业合作走巨量星图报备，写原语首跑仍需人工校准",
+            "source": "docs/playbooks/国内/douyin.md#§3 官方规矩",
+        },
     }
     row = dict(rows.get(platform) or {
         "autonomous_write": False,

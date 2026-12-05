@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.10.0 — 2026-12-05
+
+### Added
+
+- **Douyin official CLI channel.** `channels/douyin.py` wraps `douyin-open-cli` (Douyin Open Platform, QR authorization, one-day login state) as channel `douyin` with transport `douyin-cli`: `video publish`, `comment create` / `comment reply` writes and `auth status` / `video list` / `comment list` / `search` reads. `mkt douyin` exposes auth, videos, comments, search, publish and reply; MCP `mkt_search` / `mkt_action` accept `douyin`.
+- Writes join the shared gateway (pause, DNC, approval, `allow_unverified`, lease, daily quota, ledger). `--dry-run` previews locally, `--yes` performs the real write, and a timeout or `WRITE_OUTCOME_UNKNOWN` records `indeterminate` without automatic retry.
+- Account quota (`douyin-default`), cadence, content gates, platform compliance and the automation matrix include Douyin; `platform_caps` classifies it GATED until the first real calibration run.
+- **Cross-platform reply growth.** `mkt reply-growth` provides nine source-bound platform cards, 36 target-selection strategies and 54 reply patterns, with target/draft/profile review and separated funnel measurements. It returns human-review candidates only and adds no sender or authorization bypass.
+- **Adaptive execution windows.** `mkt cycle jobs-serve --file adaptive-window.json` lets a named host planner choose one currently signed job, one local reply review or a bounded wait. Fresh context, strategy scope, approvals, quotas, deduplication and receipts are rechecked before execution.
+
+### Changed
+
+- **Discord owner-attested window renewed by the owner, 2026-12-05.** `data/policies/owner-attested-discord.json` expired at 2026-12-04T07:00 and blocked Discord writes with `authorization_window_closed` until renewed. The owner extended `window_end` to 2026-12-11T23:59 (matching the X and GitHub attestations) and added `discord:reply` to `scopes` alongside `discord:publish`. The file now records each extension in `renewals` (time, previous window end, scopes added) and keeps `window_start` at 2026-11-20 so the closed gap is not retroactively covered. `notes` now names the three product channels `discord_allowed_ids` actually permits instead of listing six, and states that Discord reply is still not live-verified and must start with a single canary. `docs/platform-automation-matrix.md` carries the same qualification.
+
+### Fixed
+
+- Restored 15 tests hidden by duplicate test-class definitions and removed duplicate inherited content-gate cases; the family suite-integrity guard now compares defined and collected tests.
+- Product case/content/proof discovery accepts both `ovo-lab/` and legacy `ovo-acceptance/` checkouts. Shared policy/content/deck checks use the canonical `PASS_WITH_GAP` verdict.
+- Scheduled wave reporting recognizes legacy nested wave files, preserves job-level business targets and stops at the real time budget instead of sleeping past it.
+
+### Verification
+
+- 17 focused tests plus the affected platform/transport/queue/MCP suites pass. No real Douyin post is claimed; the live write primitive remains UNVERIFIED until a named human runs it.
+- `mkt cycle policy --lint` is `PASS` with zero warnings after the renewal (it was `PASS_WITH_GAP` with one `EXPIRED_OWNER_ATTESTATION` warning before); `require_owner_attested_browser_write` admits both `discord:publish` and `discord:reply` with `platform_permission=False`; `owner_attested_active` returns False once the clock passes 2026-12-11T23:59. `tests/test_policy_lint.py` + `tests/test_engagement_cycle.py`: 109 pass; full suite 3,217 pass in 270s.
+
 ## 1.9.0 — 2026-12-03
 
 ### Added

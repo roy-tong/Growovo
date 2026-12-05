@@ -66,6 +66,12 @@ def check_target(channel, target, action=""):
         if not (t.startswith("item:") or t.startswith("hn:submit:")
                 or t.startswith("https://news.ycombinator.com")):
             raise GateError(f"HN 目标应为 item:N、hn:submit:… 或 news.ycombinator.com URL: {t}")
+    elif channel == "douyin":
+        # reply 的目标是视频：ID、video: 前缀或抖音视频链接；publish 的视频源
+        # 由适配器校验（本地文件或 video_id:<加密媒体ID>）。
+        if not (t.isdigit() or t.startswith("video:") or t.startswith("video_id:")
+                or ("douyin.com/video/" in t)):
+            raise GateError(f"抖音目标应为视频 ID 或抖音视频链接: {t}")
     return t
 
 

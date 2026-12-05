@@ -124,5 +124,10 @@ class PolicyLifecycleTests(unittest.TestCase):
         self.assertGreater(payload["window"]["busiest_night_share"], 0.5)
 
 
+    def test_scheduled_account_mismatch_is_classified_as_identity_policy(self):
+        self.assertEqual({"stage": "identity", "category": "policy"},
+                         policy_lifecycle._classify("scheduled_account_mismatch"))
+
+
 if __name__ == "__main__":
     unittest.main()

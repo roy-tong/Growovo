@@ -1,0 +1,35 @@
+{
+  "target": {
+    "platform": "x",
+    "url": "https://example.invalid/post/1",
+    "topic_fit": true,
+    "audience_overlap": true,
+    "can_add_value": true,
+    "source_context_complete": true,
+    "community_rules_reviewed": true,
+    "post_age_minutes": 8,
+    "reply_count": 4,
+    "same_author_actions_today": 0
+  },
+  "draft": {
+    "platform": "x",
+    "target_url": "https://example.invalid/post/1",
+    "source_text": "原作者认为小账号应该先参与讨论。",
+    "source_excerpt": "小账号应该先参与讨论",
+    "body": "补充一个边界：如果无法给讨论增加新信息，这条帖子就不该进入回复队列。",
+    "contribution_type": "add_context",
+    "read_full_post": true,
+    "makes_claim": false,
+    "prior_bodies": [],
+    "authorship": "human_original",
+    "ai_edited": false
+  },
+  "profile": {
+    "platform": "x",
+    "bio": "记录真实增长实验和失败复盘",
+    "pinned_items": ["https://example.invalid/best"],
+    "recent_originals": ["post-a", "post-b", "post-c"],
+    "topic_consistent": true,
+    "proof_refs": ["case:demo"]
+  }
+}

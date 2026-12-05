@@ -1,5 +1,19 @@
 # Growovo: implementation status
 
+## Adaptive windows and cross-platform reply review (v1.10.0, 2026-12-05)
+
+- `mkt cycle jobs-serve --file adaptive-window.json` lets a named host planner select one signed job, one local reply review or a bounded wait from the current window. It rechecks the manifest, context, approval, strategy, capacity and receipt path before execution; preview and candidate review perform no external write.
+- `mkt reply-growth` provides nine source-bound platform cards, target/draft/profile checks and separated funnel measurements. Missing observations stay under review, unknown metrics stay null, and `send_authorized` remains false.
+- Scheduled reports retain job-level business targets and support legacy nested wave artifacts. Family runtime discovery accepts both `ovo-lab/` and `ovo-acceptance/`, and the suite-integrity guard prevents duplicate test classes from hiding cases.
+
+## Douyin official CLI channel (v1.10.0, 2026-12-05)
+
+- `channels/douyin.py` wraps the official `douyin-open-cli` (Douyin Open Platform, QR authorization, one-day login state) as channel `douyin`, transport `douyin-cli` (`official_api`). Write primitives: `video publish` (local file or uploaded media id) and `comment create` / `comment reply`; read primitives: `auth status`, `video list`, `comment list`, `search all`.
+- Writes join the shared gateway: pause, DNC, approval/`allow_unverified`, execution lease, daily quota and the ledger. `--dry-run` is a local preview only; `--yes` performs the real write. A timeout or `WRITE_OUTCOME_UNKNOWN` records `indeterminate` with `submitted=true` and is never retried automatically; success records the platform receipt and LogID, and only claims "submitted", not review or public visibility.
+- Account policy, cadence, content gates and the automation matrix include Douyin: `data/policies/account-quotas.json` (`douyin-default`, publish ≤3/day, reply ≤30/day), `core/throttle.py`, `core/gates.py`, `core/platform_compliance.py` and `core/platform_caps.py` (GATED until the first real run).
+- CLI: `mkt douyin auth|videos|comments|search|publish|reply`; MCP: `mkt_search` and `mkt_action` accept `douyin`. The official route is the only automated write path; browser semi-automatic remains a manual fallback.
+- Verification: 17 focused tests cover dry-run, committed receipt, unknown outcome (single write attempt), auth/missing-file/daily-quota rejections, comment create vs reply, gateway transport selection, registry/transport/capability/policy/quota wiring. Real posting against a live account remains an explicit human calibration step.
+
 ## Zero-config product identity and brief handoff (working tree, 2026-11-30)
 
 - `core/product_profile.py` resolves the product a brief serves from `data/product-profile.json`, `--profile`, `--repo`, a public link, or a catalog match. An unmatched product returns `needs_product_context` and an intake plan; it never falls back to Askovo, Growovo or Verovo.
@@ -128,8 +142,8 @@
 
 ## Native real-task case gate (2026-11-24)
 
-- `mkt case list|show|incidents|index|validate|replay|verify` delegates to the shared `ovo-acceptance` runtime. The default registry supplies the family workspace root, so commands also work from this repository. `OVO_ACCEPTANCE_HOME` overrides the shared runtime location and `OVO_CASE_REGISTRY` overrides the registry for isolated tests; `OVO_CASE_ROOT` explicitly overrides the evidence root.
-- `task_rerun` and `evidence_only` remain separate. External-write cases are evidence-only and never resend, pay or sign. The 2026-11-24 run recorded 24 passed / 0 failed / 0 blocked, split into 13 `task_rerun` and 11 `evidence_only`; the headline does not mean 24 tasks were re-run. Seven scoped original-scenario journeys are registered. See `../../../ai输出/ovo-真实任务资产库/README.md` and `../../../ai输出/ovo-真实任务资产库/GOLDEN_JOURNEYS.md`.
+- `mkt case list|show|incidents|index|validate|replay|verify` delegates to the shared `ovo-lab` runtime. The default registry supplies the family workspace root, so commands also work from this repository. `OVO_ACCEPTANCE_HOME` overrides the shared runtime location and `OVO_CASE_REGISTRY` overrides the registry for isolated tests; `OVO_CASE_ROOT` explicitly overrides the evidence root.
+- `task_rerun` and `evidence_only` remain separate. External-write cases are evidence-only and never resend, pay or sign. The 2026-11-24 run recorded 24 passed / 0 failed / 0 blocked, split into 13 `task_rerun` and 11 `evidence_only`; the headline does not mean 24 tasks were re-run. Seven scoped original-scenario journeys are registered. See `../../../../01-族级文档/ovo-真实任务资产库/README.md` and `../../../../01-族级文档/ovo-真实任务资产库/GOLDEN_JOURNEYS.md`.
 
 ## Original-scenario delivery fixes (2026-11-24)
 

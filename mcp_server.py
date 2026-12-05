@@ -145,11 +145,11 @@ TOOLS = [
     },
     {
         "name": "mkt_search",
-        "description": "渠道只读搜索（客群/讨论/对标发现）。channel ∈ x|reddit|linkedin|hn|github。只读。",
+        "description": "渠道只读搜索（客群/讨论/对标发现）。channel ∈ x|reddit|linkedin|hn|github|douyin。只读。",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "channel": {"type": "string", "enum": ["x", "reddit", "linkedin", "hn", "github"]},
+                "channel": {"type": "string", "enum": ["x", "reddit", "linkedin", "hn", "github", "douyin"]},
                 "query": {"type": "string"},
                 "limit": {"type": "integer", "default": 10},
             },
@@ -193,13 +193,13 @@ TOOLS = [
     },
     {
         "name": "mkt_action",
-        "description": "单条写动作（与队列同一套门禁/暂停/审批/账本）。channel ∈ x|reddit|linkedin|github|hn；"
+        "description": "单条写动作（与队列同一套门禁/暂停/审批/账本）。channel ∈ x|reddit|linkedin|github|hn|douyin；"
                        "action ∈ publish|reply|message|engage。默认 live；dry_run=true 预览；go=true 需已人审 plan 或有效 routine policy 且 routine=true；"
                        "UNVERIFIED 渠道实跑首跑校准仅限人工 CLI 通道，MCP 不提供绕过。email 只支持队列。",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "channel": {"type": "string", "enum": ["x", "reddit", "linkedin", "github", "hn"]},
+                "channel": {"type": "string", "enum": ["x", "reddit", "linkedin", "github", "hn", "douyin"]},
                 "action": {"type": "string", "enum": ["publish", "reply", "message", "engage"]},
                 "target": {"type": "string"},
                 "text": {"type": "string"},
@@ -748,6 +748,11 @@ def _call_tool(name, args):
             rows = github.search(args["query"], limit=args.get("limit", 10),
                                  out=DATA / "mcp-github-search.json")
             return _text({"count": len(rows), "rows": rows})
+        if ch == "douyin":
+            from channels import douyin
+            data = douyin.search(args["query"], limit=args.get("limit", 10),
+                                 out=DATA / "mcp-douyin-search.json")
+            return _text({"out": str(DATA / "mcp-douyin-search.json"), "data": data})
 
     if name == "mkt_ledger_query":
         led = Ledger(DATA / "ledger.jsonl")

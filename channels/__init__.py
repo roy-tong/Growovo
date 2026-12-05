@@ -58,4 +58,15 @@ REGISTRY = {
         "actions": {"publish", "reply", "search", "inbox"},
         "transports": {"cdp", "api"},
     },
+    "douyin": {
+        # 读原语（auth status / video list / comment list / search）2026-12-04 本机实测；
+        # 写原语（video publish / comment create / comment reply）UNVERIFIED，首跑人工校准。
+        "status": "UNVERIFIED",
+        "note": "官方 douyin-open-cli（开放平台扫码授权，登录态 1 天有效）；"
+                "投稿与评论走官方 OpenAPI，写操作必须 --yes，dry-run 只做本地预览；"
+                "超时或 WRITE_OUTCOME_UNKNOWN 先回读，不自动重试；"
+                "未报备商业合作、站外导流、AIGC 未标识按平台风控处理",
+        "actions": {"publish", "reply", "search", "inbox"},
+        "transports": {"douyin-cli"},
+    },
 }

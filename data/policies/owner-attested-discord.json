@@ -3,12 +3,26 @@
   "route": "owner_attested_session",
   "platform": "discord",
   "transport": "browser-attach",
-  "approved_by": "roy (user instruction 2026-11-20: 夜间自动化循环)",
+  "approved_by": "roy (user instruction 2026-12-05: Discord 授权续期至 2026-12-11T23:59，加入 reply)",
   "approved_at": "2026-11-20T21:00:00+08:00",
   "window_start": "2026-11-20T22:00:00+08:00",
-  "window_end": "2026-12-04T07:00:00+08:00",
+  "window_end": "2026-12-11T23:59:00+08:00",
+  "renewals": [
+    {
+      "at": "2026-12-05T10:37:33+08:00",
+      "by": "roy (user instruction 2026-12-05)",
+      "previous_approved_by": "roy (user instruction 2026-11-20: 夜间自动化循环)",
+      "previous_window_end": "2026-12-04T07:00:00+08:00",
+      "window_end": "2026-12-11T23:59:00+08:00",
+      "scopes_added": [
+        "discord:reply"
+      ],
+      "note": "2026-12-04T07:00 至本次续期之间窗口是关闭的，期间 Discord 写动作被 authorization_window_closed 拒绝；续期不追溯覆盖这段空窗。窗口终点与 owner-attested-x.json、owner-attested-github.json 对齐。"
+    }
+  ],
   "scopes": [
-    "discord:publish"
+    "discord:publish",
+    "discord:reply"
   ],
   "guild_id": "1573250833259171951",
   "stop_conditions": [
@@ -18,7 +32,8 @@
     "浏览器掉线或登录态失效：停止全部外发，等待 Owner 恢复"
   ],
   "notes": [
-    "只向 6 个 OVO 频道发帖：start-here、askovo、growovo、verovo、show-your-task、release-feedback。",
+    "只向 3 个产品频道发帖：askovo、growovo、verovo（ID 见 engagement-cycle.json 的 discord_allowed_ids）。start-here、show-your-task、release-feedback 不在允许列表内，不向其发帖。",
+    "discord:reply 只用于允许频道内真实的 @ 提及，不主动开启对话；每夜上限与最小间隔沿用 engagement-cycle.json 的 discord/reply 口径。该路径尚无 live 验证，首用按单条 canary 执行，失败按单目标隔离、不重试。",
     "不私信成员、不拉人、不制造虚假活跃；成员数与真实发言者如实记录。"
   ],
   "revoked": false

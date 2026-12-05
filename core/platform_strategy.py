@@ -834,7 +834,7 @@ def card(platform: str, *, on: Optional[Any] = None) -> Dict[str, Any]:
     """一页可读的策略卡：参数、门禁、证据、待刷新状态。"""
     pid = str(platform or "").strip().lower()
     spec = get(pid)
-    from . import platforms as platform_registry
+    from . import platforms as platform_registry, reply_growth
     entry = platform_registry.BY_ID.get(pid, {})
     days = age_days(pid, on)
     library = _support_index(pid)
@@ -854,6 +854,7 @@ def card(platform: str, *, on: Optional[Any] = None) -> Dict[str, Any]:
         "cadence": cadence(pid),
         "gates": gates(pid, scope="content"),
         "execution_gates": gates(pid, scope="execution"),
+        "reply_growth": next(iter(reply_growth.strategy_options([pid]).values()), None),
         "risk": platform_risk.card(pid, on=on),
         "checklist": checklist(pid),
         "overrides": overrides(pid),

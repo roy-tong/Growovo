@@ -5,7 +5,7 @@ import hashlib
 import json
 from collections import Counter
 
-from . import experience, tactics
+from . import experience, tactics, reply_growth
 
 
 SCHEMA = "growovo.strategy-decision/1"
@@ -159,8 +159,10 @@ def select_strategy(context, *, with_examples: bool = True):
     selected = [row for row in candidates if row["eligible"]][:3]
     digest = hashlib.sha256(json.dumps({"context": context, "selected": [row["id"] for row in selected]},
                                        ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:20]
+    reply_options = reply_growth.strategy_options(context.get("channels") or [])
     return {"schema": SCHEMA, "decision_id": "strategy-" + digest,
             "context": context, "selected": selected, "candidates": candidates,
+            "reply_options": reply_options,
             "evidence_status": "contextual_hypothesis_not_performance_prediction"}
 
 

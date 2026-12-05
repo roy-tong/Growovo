@@ -42,23 +42,38 @@ def _path(data_dir: Path, path: Path) -> str:
         return str(path)
 
 
+def wave_files(directory):
+    """Legacy labels containing slashes created nested files, sometimes copied flat later."""
+    flat = sorted(directory.glob("wave-*.json"))
+    nested = sorted(directory.glob("wave-*/**/*.json"))
+    if not nested:
+        return flat
+    seen = {path.read_bytes() for path in flat}
+    for path in nested:
+        content = path.read_bytes()
+        if content not in seen:
+            flat.append(path)
+            seen.add(content)
+    return flat
+
+
 def _source_paths(data_dir: Path, night: str) -> Tuple[str, List[Path]]:
     state = data_dir / "state"
     if night:
         directory = state / ("engagement-%s" % night)
-        paths = sorted(directory.glob("wave-*.json"))
+        paths = wave_files(directory)
         if not paths:
             raise ValueError("没有可汇总的波次：%s" % directory)
         return night, paths
     candidates = []
     for directory in state.glob("engagement-*"):
-        paths = sorted(directory.glob("wave-*.json"))
+        paths = wave_files(directory)
         if paths:
             candidates.append((directory.name, paths))
     if not candidates:
         raise ValueError("没有可汇总的波次：%s" % state)
-    _, paths = max(candidates, key=lambda item: item[0])
-    return paths[0].parent.name.replace("engagement-", "", 1), paths
+    name, paths = max(candidates, key=lambda item: item[0])
+    return name.replace("engagement-", "", 1), paths
 
 
 def _key_row(rows: Dict[str, Dict[str, Any]], key: str) -> Dict[str, Any]:
@@ -290,7 +305,10 @@ def build_report(data_dir, *, night: str = "", scheduled_only: bool = False) -> 
         status = "complete" if not reasons and expected == committed else (
             "failed" if not payload.get("ok", False) else "partial")
         from .business_result import build_business_result
-        business_result = build_business_result({"id": wave_id}, payload, data_dir)
+        job = {"id": wave_id}
+        if isinstance(payload.get("business_targets"), dict):
+            job["business_targets"] = payload["business_targets"]
+        business_result = build_business_result(job, payload, data_dir)
         report["waves"].append({
             "wave": wave_id,
             "campaign": str(payload.get("campaign") or ""),
@@ -298,6 +316,7 @@ def build_report(data_dir, *, night: str = "", scheduled_only: bool = False) -> 
             "ok": bool(payload.get("ok", False)),
             "status": status,
             "target": wave_target,
+            "business_targets": job.get("business_targets"),
             "planned": planned,
             "attempted": attempted,
             "committed": committed,
@@ -337,6 +356,9 @@ def build_report(data_dir, *, night: str = "", scheduled_only: bool = False) -> 
         "completion_rate": round(committed / target, 4) if target else None,
         "results": dict(sorted(total_results.items())),
     }
+    goals = [wave["business_targets"] for wave in report["waves"]]
+    report["totals"]["business_target"] = (sum(sum(goal.values()) for goal in goals)
+                                          if goals and all(goal is not None for goal in goals) else None)
     report["task_outcome"] = _project_task_outcome(report)
     report["inbox"] = {
         "collection_observations": collection_observations,

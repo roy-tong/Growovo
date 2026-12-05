@@ -330,6 +330,94 @@ def cmd_intent(args):
 
 
 
+def cmd_reply_growth(args):
+    from core import reply_growth
+    act = args.action
+    if act == "lint":
+        errors = reply_growth.lint_registry()
+        if errors:
+            for error in errors:
+                print(error)
+            return 2
+        registry = reply_growth.load_registry()
+        count = sum(len(row["reply_patterns"]) for row in registry["platforms"].values())
+        print("注册表自检通过：%d 个平台、%d 种回复结构" % (len(registry["platforms"]), count))
+        return 0
+    if act == "platforms":
+        registry = reply_growth.load_registry()
+        rows = [{"id": name, "name": spec["name"], "execution": spec["execution"],
+                 "target_strategies": len(spec["target_strategies"]),
+                 "reply_patterns": len(spec["reply_patterns"]),
+                 "evidence_date": registry["evidence_date"],
+                 "review_after": registry["review_after"]}
+                for name, spec in sorted(registry["platforms"].items())]
+        if args.json:
+            print(json.dumps(rows, ensure_ascii=False, indent=1))
+        else:
+            for row in rows:
+                print("- %(name)s（%(id)s）：%(target_strategies)d 种选帖策略、"
+                      "%(reply_patterns)d 种回复结构｜%(execution)s" % row)
+            print("只生成候选与检查，不直接发送；实际写仍走各平台既有授权路径。")
+        return 0
+    if act == "show":
+        spec = reply_growth.platform_spec(args.platform)
+        if args.json:
+            print(json.dumps(spec, ensure_ascii=False, indent=1))
+            return 0
+        print("%s（%s）｜%s" % (spec["name"], spec["id"], spec["execution"]))
+        print("  %s" % spec["automation_note"])
+        print("  选帖：")
+        for row in spec["target_strategies"]:
+            print("  - %s：%s" % (row["name"], row["action"]))
+        print("  回复：")
+        for row in spec["reply_patterns"]:
+            print("  - %s：%s" % (row["name"], row["structure"]))
+        print("  主页：%s" % spec["profile_required_note"])
+        print("  指标：%s" % "、".join(spec["metrics"]))
+        print("  停止：%s" % "；".join(spec["stop_conditions"]))
+        for ref in spec["source_refs"]:
+            print("  来源[%s]：%s（%s）" % (ref["kind"], ref["url"], ref["note"]))
+        return 0
+
+    path = Path(args.file)
+    if not path.is_file():
+        print("找不到输入文件：%s" % path)
+        return 2
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError("输入文件必须是 JSON 对象")
+    functions = {
+        "target": reply_growth.assess_target,
+        "draft": reply_growth.review_draft,
+        "profile": reply_growth.audit_profile,
+        "measure": reply_growth.measure_funnel,
+        "review": reply_growth.review_case,
+    }
+    result = functions[act](payload)
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=1))
+        return 0
+    if act == "measure":
+        print("分层读数（不代表因果归因）：")
+        for name, value in result["counts"].items():
+            print("  %s=%s" % (name, "未采集" if value is None else value))
+        for name, value in result["rates"].items():
+            print("  %s=%s" % (name, "未采集/分母为 0" if value is None else value))
+        return 0
+    print("状态：%s" % result["status"])
+    if act == "review":
+        for layer in ("target", "draft", "profile"):
+            print("  %s：%s" % (layer, result[layer]["status"]))
+    for field in ("missing_inputs", "errors", "warnings"):
+        for value in result.get(field) or []:
+            print("  %s：%s" % (field, value))
+    if result.get("next_action"):
+        print("下一步：%s" % result["next_action"])
+    print("结构检查不等于语义通过、平台许可或增长证明；send_authorized=false。")
+    return 0
+
+
+
 def cmd_tactic(args):
     from core import tactics as reg
     from core.tactic_run import TacticRun, TacticRuleError, check_candidate
@@ -3440,7 +3528,7 @@ def cmd_cycle(args):
             from core import policy_lint
             got = policy_lint.lint(DATA)
             _emit(got)
-            return 0 if got.get("status") in ("PASS", "PASS_WITH_WARNINGS") else 2
+            return 0 if got.get("status") in ("PASS", "PASS_WITH_GAP") else 2
         if getattr(args, "usage", False):
             from core import policy_lint
             _emit(policy_lint.usage(DATA))
@@ -3617,6 +3705,15 @@ def cmd_cycle(args):
     if args.action == "jobs-serve":
         from core import cycle_scheduler
         go = _execution_go(args)
+        if json.loads(Path(args.file).read_text()).get("mode") == "adaptive_window":
+            from core import window_dispatch
+            try:
+                result = window_dispatch.serve(DATA, args.file, go=go, adapter=args.planner_adapter,
+                                               once=args.once, poll_sec=args.poll_sec)
+            except (ValueError, KeyError, OSError, RuntimeError) as exc:
+                result = {"ok": False, "reason": str(exc)}
+            _emit(result)
+            return 0 if result["ok"] else 2
         if go:
             from core import scheduled_build, scheduled_scope
             try:
@@ -5583,6 +5680,71 @@ def cmd_hn(args):
     return 0 if rec["result"] in ("committed", "dry-run") else 1
 
 
+def cmd_douyin(args):
+    from channels import douyin
+    try:
+        return _cmd_douyin(args, douyin)
+    except douyin.DouyinError as exc:
+        raise SystemExit(f"抖音拒绝执行：{exc}")
+
+
+def _cmd_douyin(args, douyin):
+    if args.action == "auth":
+        if args.logout:
+            douyin.auth_logout()
+            print("已退出抖音登录态")
+            return 0
+        if args.complete:
+            state = douyin.auth_complete()
+            print(json.dumps(state, ensure_ascii=False, indent=1))
+            return 0 if state.get("status") not in ("pending",) else 1
+        if args.begin:
+            state = douyin.auth_begin()
+            print(json.dumps(state, ensure_ascii=False, indent=1))
+            if state.get("qr_image_path"):
+                print(f"二维码：{state['qr_image_path']}（用抖音扫码确认；登录态 1 天有效）")
+            return 0
+        state = douyin.auth_status()
+        print(json.dumps(state, ensure_ascii=False, indent=1))
+        return 0 if state["logged_in"] and not state["missing_scopes"] else 1
+    if args.action == "videos":
+        print(json.dumps(douyin.video_list(count=args.count), ensure_ascii=False, indent=1))
+        return 0
+    if args.action == "comments":
+        if not args.video_id:
+            raise SystemExit("comments 需要 --video-id")
+        print(json.dumps(douyin.comment_list(args.video_id, page_size=args.page_size),
+                         ensure_ascii=False, indent=1))
+        return 0
+    if args.action == "search":
+        if not args.query:
+            raise SystemExit("search 需要 --query")
+        print(json.dumps(douyin.search(args.query, limit=args.limit),
+                         ensure_ascii=False, indent=1))
+        return 0
+
+    # 写操作：与队列、MCP 共用统一网关（暂停/审批/租约/账本）。
+    from core import action_gateway
+    from core.action_runner import ActionError
+    text = Path(args.text_file).read_text(encoding="utf-8").strip() \
+        if args.text_file else (args.text or "")
+    kwargs = {
+        "channel": "douyin", "action": args.action, "data_dir": DATA,
+        "campaign": args.campaign or "", "go": _execution_go(args),
+        "allow_unverified": args.allow_unverified, "target": args.target or "",
+        "text": text, "account": args.account or "",
+    }
+    if args.action == "reply":
+        kwargs["number"] = args.comment_id
+    try:
+        rec = action_gateway.execute(**kwargs)
+    except ActionError as exc:
+        raise SystemExit(f"动作拒跑：{exc}")
+    print(json.dumps(rec, ensure_ascii=False, indent=1))
+    return 0 if rec.get("result") in ("committed", "dry-run") else 3 \
+        if rec.get("result") == "indeterminate" else 1
+
+
 def cmd_memory(args):
     """Read-only, privacy-safe patterns from execution receipts (never auto-replay)."""
     from core.operations_memory import summarize
@@ -6292,7 +6454,8 @@ def build_parser():
     sp.set_defaults(fn=cmd_queue)
 
     sp = sub.add_parser("action", help="单条写动作（与队列同一套门禁/审批/账本）")
-    sp.add_argument("channel", choices=["x", "reddit", "linkedin", "github", "hn", "discord"])
+    sp.add_argument("channel",
+                    choices=["x", "reddit", "linkedin", "github", "hn", "discord", "douyin"])
     sp.add_argument("action", choices=["publish", "reply", "message", "engage"])
     sp.add_argument("--target", help="reply/message 的目标（URL / issue:o/r#N）")
     sp.add_argument("--text"); sp.add_argument("--text-file")
@@ -6682,6 +6845,7 @@ def build_parser():
     a.add_argument("--file", required=True)
     a.add_argument("--by", required=True)
     a = cysub.add_parser("jobs-serve", help="由 Growovo 持续等待并执行到期作业，不依赖聊天会话")
+    a.add_argument("--planner-adapter", help="窗口内选择下一项任务的宿主适配器 JSON")
     a.add_argument("--file", required=True, help="作业配置 JSON")
     a.add_argument("--now", default="", help=argparse.SUPPRESS)
     add_execution_arguments(a)
@@ -7050,6 +7214,25 @@ def build_parser():
     a = isub.add_parser("verdict", help="输出学习观察与安全异常，不给渠道生死判决")
     a.add_argument("id"); a.add_argument("--on", default="")
     sp.set_defaults(fn=cmd_intent)
+
+    sp = sub.add_parser("reply-growth", help="跨平台回复增长：选帖、草稿、主页承接与分层读数（不直接发送）")
+    rgsub = sp.add_subparsers(dest="action", required=True)
+    a = rgsub.add_parser("platforms", help="列出九个平台的策略与执行边界")
+    a.add_argument("--json", action="store_true")
+    a = rgsub.add_parser("show", help="查看一个平台的完整策略卡和来源")
+    a.add_argument("platform", choices=["x", "github", "xiaohongshu", "linkedin", "reddit",
+                                        "zhihu", "hackernews", "discord", "youtube"])
+    a.add_argument("--json", action="store_true")
+    for action, help_text in (("target", "评估一个帖子是否值得回复"),
+                              ("draft", "检查回复草稿的证据、信息增量和平台规则"),
+                              ("profile", "检查主页能否承接评论访客"),
+                              ("measure", "分别计算曝光、主页访问、关注与业务读数"),
+                              ("review", "联合检查选帖、草稿和主页；只生成人工复核候选")):
+        a = rgsub.add_parser(action, help=help_text)
+        a.add_argument("--file", required=True, help="JSON 输入文件")
+        a.add_argument("--json", action="store_true")
+    rgsub.add_parser("lint", help="策略注册表不变量自检")
+    sp.set_defaults(fn=cmd_reply_growth)
 
     sp = sub.add_parser("tactic", help="非常规增长战术：注册表、候选检查、执行记录与四周判定")
     tsub = sp.add_subparsers(dest="action", required=True)
@@ -8018,6 +8201,29 @@ def build_parser():
                        help="实跑无 plan 管辖时的显式放行（账本记 adhoc=true）")
     sp.set_defaults(fn=cmd_hn)
 
+    sp = sub.add_parser("douyin", help="抖音渠道（官方 douyin-open-cli，扫码授权，写原语 UNVERIFIED）")
+    sp.add_argument("action",
+                    choices=["auth", "videos", "comments", "search", "publish", "reply"])
+    sp.add_argument("--begin", action="store_true", help="auth：生成二维码（非阻塞）")
+    sp.add_argument("--complete", action="store_true", help="auth：扫码确认后收尾")
+    sp.add_argument("--logout", action="store_true", help="auth：退出并删除本地登录态")
+    sp.add_argument("--count", type=int, default=20, help="videos：条数（1-30）")
+    sp.add_argument("--video-id", help="comments/reply：视频 ID")
+    sp.add_argument("--page-size", type=int, default=20, help="comments：每页条数（1-50）")
+    sp.add_argument("--query", help="search：关键词")
+    sp.add_argument("--limit", type=int, default=10, help="search：条数")
+    sp.add_argument("--target",
+                    help="publish：本地视频文件或 video_id:<加密媒体ID>；reply：视频 ID/URL")
+    sp.add_argument("--text"); sp.add_argument("--text-file")
+    sp.add_argument("--comment-id", type=int,
+                    help="reply：被回复评论 ID（省略=在作品下创建一级评论）")
+    sp.add_argument("--campaign")
+    sp.add_argument("--account", default="")
+    sp.add_argument("--allow-unverified", dest="allow_unverified", action="store_true",
+                    help="承认写原语 UNVERIFIED：首跑人工校准后在场确认")
+    add_execution_arguments(sp)
+    sp.set_defaults(fn=cmd_douyin)
+
     sp = sub.add_parser("experiment", help="实验引擎：预注册→观察→人判（机器不判因果）")
     sp.add_argument("action",
                     choices=["new", "start", "obs", "list", "conclude", "stop",
@@ -8091,21 +8297,26 @@ def _extract_workspace(argv):
 
 
 def find_acceptance_home():
-    """找到 `ovo-acceptance` 运行时的目录，找不到返回 None。
+    """找到 `ovo-lab` 运行时的目录，找不到返回 None。
 
     以前这里是硬编码的相对层级 `BASE.parents[2] / "ovo-acceptance"`：只在
     主工作树恰好处于那个深度时成立。在 `git worktree` 或 `临时工作区/<agent>/`
     里跑时层级不同，`mkt case` 直接报"运行时未找到"——而资产库恰恰要求
     非主工作树的运行也能登记。改成从项目目录逐级向上找真正含
     `ovo_acceptance/casebook.py` 的那一层；`OVO_ACCEPTANCE_HOME` 仍然优先。
+
+    目录名两个都认：族级仓库已从 `ovo-acceptance/` 改名为 `ovo-lab/`，但旧
+    checkout、`git worktree` 和别人的本地副本可能还叫旧名。只认新名会让
+    `mkt case` 在旧目录上装作"运行时不存在"。
     """
     override = os.environ.get("OVO_ACCEPTANCE_HOME")
     if override:
         return Path(override)
     for ancestor in [BASE] + list(BASE.parents):
-        candidate = ancestor / "ovo-acceptance"
-        if (candidate / "ovo_acceptance" / "casebook.py").is_file():
-            return candidate
+        for name in ("ovo-lab", "ovo-acceptance"):
+            candidate = ancestor / name
+            if (candidate / "ovo_acceptance" / "casebook.py").is_file():
+                return candidate
     return None
 
 

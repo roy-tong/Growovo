@@ -3,7 +3,8 @@
 
 Turns a product facts pack into a platform-priority GTM report. Read-only:
 no model calls, no network, no writes. Design constraints from the strategy
-doc (ai输出/Growovo-产品策略v2-七步闭环-20261103.md):
+doc (Growovo/01-产品文档/90-历史版本/Growovo-产品策略v2-七步闭环-20261103.md,
+now superseded — kept for the M1 design constraints only):
 
 - every recommendation line must carry an evidence label (no naked advice);
 - platform knowledge lives in a registry whose entries cite their sources;

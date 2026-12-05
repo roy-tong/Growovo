@@ -254,7 +254,7 @@ def _dispatch_action_inner(*, channel, action, data_dir=None, campaign="", go=Fa
     if transport == "browser-cdp":
         legacy_cdp = True
         transport = ""
-    if transport not in {"", "browser-attach", "gmail-api", "api"}:
+    if transport not in {"", "browser-attach", "gmail-api", "api", "douyin-cli"}:
         raise ActionError("transport_unavailable: %s/%s 未实现传输 %r；不改用其他通道"
                           % (channel, action, transport))
     if transport == "api" and channel != "github":
@@ -411,6 +411,23 @@ def _dispatch_action_inner(*, channel, action, data_dir=None, campaign="", go=Fa
                     ("committed" if go else "dry-run") if code == 0 else "failed",
                     "detail": f"vendor exit {code}"}
         return _record(_x_last_record(ledger, campaign, action, fallback))
+
+    if channel == "douyin":
+        from channels import douyin
+        if action == "publish":
+            if not (text or "").strip():
+                raise ActionError("douyin publish 需要 text（视频标题）")
+            return _record(douyin.publish(
+                text, target=str(target or ""), go=go, campaign=campaign,
+                ledger=ledger, data_dir=data, log=log, account=account))
+        if action == "reply":
+            if not (target and text):
+                raise ActionError("douyin reply 需要 target（视频 ID/URL）与 text")
+            return _record(douyin.reply(
+                text, target=str(target), comment_id=number, go=go,
+                campaign=campaign, ledger=ledger, data_dir=data, log=log,
+                account=account))
+        raise ActionError(f"douyin 不支持动作 {action}（支持: publish/reply）")
 
     if channel == "email":
         if transport == "gmail-api" and action == "message":
