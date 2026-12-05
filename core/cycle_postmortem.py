@@ -334,13 +334,13 @@ def _digest(payload: Dict[str, Any]) -> str:
 
 def build(data_dir: Any, night: str = "", *, now: Optional[Any] = None,
           case_id: str = "", operator: str = "",
-          scheduled_only: bool = False) -> Dict[str, Any]:
+          scheduled_only: bool = False, source_paths=None) -> Dict[str, Any]:
     """读波次回执并生成复盘记录；不改队列、不改账本、不发请求。"""
     from . import cycle_report
 
     data_dir = Path(data_dir)
     report = cycle_report.build_report(data_dir, night=str(night or ""),
-                                       scheduled_only=scheduled_only)
+                                       scheduled_only=scheduled_only, source_paths=source_paths)
     failure_block = failures(report)
     business_block = business(report)
     items = open_items(report, failure_block, business_block)

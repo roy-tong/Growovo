@@ -902,6 +902,25 @@ class WaveReliabilityTest(unittest.TestCase):
         self.assertEqual(got["results"][0]["result"], "skipped")
         self.assertEqual(got["results"][0]["reason"], "already_done_content")
 
+    def test_scheduled_identity_mismatch_leaves_one_readable_wave_without_dispatch(self):
+        from core import cycle_report, scheduled_scope
+        cycle.save_queue(self.queue_file, [row("discord", "publish", "12345", text="offline proof")])
+        observed = {"ok": True, "channels": {"discord": {"ok": True, "handle": "other"}}}
+        with mock.patch.object(cycle, "_now", return_value=self.now), \
+                mock.patch("core.wave_preflight.check", return_value=observed), \
+                mock.patch.object(scheduled_scope, "account", return_value="owner"), \
+                mock.patch.object(scheduled_scope, "job_id", return_value="test-job"), \
+                mock.patch.object(scheduled_scope, "check_identity",
+                                  side_effect=scheduled_scope.ScopeError("scheduled_account_mismatch")), \
+                mock.patch("core.action_runner.run_action") as execute:
+            got = cycle.run(self.data, go=True, queue_path=self.queue_file, wave_id="scope/check",
+                            preflight=True, log=lambda *_: None)
+        execute.assert_not_called()
+        self.assertEqual("scheduled_account_mismatch", got["reason"])
+        report = cycle_report.build_report(self.data, night=got["night"], scheduled_only=True)
+        self.assertEqual(1, report["wave_count"])
+        self.assertEqual(0, report["totals"]["attempted"])
+
     def test_preflight_skips_logged_out_channel_without_counting_failure(self):
         policy_file = self.data / "policies" / "engagement-cycle.json"
         policy_file.parent.mkdir(parents=True, exist_ok=True)
