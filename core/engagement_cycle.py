@@ -1750,8 +1750,17 @@ def _run(data_dir, *, go: bool = False, queue_path=None, max_actions: int = 0,
                 try:
                     scheduled_scope.check_identity(site, observation.get("handle"))
                 except scheduled_scope.ScopeError as exc:
-                    return {"ok": False, "reason": str(exc), "night": night, "wave": wave,
-                            "channel": site, "preflight": preflight_summary, "results": []}
+                    targets = scheduled_scope.targets()
+                    failure = {"ok": False, "reason": str(exc), "night": night, "wave": wave,
+                               "scheduled_job_id": scheduled_scope.job_id(), "channel": site,
+                               "campaign": campaign, "preflight": preflight_summary, "results": [],
+                               "planned": 0, "stopped": {site: str(exc)},
+                               "business_targets": scheduled_scope.business_targets(),
+                               "supply": {key: {"configured": count, "scheduled": 0}
+                                          for key, count in targets.items()}}
+                    out = wave_summary_path(data_dir, night, wave, scheduled_scope.job_id())
+                    _atomic_write_text(out, json.dumps(failure, ensure_ascii=False, indent=1))
+                    return failure
         for site, row in (preflight_summary.get("channels") or {}).items():
             if not row.get("ok"):
                 preflight_skipped[site] = str(row.get("reason") or "unavailable")

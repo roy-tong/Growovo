@@ -85,6 +85,50 @@ class WindowDispatchTests(unittest.TestCase):
         self.assertEqual([], self.serve()["candidates"])
         self.assertFalse((self.data / "ledger.jsonl").exists())
 
+    def test_candidate_id_mistaken_for_job_does_not_crash_or_dispatch(self):
+        candidate = self.root / "batches/candidates/example.json"
+        candidate.parent.mkdir(parents=True)
+        shutil.copyfile(Path(__file__).resolve().parents[1] / "examples/reply-growth-review.json", candidate)
+        def hallucinate(_, request):
+            return {"job_id": request["candidates"][0]["candidate_id"], "strategy_id": "observe",
+                    "reason": "mistook a research candidate for an approved action"}
+        got = self.serve(hallucinate)
+        self.assertFalse(got["ok"])
+        self.assertIn("outside current options", got["last"]["error"])
+        self.assertEqual(0, got["executed"])
+
+    def test_postmortem_attributes_only_receipts_from_selected_window(self):
+        directory = self.data / "state/engagement-2026-12-04"
+        directory.mkdir(parents=True)
+        def receipt(jid):
+            path = directory / ("wave-" + jid + ".json")
+            path.write_text(json.dumps({"wave": jid, "scheduled_job_id": jid, "ok": True,
+                                        "results": [{"channel": "x", "action": "reply", "result": "success"}]}))
+            return str(path)
+        selected, unrelated = receipt("chosen"), receipt("other")
+        rows = [{"job_id": "chosen", "kind": "wave", "summary_path": selected},
+                {"job_id": "different", "kind": "wave", "summary_path": unrelated},
+                {"job_id": "empty", "kind": "wave", "summary_path": ""}]
+        result = window_dispatch.wave_postmortems(self.data, rows, self.now)
+        report, = result["night_reports"]
+        self.assertEqual(["chosen"], [row["wave"] for row in report["receipts"]])
+        self.assertEqual(1, report["totals"]["committed"])
+        self.assertEqual(["different", "empty"], [row["job_id"] for row in result["missing_wave_receipts"]])
+
+    def test_review_waits_for_requested_time_and_restart_reuses_record(self):
+        spec = json.loads(self.file.read_text())
+        review_at = self.end + dt.timedelta(minutes=10)
+        spec["review_at"] = review_at.isoformat()
+        self.file.write_text(json.dumps(spec))
+        self.now = self.end
+        self.assertEqual("waiting_for_review", self.serve()["reason"])
+        self.now = review_at
+        path = Path(self.serve()["postmortem"])
+        first = path.read_bytes()
+        self.now += dt.timedelta(minutes=2)
+        self.assertEqual(str(path), self.serve()["postmortem"])
+        self.assertEqual(first, path.read_bytes())
+
     def test_legacy_summary_with_flat_copy_counted_once(self):
         night = self.data / "state/engagement-2026-12-04"
         nested = night / "wave-story" / "name.json"

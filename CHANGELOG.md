@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.10.1 — 2026-12-05
+
+### Fixed
+
+- Adaptive windows reject a candidate ID used as a signed job ID without dispatch, and duplicate or changed job IDs remain scoped issues instead of crashing the planner loop.
+- Scheduled account mismatch writes one readable wave receipt without dispatching an action, allowing the normal report and recovery path to see it.
+- `review_at` schedules an independent window postmortem; only persisted wave receipts bound to the selected signed jobs are aggregated, and missing receipts stay named.
+- The complete offline suite, zero-network demo, distribution build and isolated wheel smoke pass. No external write or business outcome is claimed.
+
 ## 1.10.0 — 2026-12-05
 
 ### Added

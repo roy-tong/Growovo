@@ -149,10 +149,13 @@ def _scheduled_wave(wave_id: str) -> bool:
     return minute < 60 and (hour >= 19 or hour < 7)
 
 
-def build_report(data_dir, *, night: str = "", scheduled_only: bool = False) -> Dict[str, Any]:
+def build_report(data_dir, *, night: str = "", scheduled_only: bool = False, source_paths=None) -> Dict[str, Any]:
     """Aggregate real wave receipts without network, queue or ledger writes."""
     data_dir = Path(data_dir)
-    night, paths = _source_paths(data_dir, str(night or "").strip())
+    if source_paths is None:
+        night, paths = _source_paths(data_dir, str(night or "").strip())
+    else:
+        paths = source_paths
     report: Dict[str, Any] = {
         "schema_version": "growovo.cycle-report/1",
         "night": night,
