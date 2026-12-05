@@ -19,13 +19,14 @@ Growovo 以业务交付为核心，分别判断三件事：
 | 等级 | 平台 | 业务执行方式、验证与风险提示 |
 | --- | --- | --- |
 | ✅ AUTO | **X** | 官方 API 是默认优先路线（当前写入尚未实现）。publish/reply 仅在显式 owner-attested opt-in 窗口通过 WebBridge 受管标签执行（身份观测与执行在同一标签）；message/engage 与显式 `--legacy-cdp` 走调试浏览器 CDP；X 只读默认 WebBridge。`platform_permission=false`，`autonomous_write` 只表示业务技术能力；`non_api_write_forbidden` 提示平台与账号风险，不伪装成平台许可 |
-| ✅ AUTO | **Discord** | publish 可通过授权 WebMonitor 受管页面执行；reply 仍有独立 UNVERIFIED 技术边界。`self_bot_forbidden` 仅提示风险 |
+| ✅ AUTO | **Discord** | publish 可通过授权 WebMonitor 受管页面执行；reply 自 2026-12-05 起进入 owner-attested scope，但技术上仍是 UNVERIFIED——首用需单条 canary，未 live 通过前不得宣称可用。`self_bot_forbidden` 仅提示风险 |
 | ✅ AUTO | **Email** | SMTP / Gmail API + 有效 routine/plan、DNC、配额和未知结果保护。Gmail 授权测试账号自测 canary 已通过；真实 SMTP 验收仍是独立边界 |
 | ⚠️ GATED | **GitHub** | GitHub App 优先，Issue 使用 REST、Discussion 使用 GraphQL。自有仓库 Issue #41 创建与评论 canary 已通过；Discussion 和其他仓库仍需技术验收，当前全局成熟度字段仍待按动作/路线拆分 |
 | ⚠️ GATED | **Reddit** | 当前 CDP 写流程 UNVERIFIED，首跑需显式技术确认；`non_api_write_forbidden` 仅提示风险，不再改判为人工辅助 |
 | ⚠️ GATED | **Hacker News** | 当前 CDP 写流程 UNVERIFIED，首跑需显式技术确认；`platform_forbids_automation` 仅提示社区风险 |
 | ⚠️ GATED | **LinkedIn** | 当前 CDP 写流程 UNVERIFIED，首跑需显式技术确认；已移除 `MKT_LINKEDIN_AUTO` 和终端确认锁，平台规则仅提示风险 |
-| ⬜ MANUAL | 其余 30 个注册平台 | 没有已接入写原语，只出人工作业单，不计入自动发布量 |
+| ⚠️ GATED | **抖音** | 官方 `douyin-open-cli`（开放平台扫码授权，登录态 1 天）；`video publish` 与 `comment create/reply` 写原语 UNVERIFIED，首跑需显式 `allow_unverified`；`--dry-run` 只做本地预览，`--yes` 才实发；超时或 `WRITE_OUTCOME_UNKNOWN` 先回读、不自动重试。读原语（auth status / video list / comment list / search）已实测 |
+| ⬜ MANUAL | 其余 29 个注册平台 | 没有已接入写原语，只出人工作业单，不计入自动发布量 |
 
 `mkt grow platforms` 是业务执行能力的统一展示入口。AUTO 表示具备自主执行技术路径，不表示平台官方许可，也不保证每个账号、动作或业务结果成功。
 

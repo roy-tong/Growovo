@@ -99,6 +99,19 @@
       "source": "system_default",
       "updated_at": "2026-11-25",
       "note": "当前日预算迁移自 INTERVALS；实际账号等级与平台额度待账号证据更新。"
+    },
+    {
+      "account_id": "douyin-default",
+      "platform": "douyin",
+      "account_tier": "unknown",
+      "daily_caps": {
+        "publish": 3,
+        "reply": 30,
+        "search": 200
+      },
+      "source": "system_default",
+      "updated_at": "2026-12-04",
+      "note": "官方 douyin-open-cli 未公开 per-user 日限额；沿用平台策略的保守预算（周 3–5 条拆到日 ≤3、守评论日 ≤30）。账号等级与真实额度保持 unknown，待账号证据更新。"
     }
   ]
 }

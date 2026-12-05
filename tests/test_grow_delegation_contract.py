@@ -14,9 +14,9 @@ from core.grow_v2 import GrowRunV2
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNBOOK = ROOT / "core" / "grow_runbook.py"
-# `ovo-acceptance` 是族级共享运行时，在 `代码仓库/` 上面两层；Growovo 可以单独
+# `ovo-lab` 是族级共享运行时，在 `代码仓库/` 上面两层；Growovo 可以单独
 # 安装，那个目录不在时与之相关的断言跳过，在的时候必须真比。
-FAMILY_TASK_RESULT_SCHEMA = (ROOT.parents[2] / "ovo-acceptance" / "contracts"
+FAMILY_TASK_RESULT_SCHEMA = (ROOT.parents[2] / "ovo-lab" / "contracts"
                              / "task-result.schema.json")
 
 ACTIONS = ["x:reply", "email:message"]
@@ -198,7 +198,7 @@ class TaskResultVocabularyTests(unittest.TestCase):
         return False
 
     @unittest.skipUnless(FAMILY_TASK_RESULT_SCHEMA.is_file(),
-                         "ovo-acceptance 不在，Growovo 单独安装中")
+                         "ovo-lab 不在，Growovo 单独安装中")
     def test_the_declared_statuses_are_the_family_ones(self):
         schema = json.loads(FAMILY_TASK_RESULT_SCHEMA.read_text(encoding="utf-8"))
         family = schema["properties"]["status"]["enum"]

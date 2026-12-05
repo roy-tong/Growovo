@@ -1421,6 +1421,8 @@ WRITE = {
     "hackernews": ("hn", "reply"),
     "linkedin": ("linkedin", "message"),
     "discord": ("discord", "publish"),
+    # 抖音：官方 douyin-open-cli 的 video publish；写原语 UNVERIFIED，首跑人工校准。
+    "douyin": ("douyin", "publish"),
 }
 
 

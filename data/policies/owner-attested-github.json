@@ -3,10 +3,10 @@
   "route": "owner_attested_session",
   "platform": "github",
   "transport": "browser-attach",
-  "approved_by": "roy (user instruction 2026-11-20: 夜间自动化循环)",
-  "approved_at": "2026-11-20T21:00:00+08:00",
+  "approved_by": "roy (user instruction 2026-12-04 11:42: 授权续期并执行 Growovo 发布)",
+  "approved_at": "2026-12-04T11:42:00+08:00",
   "window_start": "2026-11-20T22:00:00+08:00",
-  "window_end": "2026-12-04T07:00:00+08:00",
+  "window_end": "2026-12-11T23:59:00+08:00",
   "scopes": [
     "github:reply"
   ],

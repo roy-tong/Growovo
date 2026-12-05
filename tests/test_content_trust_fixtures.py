@@ -28,7 +28,7 @@ from tests import test_content_trust_gate as gate_module
 REPEATED_TEXT = "面向新开发者完成首次成功调用，覆盖对象、动作与验收方式"
 
 
-class ContentTrustFixtureCase(gate_module.ContentTrustGateCase):
+class ContentTrustFixtureCase(gate_module.ContentTrustGateFixture, unittest.TestCase):
     def _review_results(self):
         return [
             {"rubric_id": row["rubric_id"], "verdict": "pass",

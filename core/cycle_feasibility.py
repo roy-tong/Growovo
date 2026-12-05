@@ -124,7 +124,7 @@ def evaluate(data_dir, config) -> Dict[str, Any]:
             ovo = job.get("ovo") or {}
             if not isinstance(ovo, dict):
                 raise ValueError("invalid_scheduled_targets")
-            explicit = ovo.get("business_targets") or job.get("targets") or {}
+            explicit = ovo.get("business_targets") or job.get("business_targets") or job.get("targets") or {}
             if (not isinstance(explicit, dict) or any(
                     type(value) is not int or value < 0 for value in explicit.values())):
                 raise ValueError("invalid_scheduled_targets")

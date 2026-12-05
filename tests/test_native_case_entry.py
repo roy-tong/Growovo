@@ -11,9 +11,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "mkt.py"
 
-# `ovo-acceptance` 是族级共享运行时，在 `代码仓库/` 上面两层。Growovo 可以单独
+# `ovo-lab` 是族级共享运行时，在 `代码仓库/` 上面两层。Growovo 可以单独
 # 安装（pip / wheel），所以它不在时整个文件不该失败；在的时候必须真跑一遍。
-FAMILY_ACCEPTANCE = ROOT.parents[2] / "ovo-acceptance"
+FAMILY_ACCEPTANCE = ROOT.parents[2] / "ovo-lab"
 
 
 class NativeCaseEntryTests(unittest.TestCase):

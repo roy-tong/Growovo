@@ -401,7 +401,8 @@ def mine_x(data_dir, *, queries: Optional[Sequence[str]] = None,
                 "queries": [], "rows": 0}
     identity = ""
     try:
-        identity = str((bridge.observe_identity("x", tab) or {}).get("screen_name") or "")
+        observed = bridge.observe_identity("x", tab) or {}
+        identity = str(observed.get("handle") or observed.get("screen_name") or "")
     except Exception:
         identity = ""
 

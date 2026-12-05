@@ -150,7 +150,10 @@ def lint(data_dir, *, now: Optional[datetime] = None) -> Dict[str, Any]:
                 "source": path.name,
             })
 
-    status = "FAIL" if errors else ("PASS_WITH_WARNINGS" if warnings else "PASS")
+    # 家族判决词：PASS / PASS_WITH_GAP / FAIL。以前这里写的是「PASS 加 WARNINGS」
+    # 那种旧拼法，不在 contracts/family-vocabulary.json 的七判决里，消费者按
+    # status 分支会踩空；警告就是缺口，用 PASS_WITH_GAP。
+    status = "FAIL" if errors else ("PASS_WITH_GAP" if warnings else "PASS")
     return {
         "schema": SCHEMA,
         "status": status,

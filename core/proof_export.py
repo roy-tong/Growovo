@@ -13,9 +13,9 @@ from typing import Any, Dict, List
 
 from . import verovo_handoff
 
-# 家族证明契约的正本是 `ovo-acceptance/ovo_acceptance/proof.py`。三个产品各自
+# 家族证明契约的正本是 `ovo-lab/ovo_acceptance/proof.py`。三个产品各自
 # 独立可安装，运行时不能 import 那个兄弟目录，所以在各自产品里声明同一份常量，
-# 由 `ovo-acceptance/tests/test_family_proof_vocabulary.py` 静态比对所有副本。
+# 由 `ovo-lab/tests/test_family_proof_vocabulary.py` 静态比对所有副本。
 # 以前这里是三处裸字面量 `"ovo.proof/1"` 之类，改族级契约时只能靠 grep。
 PROOF_SCHEMA = "ovo.proof/1"
 CHECKS_SCHEMA = "ovo.proof-checks/1"

@@ -51,6 +51,7 @@ CATALOG: Dict[str, Dict[str, str]] = {
     "contact_cooldown": {"stage": "cooldown", "category": "policy"},
     "company_cooldown": {"stage": "cooldown", "category": "policy"},
     "identity_missing": {"stage": "identity", "category": "policy"},
+    "scheduled_account_mismatch": {"stage": "identity", "category": "policy"},
     "approval_missing": {"stage": "approval", "category": "policy"},
     "approval_expired": {"stage": "approval", "category": "policy"},
     "permission_denied": {"stage": "approval", "category": "platform"},
@@ -96,7 +97,8 @@ def _today(now: Optional[Any] = None) -> date:
 
 def _night_of(path: Path) -> str:
     """``engagement-2026-11-30`` -> ``2026-11-30``；传目录或传其中的文件都行。"""
-    name = path.name if path.is_dir() else path.parent.name
+    name = next((parent.name for parent in (path, *path.parents)
+                 if parent.name.startswith("engagement-")), "")
     return name.split("engagement-", 1)[-1] if "engagement-" in name else ""
 
 
@@ -113,7 +115,8 @@ def wave_paths(data_dir: Any, *, days: int = 14, now: Optional[Any] = None) -> L
         night = _night_of(folder)
         if night and night < since:
             continue
-        out.extend(sorted(folder.glob("wave-*.json")))
+        from .cycle_report import wave_files
+        out.extend(wave_files(folder))
     return out
 
 

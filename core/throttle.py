@@ -67,6 +67,12 @@ INTERVALS = {
     ("hn", "publish"): (60, 120, 1, 1),         # 日 ≤1：HN 文化=稀缺发布，多投自毁
     ("hn", "reply"): (60, 180, 20, 30),          # 守帖回评节奏 1-3 分钟，日 ≤30
     ("hn", "search"): (2, 5, None, 500),         # Algolia 公共 API，匿名宽限
+    # 抖音：平台未公开 OpenAPI 的 per-user 限额；预算取内容纪律——周 3–5 条是
+    # 二手共识（platform_strategy douyin.cadence），工具类默认不做。评论守帖
+    # 前 1 小时最密，之后按 1-3 分钟节奏，日 ≤30。
+    ("douyin", "publish"): (300, 900, 1, 3),      # 日 ≤3：周 3–5 条拆到日更上限
+    ("douyin", "reply"): (60, 180, 10, 30),        # 守评论：前 1 小时密集，日 ≤30
+    ("douyin", "search"): (5, 10, None, 200),       # 官方 V3 搜索，只读宽限
 }
 FALLBACK = (60, 120, 10, 30)  # 未知渠道动作一律走保守缺省
 
@@ -120,7 +126,7 @@ class Throttle:
             return None
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
-            accounts = payload.get("accounts")
+            accounts = payload.get("accounts") if isinstance(payload, dict) else None
             if not isinstance(accounts, list):
                 raise ValueError("accounts 必须是数组")
         except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
@@ -141,6 +147,14 @@ class Throttle:
         那会让「只配了平台默认额度」的渠道永远发不出去。
         """
         return bool(str(row.get("handle") or "").strip())
+
+    def canonical_handle(self, channel):
+        matches = [row for row in self._account_rows(channel) or []
+                   if self.account in self._identity(row)]
+        if len(matches) > 1:
+            raise ThrottleError("ambiguous_account_identity: %s" % channel)
+        return (str(matches[0].get("handle") or self.account).strip().lstrip("@").lower()
+                if matches else self.account)
 
     def _account_profile(self, channel):
         rows = self._account_rows(channel)

@@ -23,6 +23,8 @@ MAX_LEN = {
     ("hn", "publish"): 80,
     ("hn", "reply"): 4000,
     ("linkedin", "message"): 300,
+    # 抖音 video.publish 的 text 官方上限 1000；评论未公开上限，不设自造阈值。
+    ("douyin", "publish"): 1000,
 }
 
 

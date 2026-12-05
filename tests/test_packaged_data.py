@@ -7,6 +7,7 @@ PAIRS = [
     BASE / "data" / "product-catalog.json",
     BASE / "data" / "brief-patterns.json",
     BASE / "data" / "policies" / "supply-strategy.json",
+    BASE / "data" / "policies" / "reply-growth.json",
 ]
 
 

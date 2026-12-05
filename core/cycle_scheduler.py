@@ -203,8 +203,8 @@ def _default_executor(config_path, data_dir):
         if kind == "readiness":
             from . import supply_readiness
             data_dir = Path(job.get("data_dir") or data_dir)
-            return supply_readiness.assess(data_dir, cycle.load_policy(data_dir),
-                                           waves=int(job.get("waves", 3)))
+            return dict(supply_readiness.assess(data_dir, cycle.load_policy(data_dir),
+                                                waves=int(job.get("waves", 3))), ok=True)
         raise ValueError("未知作业类型：%s" % kind)
     return execute
 
@@ -220,7 +220,7 @@ def _dependencies_ok(job):
 
 
 def _record_status(job, result):
-    targets = ((job.get("ovo") or {}).get("business_targets") or result.get("approved_targets")
+    targets = ((job.get("ovo") or {}).get("business_targets") or job.get("business_targets") or result.get("approved_targets")
                or job.get("targets") or {})
     if job.get("kind") == "wave" and targets:
         card = build_business_result(job, result)
@@ -328,7 +328,7 @@ def status(data_dir, config_path, *, now=None) -> Dict[str, Any]:
                   "unmeasured": [row["id"] for row in terminal if not row.get("business_result")],
                   "waiting": [row["id"] for row in due if row["status"] not in TERMINAL],
                   "target": sum(sum(((row.get("ovo") or {}).get("business_targets") or
-                                     row.get("targets") or {}).values()) or
+                                     row.get("business_targets") or row.get("targets") or {}).values()) or
                                 ((row.get("business_result") or {}).get("execution") or {}).get("target", 0)
                                 for row in due),
                   "committed": sum(card["committed"] for card in cards),
@@ -451,23 +451,25 @@ def _default_reconciler(config_path, data_dir):
                 "reason": "reconciliation_pending"}
         if job.get("kind") != "wave" or not wave_id:
             return dict(base, reconciliation={"verified": 0, "writes": 0, "retries": 0})
-        paths = sorted(path for path in (data_dir / "state").glob("engagement-*/wave-*.json")
-                       if path.stem == "wave-%s" % wave_id)
-        if len(paths) > 1:
+        matches = []
+        from .cycle_report import wave_files
+        for folder in sorted((data_dir / "state").glob("engagement-*")):
+            for path in wave_files(folder):
+                try:
+                    candidate = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if (isinstance(candidate, dict) and str(candidate.get("wave") or "") == wave_id
+                        and candidate.get("scheduled_job_id", job["id"]) == job["id"]):
+                    matches.append((folder, candidate))
+        if len(matches) > 1:
             return dict(base, reconciliation={"verified": 0, "writes": 0, "retries": 0,
                                               "detail": "wave_source_ambiguous"})
-        payload = None
-        source_path = None
-        for path in paths:
-            candidate = json.loads(path.read_text(encoding="utf-8"))
-            if str(candidate.get("wave") or path.stem.replace("wave-", "", 1)) == wave_id:
-                payload = candidate
-                source_path = path
-                break
-        if payload is None:
+        if not matches:
             return dict(base, reconciliation={"verified": 0, "writes": 0, "retries": 0,
                                               "detail": "wave_source_not_found"})
-        night = source_path.parent.name.replace("engagement-", "", 1)
+        folder, payload = matches[0]
+        night = folder.name.replace("engagement-", "", 1)
         report = receipt_audit.audit(
             data_dir, night=night, scheduled_only=True, live=True)
         unknown = [row for row in report.get("items") or []

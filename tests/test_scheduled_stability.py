@@ -63,6 +63,31 @@ class ScheduledStabilityTests(unittest.TestCase):
                 self.data, self.config, self.job):
             self.fail("changed row dispatched")
 
+    def test_policy_account_id_resolves_to_observed_handle(self):
+        self.job.update(accounts={"github": "github-owner"}, allowed_channels=["github"],
+                        targets={"github/reply": 1})
+        policies = self.data / "policies"
+        policies.mkdir()
+        (policies / "account-quotas.json").write_text(json.dumps({"accounts": [{
+            "platform": "github", "account_id": "github-owner", "handle": "@owner",
+            "daily_caps": {"reply": 10}}]}))
+        self.save()
+        self.approve()
+        with scheduled_scope.activate(self.data, self.config, self.job):
+            scheduled_scope.check_identity("github", "@owner")
+            with self.assertRaisesRegex(ValueError, "account_mismatch"):
+                scheduled_scope.check_identity("github", "@other")
+
+    def test_wave_summary_path_stays_flat_when_label_has_slash(self):
+        out = cycle.wave_summary_path(self.data, "2026-12-04",
+                                      "第 1 波 / 60 秒间隔", "x480v4-w01")
+        self.assertEqual(self.data / "state" / "engagement-2026-12-04", out.parent)
+        self.assertEqual("wave-x480v4-w01.json", out.name)
+        fallback = cycle.wave_summary_path(self.data, "2026-12-04", "第 1 波 / 60 秒间隔")
+        self.assertEqual(self.data / "state" / "engagement-2026-12-04", fallback.parent)
+        self.assertNotIn("/", fallback.name)
+        self.assertTrue(fallback.name.startswith("wave-"))
+
     def test_outside_window_cannot_use_simulated_time_for_dispatch(self):
         self.job.update(at=(self.now-dt.timedelta(hours=1)).isoformat())
         self.save()

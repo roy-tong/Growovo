@@ -1534,6 +1534,27 @@ def mark_stopped(data_dir, night: str, channel: str, reason: str,
     return path
 
 
+def _safe_path_component(value, fallback: str = "wave") -> str:
+    """Filesystem-safe component for a wave label or job id."""
+    text = re.sub(r"[^A-Za-z0-9._-]+", "-", str(value or "")).strip("-.")
+    raw = str(value or "")
+    if text != raw or len(text) > 180:
+        return (text[:160] or fallback) + "-" + hashlib.sha256(raw.encode()).hexdigest()[:16]
+    return text or fallback
+
+
+def wave_summary_path(data_dir, night: str, wave: str, job_id: str = "") -> Path:
+    """Keep every wave summary flat under engagement-<night>/.
+
+    The wave label is user text and may contain `/`; using it raw nested the
+    summary file and made `receipts`/`postmortem` miss it. The scheduled job id
+    is stable ASCII and unique per run, so prefer it when present. The `wave`
+    field inside the JSON keeps the original label.
+    """
+    stem = _safe_path_component(job_id) if str(job_id or "").strip() else _safe_path_component(wave)
+    return Path(data_dir) / "state" / ("engagement-%s" % night) / ("wave-%s.json" % stem)
+
+
 def run(data_dir, *, go: bool = False, queue_path=None, max_actions: int = 0,
         wave_id: str = "", budget_sec: int = 3000, session: str = "",
         prefetch: Optional[bool] = None, auto_inbox: Optional[bool] = None,
@@ -1724,6 +1745,13 @@ def _run(data_dir, *, go: bool = False, queue_path=None, max_actions: int = 0,
             policy, session=used_session, log=log, data_dir=data_dir,
             repair=bool(scheduled_scope.targets()))
         preflight_summary["enabled"] = True
+        for site, observation in preflight_summary.get("channels", {}).items():
+            if observation.get("ok") and scheduled_scope.account(site):
+                try:
+                    scheduled_scope.check_identity(site, observation.get("handle"))
+                except scheduled_scope.ScopeError as exc:
+                    return {"ok": False, "reason": str(exc), "night": night, "wave": wave,
+                            "channel": site, "preflight": preflight_summary, "results": []}
         for site, row in (preflight_summary.get("channels") or {}).items():
             if not row.get("ok"):
                 preflight_skipped[site] = str(row.get("reason") or "unavailable")
@@ -1820,6 +1848,7 @@ def _run(data_dir, *, go: bool = False, queue_path=None, max_actions: int = 0,
         "execution": transports.selection_map(
             (str(row.get("channel") or ""), str(row.get("action") or ""))
             for row in prepared["scheduled"]),
+        "business_targets": scheduled_scope.business_targets(),
         "started_at": now.isoformat(timespec="seconds"),
     }
     if go and prepared["content_gate"]["blocked"]:
@@ -1955,8 +1984,6 @@ def _run(data_dir, *, go: bool = False, queue_path=None, max_actions: int = 0,
             if wait > 0:
                 budget_left = deadline - time.monotonic()
                 if wait >= budget_left:
-                    if budget_left > 0:
-                        time.sleep(budget_left)
                     budget_exhausted = True
                     _defer(row, "wave_budget")
                     continue
@@ -2045,6 +2072,11 @@ def _run(data_dir, *, go: bool = False, queue_path=None, max_actions: int = 0,
                 elif ledger_state in ("committed", "indeterminate", "skipped",
                                       "target_rejected", "unavailable_or_unrenderable"):
                     _consume(row)
+                if ledger_state == "blocked" and (
+                        got.get("reason") == "scheduled_account_mismatch" or
+                        error_text.partition(":")[0] == "scheduled_account_mismatch"):
+                    deferred_channels[row["channel"]] = "scheduled_account_mismatch"
+                    summary["stopped"][row["channel"]] = "scheduled_account_mismatch"
                 if ledger_state == "indeterminate":
                     ref = str(got.get("ref") or "")
                     mark_stopped(data_dir, night, row["channel"],
@@ -2137,7 +2169,7 @@ def _run(data_dir, *, go: bool = False, queue_path=None, max_actions: int = 0,
         deferred=summary.get("deferred") or [],
         deferred_channels=summary.get("deferred_channels") or []))
     summary["elapsed_sec"] = int(time.monotonic() - began)
-    out = data_dir / "state" / ("engagement-%s" % night) / ("wave-%s.json" % wave)
+    out = wave_summary_path(data_dir, night, wave, summary.get("scheduled_job_id"))
     _atomic_write_text(out, json.dumps(summary, ensure_ascii=False, indent=1))
     summary["summary_path"] = str(out)
     return summary

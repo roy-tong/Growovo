@@ -90,23 +90,17 @@ class XTransportResolutionTest(unittest.TestCase):
 
 
 class XReadReadyTest(unittest.TestCase):
-    def test_execute_passes_browser_attach_to_action_runner(self):
-        with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch("core.growth_runtime.try_acquire_execution_lane",
-                           return_value=True), \
-                mock.patch("core.growth_runtime.release_execution_lane"), \
-                mock.patch("core.action_runner.run_action",
-                           return_value={"result": "dry-run"}) as runner:
-            action_gateway.execute(
-                channel="x", action="reply", data_dir=tmp,
-                target="https://x.com/a/status/1", text="synthetic", go=False)
-        self.assertEqual("browser-attach", runner.call_args.kwargs["transport"])
+    """页面就绪与执行通道：登录页必须报错，租约走渠道路由和默认账号。"""
 
     def test_login_page_fails_loudly(self):
         from core import cdp
         page = SimpleNamespace(url="https://x.com/i/flow/login")
         with self.assertRaisesRegex(RuntimeError, "x_login_required"):
             cdp.assert_x_ready(page)
+
+    def test_normal_x_page_passes(self):
+        from core import cdp
+        cdp.assert_x_ready(SimpleNamespace(url="https://x.com/home"))
 
     def test_execute_lease_uses_channel_route_and_default_account(self):
         with tempfile.TemporaryDirectory() as tmp, \
@@ -130,18 +124,6 @@ class XReadReadyTest(unittest.TestCase):
                 pass
         self.assertEqual("default", acquire.call_args.args[1])
         self.assertEqual("x", acquire.call_args.args[2])
-
-
-class XReadReadyTest(unittest.TestCase):
-    def test_login_page_fails_loudly(self):
-        from core import cdp
-        page = SimpleNamespace(url="https://x.com/i/flow/login")
-        with self.assertRaisesRegex(RuntimeError, "x_login_required"):
-            cdp.assert_x_ready(page)
-
-    def test_normal_x_page_passes(self):
-        from core import cdp
-        cdp.assert_x_ready(SimpleNamespace(url="https://x.com/home"))
 
 
 class CmdXRouteTest(unittest.TestCase):

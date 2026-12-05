@@ -50,6 +50,13 @@ TRANSPORTS = {
         "status": "PROVEN（2026-10-14 实测，channels/hn.py search）",
         "tier": "ACTIVE",
     },
+    "douyin-cli": {
+        "desc": "抖音开放平台官方 CLI（douyin-open-cli，扫码授权）",
+        "credentials": "本地登录态（CLI 管理，1 天有效；本仓库不读不存 token）",
+        "risk": "低-中（官方开放平台通道；未报备商业合作/站外导流仍按平台规则处理）",
+        "status": "读原语 PROVEN（2026-12-04 本机实测）；写原语 UNVERIFIED（首跑人工校准）",
+        "tier": "ACTIVE",
+    },
     # ---- RESERVE（06 文档 §4：一条路走不通时的备件库）----
     "webdriver": {
         "desc": "WebDriver 协议（Selenium/Playwright webdriver）驱动真实浏览器",
@@ -117,6 +124,10 @@ CHANNEL_TRANSPORTS = {
         "search": ["hn-algolia", "browser-cdp"],
         "*": ["browser-cdp", "semi-auto-ui"],
     },
+    "douyin": {
+        # 官方 CLI 是唯一写通道；浏览器半自动只做人工兜底，不伪装成可执行路线。
+        "*": ["douyin-cli", "semi-auto-ui"],
+    },
     "desktop": {"*": ["os-input", "semi-auto-ui"]},
 }
 
@@ -169,6 +180,7 @@ ADAPTER_KINDS = {
     "protocol": "official_api",       # SMTP/IMAP 是标准协议，不是平台私有 API
     "rss-public": "external_service",
     "hn-algolia": "external_service",   # HN 的官方公开 API 由 Algolia 托管，不是账号 API
+    "douyin-cli": "official_api",      # 抖音开放平台官方命令行，走官方 OpenAPI
     "webdriver": "browser_attested",
     "browser-attach": "browser_attested",
     "browser-cdp": "browser_attested",
@@ -202,6 +214,7 @@ TRANSPORT_CAPABILITIES = {
     "webdriver": {"search", "read", "publish", "reply"},
     "rss-public": {"search", "read"},
     "hn-algolia": {"search", "read"},
+    "douyin-cli": {"search", "read", "publish", "reply", "readback"},
     "esp-api": {"publish", "reply"},
     "mobile-appium": {"publish", "reply"},
     "integration": {"publish"},

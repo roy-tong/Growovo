@@ -4,12 +4,28 @@ import json
 import shutil
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from core import policy_lint
 
 ROOT = Path(__file__).resolve().parents[1]
+ATTESTATION = ROOT / "data/policies/owner-attested-discord.json"
+
+
+def _attestation_moment(offset_hours=1):
+    """装运的 owner 授权窗口里的一点。
+
+    `test_shipped_policy_is_clean` 曾用墙上时钟跑 `lint()`，而装运的
+    `owner-attested-discord.json` 窗口是有期限的（`window_end`）。到期那天起
+    这条测试自己就红了——不是配置改了，是日历翻了。授权窗口到期在 lint 里是
+    **warning**（写入方据此停手），不是配置冲突，所以这条测试要比的是「这份
+    配置自相矛盾吗」，不是「今天几号」。时间点从装运文件本身读，窗口续期后
+    不用改测试。
+    """
+    document = json.loads(ATTESTATION.read_text(encoding="utf-8"))
+    start = datetime.fromisoformat(document["window_start"])
+    return start + timedelta(hours=offset_hours)
 
 
 class PolicyLintTest(unittest.TestCase):
@@ -26,10 +42,26 @@ class PolicyLintTest(unittest.TestCase):
         path.write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding="utf-8")
 
     def test_shipped_policy_is_clean(self):
-        result = policy_lint.lint(ROOT / "data")
+        result = policy_lint.lint(ROOT / "data", now=_attestation_moment())
         self.assertEqual("PASS", result["status"], result)
         self.assertEqual([], result["errors"])
         self.assertEqual([], result["warnings"])
+
+    def test_an_elapsed_attestation_warns_and_does_not_fail(self):
+        """窗口到期是「该停手了」，不是「配置写错了」。
+
+        `EXPIRED_OWNER_ATTESTATION` 落在 warnings 里，状态是
+        `PASS_WITH_GAP`：写入方读到就停 Discord 渠道。若哪天有人把它挪进
+        errors，装运策略会在到期次日起让家族 CI 硬红——而那时候真正该发生的是
+        停手，不是改代码。
+        """
+        document = json.loads(ATTESTATION.read_text(encoding="utf-8"))
+        after = datetime.fromisoformat(document["window_end"]) + timedelta(hours=1)
+        result = policy_lint.lint(ROOT / "data", now=after)
+        self.assertEqual("PASS_WITH_GAP", result["status"], result)
+        self.assertEqual([], result["errors"], result)
+        self.assertIn("EXPIRED_OWNER_ATTESTATION",
+                      [row["code"] for row in result["warnings"]])
 
     def test_expired_channel_hold_is_an_error(self):
         self.mutate("engagement-cycle.json",

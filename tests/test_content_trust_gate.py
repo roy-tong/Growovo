@@ -34,7 +34,14 @@ def usable_fields(template_id, deliverable_id, order):
     return fields
 
 
-class ContentTrustGateCase(unittest.TestCase):
+class ContentTrustGateFixture:
+    """共享夹具：只放 setUp 与断言助手，不带 ``test_*``。
+
+    夹具一旦带测试，任何继承它的模块都会把同一批用例再跑一遍
+    （``test_content_trust_fixtures.py`` 曾因此多跑 10 条）。需要复用的
+    只是环境搭建，不是用例本身，所以这里保持不含测试。
+    """
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.data = Path(self.tmp.name)
@@ -95,6 +102,7 @@ class ContentTrustGateCase(unittest.TestCase):
         self.assertTrue(payload["problems"])
         return payload
 
+class ContentTrustGateCase(ContentTrustGateFixture, unittest.TestCase):
     def test_usable_content_is_accepted_and_records_gate(self):
         self._submit("del-gate-ok")
         reviewed = self.store.review(
