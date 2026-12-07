@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.11.0 — 2026-12-07
+
+### Added
+
+- **Host-composed growth strategy.** `mkt growth strategy-select` / `strategy-adjust` and `mkt tactic recommend` now build a staged portfolio from the goal, observations and every registered mechanism, tactic and platform reply method. The host returns `plan / wait / stop` with phases, alternative, observation and stop conditions. `--request-only`, `--proposal`, `--planner-adapter` and `--save` share one protocol; a changed input invalidates a saved decision.
+- **Portfolio usage accounting.** Saved choices, tactic runs, local candidate reviews, window dispatches and committed receipts are counted separately. `outcomes.for_decision` links observations to the saved combination; ambiguous campaigns stay unknown.
+- **Adaptive window selection.** A named host planner can select one signed job, one local reply review or a bounded wait from the current window. Preview and candidate review perform no external write.
+
+### Changed
+
+- Missing readings stay null instead of becoming zero; a zero must be observed. A saved portfolio never grants authorization or replaces a signed job.
+
+### Verification
+
+- 3231 offline tests and the zero-network demo pass. No external write, platform permission or business outcome is claimed by this release.
+
 ## 1.10.1 — 2026-12-05
 
 ### Fixed

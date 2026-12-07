@@ -152,6 +152,10 @@ python3 mkt.py queue run data/queues/<campaign>.json --go --routine
 
 夜间 `mkt cycle` 任务必须先加载本协议，使用既有 `cycle / action_runner / browser_write / browser_attach` 与门禁；`cycle` 必须经 `action_runner(transport="browser-attach")` 进入传输适配器，不得直接调用 `browser_write` 绕过统一回执与操作日志。不得在执行波次里临时另写浏览器管线、修改内核代码或直接用 Python 改队列 JSON。若能力缺失，记录 `blocked` 并停止该步，不把研发工作塞进 cron。
 
+规划增长策略时，向 `mkt growth strategy-select --request-only --file <context.json>` 或 MCP `mkt_tactics(action=portfolio)` 获取当前候选。结合目标、受众、瓶颈与真实读数比较备选，给出当前组合、后续适用条件和停止条件，用同一 basis 提交。策略效果按组合和实际回执归属。复核窗口用法和可执行示例见 `docs/strategy-atlas.md`。
+
+用户给出灵活时间窗或要求随供给插入任务时，默认从 `examples/adaptive-window.json` 和 `cycle jobs-serve --planner-adapter` 进入。用任务的最早/最晚时间、合格供给和前一项的实收回执决定下一项。先用 `--dry-run` 查看当前候选。九平台选帖、草稿、主页与效果观察详见策略图谱的窗口用法。只有用户指定固定时刻时才预排定点波次。 指定复盘时刻时，将它填入 `review_at`。
+
 **准备阶段**（白天或波次前独立完成）：
 
 1. 从真实事实、目标与受众证据准备草稿；`cycle inbox` 只提供通知回复对象，不提供 X 原创或 GitHub 新回复对象。没有合格对象就记录供给缺口，不编造对象、上下文或正文。
@@ -162,7 +166,7 @@ python3 mkt.py queue run data/queues/<campaign>.json --go --routine
    ```
 3. `enqueue` 负责 schema、时间戳、去重、原子写与执行锁；`inbox` 合并也使用同一把锁，冲突时不得重试或手工改队列。准备阶段不得触碰授权文件，不得执行真实发送。
 
-**执行阶段**（整点只做确定性步骤）：
+**执行阶段**（宿主选中波次后）：
 
 ```text
 quota / pending-auth → readiness → 已授权的 attach → enqueue 已准备草稿
@@ -172,8 +176,8 @@ quota / pending-auth → readiness → 已授权的 attach → enqueue 已准备
 `readiness` 与 `launch` 是创建定时任务和对外报告“已启动”前的硬门。`launch` 一次给出 artifact／approval／execution／business／adoption 五层；`READY_FOR_OWNER_APPROVAL` 只表示可以请 Owner 审批，`READY_TO_RUN` 也只表示已签署作业可执行，两者都不是运行证据。作业卡出现 `requires_reapproval` 或 `execution_window.expired` 时不能继续旧作业。至少一条本波 `committed` 回执出现前，不得说任务已启动。没有可用的已签署作业时，先新建当前窗口的作业并请 Owner 审批；不要为跨过源码基线自行修改状态文件或调用 `baseline-rotate`（引擎也拒绝非交互调用：`baseline_rotation_requires_interactive_owner`）。已签署作业的源码变了但内容没变时，用 `cycle jobs-rebind --by <Owner>` 只重签构建与源码，不要重新审内容；内容有任何变化它会拒，必须重新审批。
 
 - 当前工作区 `inbox.auto_collect=true`：真实 `run` 会在读取队列和排程前再次收集三平台入站回复，并在同一把波次锁内去重合并，不依赖 cron 提示词记得调用 `inbox`。`--no-inbox` 可关闭当波重读；`--inbox` 可显式开启。准备阶段仍需提前运行 `cycle inbox` 并补真实正文，否则最后几分钟新到的消息会留在 `pending_text`，不会自动发送。嵌入式调用方可给 `cycle.run(inbox_writer=...)` 传写稿器；它只能补现有空白 inbox 行，不能新增动作。
-- `budget-sec` 必须小于调度间隔；当前默认 3000 秒，给下一小时波次留 10 分钟。锁冲突返回 `wave_already_running` 时直接记“跳过，不重试”，不得再开一波。预算耗尽记 `wave_budget`，未执行行保留队列。
-- 在 `data/policies/engagement-cycle.json` 的 `supply.wave_targets` 配置每波供给目标。`supply` 分别报告 `target / queued / scheduled / rejected / gap / unscheduled / reasons`。当前工作区 `quota.hour_mode=calendar`，按整点小时对齐波次；未配置时默认 `rolling`。`per_hour / per_night` 是平台与动作上限，不是必须填满的发帖目标；Discord 上限按 `discord/publish` 全平台合计，不是每个频道各一份。
+- 灵活窗口按单项预算和到期时间签署，短作业完成后即可重新选择。逐小时排程才按小时预留间隙。锁冲突返回 `wave_already_running` 时直接记“跳过，不重试”，不得再开一波。预算耗尽记 `wave_budget`，未执行行保留队列。
+- 在 `data/plans/engagement-plan.json` 配置目标，在作业里分别填写 `business_targets` 和已批准的 `targets`。`supply` 分别报告 `target / queued / scheduled / rejected / gap / unscheduled / reasons`。当前工作区 `quota.hour_mode=calendar`，按整点小时统计已用额度；未配置时默认 `rolling`。`per_hour / per_night` 是平台与动作上限，不是必须填满的发帖目标；Discord 上限按 `discord/publish` 全平台合计，不是每个频道各一份。
 - 摘要中的 `inbox` 分别报告收集数、已补正文数、待补正文数、各平台读取错误和能力覆盖。X/Discord 私信、Discord 原生单条回复目前未覆盖，不能把支持渠道的空结果当成所有私信为零。发送结果仍以 `ledger_result` 为准，分别报告 `committed / failed / indeterminate / blocked / deferred / budget_exhausted`。已触发发送但回读未命中是 `indeterminate`，消费队列并等待人工核查，绝不自动重试。
 - cron 中禁止代码修改、临时研发、无依据写稿和手工改执行结果；committed 只表示平台动作回读命中，不表示看到、回复、激活或转化。
 - 大型任务（≥5 波或 ≥100 动作）收尾必须 `cycle postmortem --case-id <slug> --by <人>`：五段（逐波回执、失败分类、业务读数、未决项、优化项）写进 `data/state/postmortem/<night>.json` 并回填案例库；复盘不重试、不改策略、不覆盖旧记录。流程见 `docs/postmortem-sop.md`。
@@ -374,5 +378,3 @@ mkt campaign report <campaign>                     # 一页纸：计划/执行/�
 ## 内容写作与整篇审稿
 
 内容运营任务使用 `mkt content brief/audit/review`。先阅读 `docs/playbooks/战术/reader-first-editorial.md`：写作目标是读者能理解并做判断，博客也不能写成内部实验日志。`audit` 的结构通过不代表整篇合格；用 `review` 输出的十项清单逐篇审查并填写原文引用。修改正文后必须重做版本绑定审稿，发布状态继续以实际回执为准。
-
-用户给出灵活时间窗或要求随供给插入任务时，默认从 `examples/adaptive-window.json` 和 `cycle jobs-serve --planner-adapter` 进入。用任务的最早/最晚时间、合格供给和前一项的实收回执决定下一项。先用 `--dry-run` 查看当前候选。九平台选帖、草稿、主页与效果观察详见策略图谱的窗口用法。只有用户指定固定时刻时才预排定点波次。

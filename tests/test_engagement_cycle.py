@@ -917,6 +917,8 @@ class WaveReliabilityTest(unittest.TestCase):
                             preflight=True, log=lambda *_: None)
         execute.assert_not_called()
         self.assertEqual("scheduled_account_mismatch", got["reason"])
+        persisted = json.loads(Path(got["summary_path"]).read_text())
+        self.assertEqual(got["scheduled_job_id"], persisted["scheduled_job_id"])
         report = cycle_report.build_report(self.data, night=got["night"], scheduled_only=True)
         self.assertEqual(1, report["wave_count"])
         self.assertEqual(0, report["totals"]["attempted"])

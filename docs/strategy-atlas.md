@@ -2,6 +2,38 @@
 
 `core/strategy_intelligence.py` 将既有战术机制、606 条经验记录和真实结果事件组合成动态策略决策。机制是候选，不是长期固定答案；每次选择都绑定用户意图、业务阶段、渠道、资产、内容质量和当前结果。
 
+## 根据当前瓶颈选择和组合策略
+
+先写清希望谁做成什么事、眼下卡在哪里、有什么素材和证据。宿主从全部增长机制、战术及九平台回复方法中选择，也可以等待或停止。检索分数只供离线比较；正式组合会说明为什么现在选这几项、暂缓哪种做法、用什么读数决定下一步。77 条标为 proposed 的战术进入组合时会标记为实验。
+
+例如，维护者尚未跑完首例时，可以先回答具体问题并给出一份样例；如果有人完成首例，再考虑把样例变成第二账期可复用的资产。两者可以写入同一方案。只有首阶段当前有效。后续阶段列出适用对象、触发条件、需要观察的读数与停止条件。宿主拿到新证据后重新选，届时也可以走另一条路。负责人可以用 `incompatible_pairs` 指定同阶段互斥项；宿主可以在 `tensions` 中提出这次场景独有的冲突并解释原因。两类冲突都会被校验。
+
+在仓库目录可用合成场景直接演练。以下命令只做策略判断和本地记录。
+
+```bash
+python3 mkt.py growth strategy-select --file examples/strategy-portfolio-context.json --request-only
+python3 mkt.py growth strategy-select --file examples/strategy-portfolio-context.json --planner-adapter examples/strategy-codex-adapter.json --save
+python3 mkt.py growth strategy-adjust --file context.json --outcomes observations.json --proposal proposal.json --save
+python3 mkt.py growth strategy-census
+```
+
+- 聊天或 MCP 宿主可用 `mkt_tactics(action="portfolio", context=...)` 获取请求，再提交含同一 `basis` 的 `proposal`。CLI 的 `--request-only` 提供同样的交互；调整时需在获取请求和提交提案两次都使用相同的观察文件。无人值守可配置本机 `GROWOVO_STRATEGY_ADAPTER` 或工作区 `policies/strategy-host.json`。无宿主时输出标为 `awaiting_host`，原 `selected` 仅供兼容检索。宿主失败会报错。
+- `mkt strategy build --compose --facts ...` 从已有产品事实、复盘和渠道分工进入。有本机宿主配置时，直接运行交互式 `strategy build --facts ...` 也会打印宿主选择；原有 `--json` 或文件导出保留执行器读取的结构。`mkt tactic recommend --facts ... --request-only` 从战术库进入。日结果卡携带生成请求的上下文、读数及上一次已存的宿主决定。写入策略历史使用 `growth strategy-select/strategy-adjust --save` 和稳定的 `portfolio_id`。
+- 保存的选择、条件性后备方案、创建的战术 run、只读候选复核、窗口执行与实际提交分别计数。成员与观测的关联用 `outcomes.for_decision` 指向原组合；同组合的业务变化不能归功于每条策略。来自多个战术的同名 campaign 留为归属不明。没有归属回执的旧活动保持未知。
+- 灵活窗口可在 `strategy_context.portfolio_id` 指向同一方案。具体战术 ID 由独立签署的作业 `tactic_ids` 声明，回复方法用 `reply_strategy_ids`。每次选择前重读当前阶段；等待、停止和缺少批准作业均不产生外部写。旧窗口可以继续单独安排已签作业。
+
+## 其他 OVO 产品可以复用什么
+
+可复用的是一次决策的输入输出：把目标、可选项、事实和上一次决定交给宿主，让它给出当前选择、备选、观察项、停止条件及下次评估时机。选项随证据变化时，旧决定需要重新核对。每个产品提供自己的候选目录、强约束和结果证据。
+
+| 产品 | 适合交给宿主的判断 | 由产品内核校验 |
+| --- | --- | --- |
+| Askovo | 哪项研究来源或方法最能回答尚未解决的问题，何时改取反例 | study 范围、采集权限、来源证据与停止信号 |
+| Folovo | 哪个选题有足够证据进入简报，哪个需要换来源或继续观察 | 来源状态、引文、内容审查与交付验收 |
+| Verovo | 哪个账单异常先调查，还需要哪个账期或供应商凭据 | 账户、币种、金额对账及核验结论 |
+
+当前实现读取 Growovo 的战术、窗口和回执。其他产品可以先按上述协议做成对照案例；第二个产品实际验证同一组输入输出后，再把通用校验放到族级包。核验账单金额、授予平台权限等业务决定继续由对应产品负责。
+
 ## 一、语料盘点
 
 `docs/playbooks/经验库/experience.jsonl` 当前有 **606 条记录**：
@@ -50,16 +82,11 @@
 
 每张卡保存 `intents / stages / channels / required_assets / evidence_refs / corpus_examples / usage_boundary`。当前多数卡为 `experiment_only`，不是正式策略结论。
 
-## 三、动态选择与调整
+## 三、根据实测结果重选
 
-```text
-用户意图 + 业务阶段 + 渠道 + 资产 + 质量分 + 当前结果
-→ 过滤缺失条件
-→ 按意图、阶段、渠道、质量与已有接受结果排序
-→ 执行当前机制
-→ 回填真实事件
-→ 选择下一机制和配额倍率
-```
+带上同一 `portfolio_id` 和最新读数调用 `strategy-adjust`。宿主同时看到上次决定、上次推迟的选项及本次发生的变化，可以继续、换组合、等待或停止。某项指标尚未采集时可以留空；确实观测为零时填 0。两者对决策有不同含义。
+
+下表记录兼容模式下的离线估算，用于与宿主决定比较。
 
 | 当前证据 | 下一动作 | 下一机制与倍率 |
 |---|---|---|
@@ -73,7 +100,7 @@
 | ≥30 动作、无合格互动 | `switch_audience_or_hook` | `borrowed_audience`，0.5 |
 | 样本不足 | `explore` | 当前机制，1.0 |
 
-倍率是下一轮实验预算，不覆盖账号、平台、授权、去重、配额和安全停止条件。接受结果只影响当前上下文，不证明因果，也不把经验普遍化。
+倍率仅用于离线估算。实际窗口读取独立签署的作业、账号额度和停止条件。接受结果只影响当前上下文，不证明因果，也不把经验普遍化。
 
 ## 四、CLI
 
@@ -85,7 +112,7 @@ mkt growth strategy-adjust \
   --outcomes examples/strategy-outcomes.json
 ```
 
-`strategy-select` 返回前三候选及每个候选的缺失输入、选择理由和语料实例；`strategy-adjust`  additionally returns 当前调整动作、下一机制和倍率。 `growovo.strategy-decision/1` 是可审计决策合同，决策 ID 同时绑定上下文与所选机制。
+`strategy-select` 和 `strategy-adjust` 使用相同的组合协议。读取 `selection_mode` 区分宿主决定和兼容排名。当前选择在 `active_choices`，各阶段的理由、停止条件和重审时机在 `portfolio.plan`。兼容排名保留原先的前三候选，供既有调用方读取。
 
 ## 五、研究边界
 

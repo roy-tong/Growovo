@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import tempfile
 import uuid
 from pathlib import Path
 
@@ -50,6 +51,28 @@ def _argv(spec, request_path, workspace, cycle_id):
     if not any("{request}" in str(value) for value in spec["argv"]):
         values.append(str(request_path))
     return values
+
+
+def request_decision(adapter, request, *, purpose):
+    """Reuse the growth host's administrator-selected adapter and its request-file protocol."""
+    with tempfile.TemporaryDirectory(prefix="growovo-%s-" % purpose) as tmp:
+        root = Path(tmp)
+        path = root / "request.json"
+        path.write_text(json.dumps(request, ensure_ascii=False))
+        try:
+            proc = subprocess.run(_argv(adapter, path, root, purpose), cwd=root,
+                                  env=_environment(adapter), capture_output=True, text=True,
+                                  timeout=min(600, max(1, int(adapter.get("timeout_seconds", 60)))))
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError("planner timed out") from exc
+        if proc.returncode:
+            raise ValueError("planner exited %d" % proc.returncode)
+        proposal = root / "proposal.json"
+        output = proposal.read_text() if proposal.exists() else proc.stdout
+        decision = json.loads(output)
+        if not isinstance(decision, dict) or decision.get("producer_id") != adapter["producer_id"]:
+            raise ValueError("planner producer mismatch")
+        return decision
 
 
 def wake(data_dir, service_id, cycle_id, adapter):

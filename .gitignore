@@ -7,6 +7,8 @@ data/*
 !data/brief-patterns.json
 !data/policies/
 !data/policies/supply-strategy.json
+# Local operator-selected executable host. Ship the example separately.
+data/policies/strategy-host.json
 # 任务计划是随包发布的配置，不是运行态数据。
 !data/plans/
 data/plans/*

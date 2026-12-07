@@ -605,9 +605,27 @@ def cmd_tactic(args):
             print(f"找不到产品事实包：{facts_file}")
             return 2
         facts = json.loads(facts_file.read_text(encoding="utf-8"))
-        rec = reg.recommend(facts, args.goal or "", phase=args.phase,
+        from core import strategy_portfolio
+        adapter = args.planner_adapter
+        if not (args.proposal or args.request_only or adapter):
+            adapter = strategy_portfolio.configured_adapter(DATA)
+        context = json.loads(Path(args.context).read_text()) if args.context else {}
+        proposal = json.loads(Path(args.proposal).read_text()) if args.proposal else None
+        rec = reg.recommend(facts, args.goal or "", phase=args.phase, data=DATA, adapter=adapter,
+                            strategy_context=context, proposal=proposal,
                             risk_max=args.risk_max, max_picks=args.top,
                             include_stale=args.include_stale)
+        if args.request_only or args.json:
+            print(json.dumps(rec["portfolio"]["request"] if args.request_only else rec, ensure_ascii=False, indent=2))
+            return 0
+        if rec["selection_mode"] == "host_decision":
+            plan = rec["portfolio"]["plan"]
+            print(f"宿主决定：{plan['decision']}，{plan['reason']}")
+            for phase in plan["phases"]:
+                print(f"{phase['start_when']} / {phase['scope']}：{'、'.join(phase['choices'])}；观察 {phase['observe']}")
+            print(f"重审条件：{plan['revisit_when']}")
+            return 0
+        print("以下是可复现的检索基线。用 --request-only 交给当前宿主组合，或传 --planner-adapter。")
         print(f"战术组合（目标族 {rec['family']}｜阶段 {rec['phase']}｜风险上限 {rec['risk_max']}）：")
         for i, p in enumerate(rec["picks"], 1):
             print(f"{i}. {p['name']}（{p['id']}｜{p['mechanism_name']}｜{p['channel']}｜{p['risk']}）")
@@ -4562,6 +4580,31 @@ def cmd_strategy(args):
                            constraints={"human_minutes_per_week": args.human_minutes,
                                         "actions_per_week": args.actions_per_week},
                            goal_plan=goal_plan)
+        from core import strategy_intelligence, strategy_portfolio
+        explicit_portfolio = args.compose or args.context or args.planner_adapter or args.proposal
+        adapter = args.planner_adapter or (None if args.proposal else strategy_portfolio.configured_adapter(DATA))
+        if explicit_portfolio or (adapter and not args.json and not args.out):
+            context = dict(s["strategy_context"], facts=facts)
+            if args.context:
+                context.update(json.loads(Path(args.context).read_text()))
+            decision = strategy_intelligence.select_strategy(
+                context, data=DATA, adapter=adapter, with_examples=False,
+                proposal=json.loads(Path(args.proposal).read_text()) if args.proposal else None)
+            if not explicit_portfolio:
+                plan = decision["portfolio"]["plan"]
+                print(f"当前策略决定：{plan['decision']}。{plan['reason']}")
+                for phase in plan["phases"]:
+                    print(f"- {phase['start_when']} / {phase['scope']}：{'、'.join(phase['choices'])}。"
+                          f"{phase['rationale']}；观察 {phase['observe']}；停止条件 {phase['stop_if']}")
+                print(f"备选：{plan['alternative']}。重审条件：{plan['revisit_when']}")
+                return 0
+            text = json.dumps(decision["portfolio"], ensure_ascii=False, indent=2)
+            if args.out:
+                out = Path(args.out)
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_text(text + "\n", encoding="utf-8")
+            print(text)
+            return 0
         if getattr(args, "json", False):
             payload = json.dumps(s, ensure_ascii=False, indent=1)
             if args.out:
@@ -6590,6 +6633,11 @@ def build_parser():
     ssub = sp.add_subparsers(dest="action", required=True)
     a = ssub.add_parser("build", help="从产品事实包 + 复盘算出这一轮怎么打")
     a.add_argument("--facts", required=True, help="产品事实包 JSON（同 mkt gtm diagnose）")
+    a.add_argument("--compose", action="store_true", help="根据当前场景组合策略，输出宿主请求或已核验提案")
+    a.add_argument("--context", help="追加场景、资产与有效条件 JSON")
+    source = a.add_mutually_exclusive_group()
+    source.add_argument("--proposal", help="宿主提交的组合提案 JSON")
+    source.add_argument("--planner-adapter", help="本地宿主适配器")
     a.add_argument("--retro-facts", default="", help="人工钉定的口径 JSON，用于「不做」清单")
     a.add_argument("--human-minutes", type=int, default=120)
     a.add_argument("--actions-per-week", type=int, default=20)
@@ -7280,6 +7328,12 @@ def build_parser():
     a.add_argument("--on", default="")
     a = tsub.add_parser("forbidden", help="已证伪的做法清单：证据齐全，不要碰")
     a = tsub.add_parser("recommend", help="按产品事实包+目标选战术组合（带入选理由）")
+    a.add_argument("--context", help="场景、受众、资产、冲突约束等 JSON")
+    source = a.add_mutually_exclusive_group()
+    source.add_argument("--proposal", help="宿主给出的分阶段策略 JSON")
+    source.add_argument("--planner-adapter", help="本地宿主适配器")
+    source.add_argument("--request-only", action="store_true", help="输出当前宿主请求")
+    a.add_argument("--json", action="store_true")
     a.add_argument("--facts", required=True, help="产品事实包 JSON 路径")
     a.add_argument("--goal", default="", help="目标 id（如 awareness.followers）")
     a.add_argument("--phase", default="cold_start", choices=["cold_start", "scale"])

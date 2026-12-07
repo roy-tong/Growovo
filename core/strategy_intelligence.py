@@ -5,7 +5,7 @@ import hashlib
 import json
 from collections import Counter
 
-from . import experience, tactics, reply_growth
+from . import experience, tactics, reply_growth, strategy_portfolio
 
 
 SCHEMA = "growovo.strategy-decision/1"
@@ -68,19 +68,23 @@ def _examples(card, rows):
             "craft_eligible": craft["eligible"], "strategy_eligible": strategy["eligible"],
             "review_grade": strategy["review_grade"],
         })
-    examples.sort(key=lambda row: (not row["craft_eligible"], -(row["support"] or 0)))
+    examples.sort(key=lambda row: (not row["strategy_eligible"], not row["craft_eligible"], -(row["support"] or 0)))
     return examples[:5]
 
 
 def strategy_cards(rows=None, *, with_examples: bool = True):
-    rows = list(experience.load() if rows is None else rows)
+    rows = list(experience.load() if rows is None else rows) if with_examples else []
+    registered_channels = {}
+    for tactic in tactics.TACTICS.values():
+        registered_channels.setdefault(tactic["mechanism"], set()).add(tactic["channel"])
     cards = []
     for mechanism, principle in tactics.MECHANISMS.items():
         meta = MECHANISM_META[mechanism]
         card = {
             "id": mechanism, "name": principle["name"], "principle": principle["principle"],
             "ask": principle["ask"], "intents": sorted(meta["intents"]),
-            "stages": sorted(meta["stages"]), "channels": sorted(meta["channels"]),
+            "stages": sorted(meta["stages"]),
+            "channels": sorted(meta["channels"] | registered_channels.get(mechanism, set())) if meta["channels"] else [],
             "min_quality": meta.get("min_quality", 0),
             "min_accepted_results": meta.get("min_accepted_results", 0),
             "paid_allowed_required": bool(meta.get("paid_allowed")),
@@ -95,7 +99,8 @@ def strategy_cards(rows=None, *, with_examples: bool = True):
         # 每次调用都是纯开销，`with_examples=False` 跳过。
         card["corpus_examples"] = _examples(card, rows) if with_examples else []
         strategy_eligible = sum(row["strategy_eligible"] for row in card["corpus_examples"])
-        card["usage_boundary"] = "conditional_strategy" if strategy_eligible else "experiment_only"
+        card["usage_boundary"] = ("not_assessed" if not with_examples else
+                                 "conditional_strategy" if strategy_eligible else "experiment_only")
         cards.append(card)
     return cards
 
@@ -135,7 +140,7 @@ def _missing(card, context):
         missing.append("quality_below_floor")
     if int(context.get("accepted_results") or 0) < card["min_accepted_results"]:
         missing.append("accepted_results_required")
-    if card["paid_allowed_required"] and not context.get("paid_allowed"):
+    if card["paid_allowed_required"] and context.get("paid_allowed") is not True:
         missing.append("paid_not_allowed")
     if card["requires_event"] and not context.get("event"):
         missing.append("event_trigger_required")
@@ -148,7 +153,7 @@ def _missing(card, context):
     return missing
 
 
-def select_strategy(context, *, with_examples: bool = True):
+def mechanism_selection(context, *, with_examples: bool = True):
     candidates = []
     for card in strategy_cards(with_examples=with_examples):
         score, reasons = _score(card, context)
@@ -166,36 +171,64 @@ def select_strategy(context, *, with_examples: bool = True):
             "evidence_status": "contextual_hypothesis_not_performance_prediction"}
 
 
+def select_strategy(context, *, with_examples=True, outcomes=None, data=None, proposal=None,
+                    adapter=None, persist=False, verify_inputs=None):
+    if not isinstance(context, dict) or (outcomes is not None and not isinstance(outcomes, dict)):
+        raise ValueError("strategy context and outcomes must be JSON objects")
+    context = dict(context)
+    channels = context.get("channels") or []
+    if not isinstance(channels, (list, tuple)) or any(not isinstance(c, str) for c in channels):
+        raise ValueError("strategy channels must be a list of platform IDs")
+    context["channels"] = sorted({reply_growth.ALIASES.get(c.lower(), c.lower()) for c in channels})
+    for key in ("quality_score", "accepted_results"):
+        if outcomes is not None and key in outcomes:
+            context[key] = outcomes[key]
+    selection = mechanism_selection(context, with_examples=with_examples)
+    portfolio = strategy_portfolio.deliberate(
+        context, selection["candidates"], outcomes=outcomes, data=data,
+        proposal=proposal, adapter=adapter, persist=persist, verify_inputs=verify_inputs)
+    selection["portfolio"] = portfolio
+    selection["selection_mode"] = "baseline_preview"
+    if "plan" in portfolio:
+        plan = portfolio["plan"]
+        active = plan["phases"][0]["choices"] if plan["phases"] else []
+        mechanisms = {tactics.TACTICS[key]["mechanism"] if key in tactics.TACTICS else key for key in active}
+        selection.update(selection_mode="host_decision", decision_id=plan["decision_id"],
+                         selected=[row for row in selection["candidates"] if row["id"] in mechanisms],
+                         active_choices=active)
+    return selection
+
+
 def adjust_strategy(context, card, outcomes):
     actions = int(outcomes.get("actions") or 0)
     interactions = int(outcomes.get("qualified_interactions") or 0)
     first_runs = int(outcomes.get("first_runs") or 0)
     accepted = int(outcomes.get("accepted_results") or 0)
     second = int(outcomes.get("second_use") or 0)
-    quality = float(outcomes.get("quality_score", context.get("quality_score") or 0))
+    quality = outcomes.get("quality_score", context.get("quality_score"))
     mechanism = str(card.get("id") or "")
     if outcomes.get("channel_stop"):
         action, next_mechanism, multiplier = "recover_channel", "diagnostic_probe", 0
         reason = "渠道存在明确停止状态，先恢复与分类，不扩大写入"
-    elif quality < 70:
+    elif quality is not None and float(quality) < 70:
         action, next_mechanism, multiplier = "revise_quality", mechanism, 0.5
         reason = "素材低于放量质量门，先修对象与内容"
-    elif actions == 0:
+    elif outcomes.get("actions") == 0:
         action, next_mechanism, multiplier = "explore", mechanism, 1.0
         reason = "尚无结果数据，保留高质量探索"
-    elif accepted and not second:
+    elif accepted and outcomes.get("second_use") == 0:
         action, next_mechanism, multiplier = "build_retention_loop", "compound_loop", 1.0
         reason = "已有接受结果但没有第二任务，先把输出变成复用输入"
     elif accepted and second:
         action, next_mechanism, multiplier = "scale_up", mechanism, 1.5
         reason = "接受结果与第二任务同时出现，支持放大当前机制"
-    elif first_runs and not accepted:
+    elif first_runs and outcomes.get("accepted_results") == 0:
         action, next_mechanism, multiplier = "improve_first_task", "diagnostic_probe", 0.75
         reason = "有首用但没有接受结果，先修首任务和输出"
-    elif interactions and not first_runs:
+    elif interactions and outcomes.get("first_runs") == 0:
         action, next_mechanism, multiplier = "improve_asset", "product_embedded", 0.75
         reason = "有互动但没有首用，先修资产和承接"
-    elif actions >= 30 and not interactions:
+    elif actions >= 30 and outcomes.get("qualified_interactions") == 0:
         action, next_mechanism, multiplier = "switch_audience_or_hook", "borrowed_audience", 0.5
         reason = "已有足够动作但没有合格互动，换受众或钩子，不盲目加量"
     else:
@@ -203,8 +236,8 @@ def adjust_strategy(context, card, outcomes):
         reason = "样本仍不足，继续探索并保留下一轮判断"
     return {"action": action, "next_mechanism": next_mechanism,
             "allocation_multiplier": multiplier, "reason": reason,
-            "evidence": {"actions": actions, "qualified_interactions": interactions,
-                         "first_runs": first_runs, "accepted_results": accepted, "second_use": second},
+            "evidence": {key: outcomes.get(key) for key in ("actions", "qualified_interactions", "first_runs",
+                                                         "accepted_results", "second_use")},
             "evidence_status": "observed_context_not_causal_proof"}
 
 
@@ -212,14 +245,17 @@ STATUS_SELECTED = "SELECTED"
 STATUS_NO_FEASIBLE = "NO_FEASIBLE_STRATEGY"
 
 
-def recommend(context, outcomes, *, with_examples: bool = True):
+def recommend(context, outcomes, *, with_examples=True, **options):
     """选择并调整策略；没有可执行策略时给出显式状态，不拿候选凑数。
 
     以前所有策略都缺输入时仍会取评分最高的候选进入调整，产出"基于不可执行
     策略的规划"。现在把这种情况标成 `NO_FEASIBLE_STRATEGY`，返回缺失输入，
     让上游先补资产/授权/事件，再谈调整。
     """
-    selection = select_strategy(context, with_examples=with_examples)
+    selection = select_strategy(context, with_examples=with_examples, outcomes=outcomes, **options)
+    if selection["selection_mode"] == "host_decision":
+        plan = selection["portfolio"]["plan"]
+        return dict(selection, status=plan["decision"].upper(), adjustment=None, next_action=plan["revisit_when"])
     if not selection["selected"]:
         top = selection["candidates"][0] if selection["candidates"] else {}
         return dict(selection, status=STATUS_NO_FEASIBLE,
