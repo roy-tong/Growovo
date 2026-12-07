@@ -2044,7 +2044,8 @@ PHASE_MECHANISMS = {
 def recommend(facts: Dict[str, Any], goal_id: str = "", *, channels: Optional[List[str]] = None,
               phase: str = "cold_start", risk_max: str = "white",
               max_picks: int = 6, include_stale: bool = False,
-              today: Optional[str] = None) -> Dict[str, Any]:
+              today: Optional[str] = None, strategy_context=None, proposal=None,
+              adapter=None, data=None) -> Dict[str, Any]:
     """按产品事实包（可选目标）选一个战术组合，返回入选理由与完整战术参数。
 
     打分（透明规则）：
@@ -2121,8 +2122,28 @@ def recommend(facts: Dict[str, Any], goal_id: str = "", *, channels: Optional[Li
     notes = [goal_note] if goal_note else []
     if not picks:
         notes.append("没有同时满足渠道与风险约束的战术：放宽 --risk-max 或 --include-stale")
-    return {"family": family, "phase": phase, "risk_max": risk_max,
-            "picks": picks, "notes": notes}
+    from . import strategy_intelligence
+    context = dict(strategy_context or {})
+    context.setdefault("intent", family)
+    context.setdefault("stage", "early" if phase == "cold_start" else "growth")
+    context.setdefault("goal", goal_id or family)
+    context.setdefault("facts", facts)
+    context.setdefault("channels", sorted(wanted_channels))
+    context["risk_max"] = risk_max
+    decision = strategy_intelligence.select_strategy(context, with_examples=False, proposal=proposal,
+                                                   adapter=adapter, data=data)
+    if decision["selection_mode"] == "host_decision":
+        plan = decision["portfolio"]["plan"]
+        active = plan["phases"][0] if plan["phases"] else {}
+        picks = []
+        for key in active.get("choices", []):
+            if key in TACTICS:
+                row = spec(key)
+                picks.append(dict(row, mechanism_name=MECHANISMS[row["mechanism"]]["name"],
+                                  why=[active["rationale"]]))
+    return {"family": family, "phase": phase, "risk_max": risk_max, "picks": picks, "notes": notes,
+            "selection_mode": decision["selection_mode"], "portfolio": decision["portfolio"]}
+
 
 
 def stale(today: Optional[str] = None) -> List[Dict[str, Any]]:

@@ -368,6 +368,8 @@ TOOLS = [
         "description": "只读策略推演：从产品事实包和复盘口径算出主渠道、保留清单、不做清单、冷启动五阶段、放大条件、风控映射。",
         "inputSchema": {"type": "object", "properties": {
             "facts": {"type": "object", "description": "产品事实包（同 mkt gtm diagnose）"},
+            "compose": {"type": "boolean", "description": "返回可供当前宿主组合的策略请求"},
+            "context": {"type": "object"}, "proposal": {"type": "object"},
             "retro_facts": {"type": "object"}}, "required": ["facts"]},
     },
     {
@@ -481,17 +483,20 @@ TOOLS = [
     },
     {
         "name": "mkt_tactics",
-        "description": "非常规增长战术知识库（82 条/19 机制族/11 红线，四轮研究沉淀）："
+        "description": "增长机制、战术与平台回复策略。portfolio 按场景生成宿主请求或核验分阶段提案，"
                        "list 筛选、show 看全文、recommend 按产品事实与目标选战术组合、"
                        "forbidden 已证伪做法、stale 证据过期。只读，执行走既有审批路径。",
         "inputSchema": {"type": "object", "properties": {
             "action": {"type": "string",
-                       "enum": ["list", "show", "recommend", "forbidden", "stale"]},
+                       "enum": ["list", "show", "recommend", "portfolio", "usage", "forbidden", "stale"]},
             "id": {"type": "string", "description": "show：战术 id"},
             "channel": {"type": "string"}, "mechanism": {"type": "string"},
             "risk_max": {"type": "string", "enum": ["white", "light_gray", "gray"]},
             "status": {"type": "string", "enum": ["", "usable", "proposed"]},
             "include_stale": {"type": "boolean"},
+            "context": {"type": "object", "description": "目标、场景、受众、渠道、资产、组合约束、portfolio_id"},
+            "outcomes": {"type": "object", "description": "实测业务观察；缺失保持未知"},
+            "proposal": {"type": "object", "description": "宿主对当前请求给出的组合提案"},
             "facts": {"type": "object", "description": "recommend：产品事实包"},
             "goal_id": {"type": "string"},
             "phase": {"type": "string", "enum": ["cold_start", "scale"]},
@@ -990,6 +995,12 @@ def _call_tool(name, args):
             analysis = {"channels": rows, "waste": retro.waste(rows)}
         st = strategy.build(args["facts"]["product"], focus=payload["focus"],
                             analysis=analysis)
+        if args.get("compose") or "context" in args or "proposal" in args:
+            from core import strategy_intelligence
+            context = dict(st["strategy_context"], facts=args["facts"])
+            context.update(args.get("context") or {})
+            return _text(strategy_intelligence.select_strategy(
+                context, with_examples=False, data=DATA, proposal=args.get("proposal"))["portfolio"])
         return _text({"strategy": st, "rendered": strategy.render(st)})
 
     if name == "mkt_platform_strategy":
@@ -1193,6 +1204,15 @@ def _call_tool(name, args):
     if name == "mkt_tactics":
         from core import tactics as reg
         action = str(args.get("action") or "list")
+        if action == "usage":
+            from core import strategy_portfolio
+            return _text(strategy_portfolio.usage(DATA))
+        if action == "portfolio":
+            from core import strategy_intelligence
+            decision = strategy_intelligence.select_strategy(
+                args.get("context") or {}, outcomes=args.get("outcomes"), proposal=args.get("proposal"),
+                data=DATA, with_examples=False)
+            return _text(decision["portfolio"])
         if action == "list":
             return _text(reg.suggest(
                 channel=str(args.get("channel") or ""),
@@ -1210,8 +1230,8 @@ def _call_tool(name, args):
             if not isinstance(facts, dict):
                 return _err("recommend 需要 facts（产品事实包对象）")
             return _text(reg.recommend(
-                facts, str(args.get("goal_id") or ""),
-                phase=str(args.get("phase") or "cold_start"),
+                facts, str(args.get("goal_id") or ""), strategy_context=args.get("context"),
+                data=DATA, proposal=args.get("proposal"), phase=str(args.get("phase") or "cold_start"),
                 risk_max=str(args.get("risk_max") or "white"),
                 include_stale=bool(args.get("include_stale"))))
         if action == "forbidden":

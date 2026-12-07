@@ -1,0 +1,14 @@
+{
+  "portfolio_id": "synthetic-maintainer-adoption",
+  "goal": "帮助维护者完成第一次数据核验，然后观察他们是否在第二个账期自己复用。",
+  "situation": "已有公开的维护者问题和一份可分享的样例报告。还没有人确认成功跑完，也没有许可公开客户数据。",
+  "audience": "维护开源计量工具的人",
+  "intent": "adoption",
+  "stage": "early",
+  "channels": ["github", "web"],
+  "quality_score": 82,
+  "product_assets": ["shareable", "demo"],
+  "paid_allowed": false,
+  "incompatible_pairs": [["volume_probability", "trust_nodes"]],
+  "note": "合成测试。先解决一个人的实际问题；对同一受众，在信任建立前避免追求发帖量。"
+}

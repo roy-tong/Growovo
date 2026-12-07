@@ -1760,6 +1760,7 @@ def _run(data_dir, *, go: bool = False, queue_path=None, max_actions: int = 0,
                                           for key, count in targets.items()}}
                     out = wave_summary_path(data_dir, night, wave, scheduled_scope.job_id())
                     _atomic_write_text(out, json.dumps(failure, ensure_ascii=False, indent=1))
+                    failure["summary_path"] = str(out.resolve())
                     return failure
         for site, row in (preflight_summary.get("channels") or {}).items():
             if not row.get("ok"):

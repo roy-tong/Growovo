@@ -153,6 +153,11 @@ def build(product: Dict[str, Any], focus: Optional[Dict[str, Any]] = None,
     launch_why = ((goal_plan.get("platforms") or {}).get("launch") or {}).get("why") \
         if goal_plan else "只用来换曝光和真实反馈，不背获客指标"
     return {
+        "strategy_context": {
+            "product": product, "goal": goal_plan.get("goal") or product.get("name"),
+            "channels": list(dict.fromkeys(c for c in [primary, launch, *sorted(support_ids)] if c)),
+            "constraints": constraints, "channel_observations": rows,
+        },
         "product": product.get("name", ""),
         "goal": goal_plan.get("goal") if goal_plan else None,
         "secondary": goal_plan.get("secondary") if goal_plan else None,

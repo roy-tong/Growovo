@@ -46,11 +46,16 @@ def register(parser):
     item.add_argument("--file", required=True)
     item.add_argument("--complete", action="store_true", help="声明当前事件观察完整，零事件才可计为 observed_zero")
     item = sub.add_parser("strategy-census", help="盘点策略语料、证据资格与使用边界")
-    item = sub.add_parser("strategy-select", help="按意图与业务条件选择动态策略")
-    item.add_argument("--file", required=True)
-    item = sub.add_parser("strategy-adjust", help="按真实结果调整下一机制和配额")
-    item.add_argument("--file", required=True)
-    item.add_argument("--outcomes", required=True)
+    for action in ("strategy-select", "strategy-adjust"):
+        item = sub.add_parser(action, help="根据业务目标、实际读数与全部策略候选形成分阶段组合")
+        item.add_argument("--file", required=True)
+        if action == "strategy-adjust":
+            item.add_argument("--outcomes", required=True)
+        source = item.add_mutually_exclusive_group()
+        source.add_argument("--planner-adapter", help="本地具名宿主配置")
+        source.add_argument("--proposal", help="交互宿主返回的策略提案 JSON")
+        item.add_argument("--save", action="store_true", help="按 portfolio_id 保存选择和读数")
+        item.add_argument("--request-only", action="store_true", help="仅输出供宿主决策的请求")
     item = sub.add_parser("preparation-status", help="只读查看备料任务和波次供给缺口")
     item.add_argument("--file", required=True)
     item.add_argument("--wave", default="")
@@ -451,14 +456,30 @@ def handle(args, data_dir):
             from . import growth_quality
             _emit(growth_quality.project_funnel(_read(args.file), complete_observation=args.complete))
         elif args.growth_action == "strategy-census":
+            from . import strategy_intelligence, strategy_portfolio
+            _emit(dict(strategy_intelligence.census(), usage=strategy_portfolio.usage(data_dir)))
+        elif args.growth_action in ("strategy-select", "strategy-adjust"):
             from . import strategy_intelligence
-            _emit(strategy_intelligence.census())
-        elif args.growth_action == "strategy-select":
-            from . import strategy_intelligence
-            _emit(strategy_intelligence.select_strategy(_read(args.file)))
-        elif args.growth_action == "strategy-adjust":
-            from . import strategy_intelligence
-            _emit(strategy_intelligence.recommend(_read(args.file), _read(args.outcomes)))
+            if args.request_only and (args.save or args.planner_adapter or args.proposal):
+                raise ValueError("--request-only cannot apply a proposal")
+            from . import strategy_portfolio
+            adapter = args.planner_adapter
+            if not (args.proposal or args.request_only or adapter):
+                adapter = strategy_portfolio.configured_adapter(data_dir)
+            options = dict(data=data_dir, adapter=adapter, persist=args.save,
+                           proposal=_read(args.proposal) if args.proposal else None)
+            context = _read(args.file)
+            observations = _read(args.outcomes) if args.growth_action == "strategy-adjust" else None
+            if adapter:
+                def verify_inputs():
+                    if _read(args.file) != context or (observations is not None and _read(args.outcomes) != observations):
+                        raise ValueError("strategy inputs changed while planning; request a new decision")
+                options["verify_inputs"] = verify_inputs
+            if args.growth_action == "strategy-adjust":
+                decision = strategy_intelligence.recommend(context, observations, **options)
+            else:
+                decision = strategy_intelligence.select_strategy(context, **options)
+            _emit(decision["portfolio"]["request"] if args.request_only else decision)
         elif args.growth_action == "preparation-status":
             from . import preparation_runtime
             _emit(preparation_runtime.status(data_dir, _read(args.file), args.wave))
@@ -699,6 +720,6 @@ def handle(args, data_dir):
         else:
             raise ValueError(f"未知 growth 动作 {args.growth_action}")
         return 0
-    except (ValueError, OSError, json.JSONDecodeError) as exc:
+    except (ValueError, OSError, RuntimeError, TimeoutError) as exc:
         print(f"growth error: {exc}", file=sys.stderr)
         return 2

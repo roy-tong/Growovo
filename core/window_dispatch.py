@@ -5,11 +5,10 @@ import datetime as dt
 import json
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
-from . import cycle_postmortem, cycle_scheduler, growth_host, reply_growth, scheduled_scope, strategy_intelligence
+from . import cycle_postmortem, cycle_scheduler, growth_host, reply_growth, scheduled_scope, strategy_intelligence, strategy_portfolio, tactics
 from .job_kernel import DEPENDENCY_OK, TERMINAL
 from .storage import AppendOnlyJSONL, AtomicJSONStore, FileLock
 
@@ -99,19 +98,58 @@ def snapshot(data, manifest, spec, now):
             channels.update(account_channels)
             ready.append(dict(observation, channels=account_channels,
                               brief=job.get("opportunity") or job.get("wave") or jid,
-                              reply_strategy_ids=job.get("reply_strategy_ids") or [],
+                              reply_strategy_ids=job.get("reply_strategy_ids") or [], tactic_ids=job.get("tactic_ids") or [],
                               business_targets=(job.get("ovo") or {}).get("business_targets") or
                               job.get("business_targets") or job.get("targets"), capacity=scope.get("capacity")))
             bindings[jid] = (path, scheduled_scope.digest(approval))
     context = dict(spec.get("strategy_context") or {}, channels=sorted(channels))
-    strategy = strategy_intelligence.select_strategy(context, with_examples=False) if ready or candidates else {}
+    strategy = strategy_intelligence.mechanism_selection(context, with_examples=False) if ready or candidates else {}
     for job in ready:
         job["mechanism_ids"] = [card["id"] for card in strategy["candidates"] if card["eligible"]
                                 and (not card["channels"] or set(card["channels"]).intersection(job["channels"]))]
     strategies = {c["id"]: c["principle"] for c in strategy.get("candidates", []) if c["eligible"]}
+    portfolio_id = context.get("portfolio_id")
+    active_plan = None
+    if portfolio_id:
+        revisions = strategy_portfolio.history(data, portfolio_id)
+        active_plan = revisions[-1] if revisions else None
+        choices = set(active_plan["phases"][0]["choices"]) if active_plan and active_plan["phases"] else set()
+        if context.get("channel_stop"):
+            choices.clear()
+        if choices and strategy:
+            # Recheck the current assets, channel, risk and freshness before offering a saved tactic.
+            current_cards = strategy_portfolio.catalog(context, strategy["candidates"])
+            choices = {key for key in choices if key in current_cards and not current_cards[key]["missing"]}
+        ready_jobs = []
+        for job in ready:
+            if job["kind"] == "wave":
+                # A concrete tactic must be named by the signed job, not inferred from its channel.
+                job["mechanism_ids"] = [key for key in job["mechanism_ids"] if key in choices]
+                reply_ids = set()
+                for channel in job["channels"]:
+                    options = strategy.get("reply_options", {}).get(channel, {})
+                    if (job["capacity"] or {}).get("targets", {}).get(channel + "/reply"):
+                        reply_ids.update(row["id"] for row in
+                                         options.get("target_strategies", []) + options.get("reply_patterns", []))
+                job["reply_strategy_ids"] = sorted(set(job["reply_strategy_ids"]) & choices & reply_ids)
+                job["tactic_ids"] = [key for key in job["tactic_ids"] if key in choices and key in tactics.TACTICS
+                                    and tactics.TACTICS[key]["mechanism"] in strategies
+                                    and (tactics.TACTICS[key]["channel"] in tactics.GENERIC_CHANNELS
+                                         or tactics.TACTICS[key]["channel"] in job["channels"])]
+                if not (job["mechanism_ids"] or job["reply_strategy_ids"] or job["tactic_ids"]):
+                    bindings.pop(job["job_id"], None)
+                    continue
+            ready_jobs.append(job)
+        ready = ready_jobs
+        for candidate in list(candidates):
+            card = strategy["reply_options"][candidate["platform"]]
+            candidate["allowed_strategies"] = [r["id"] for r in card["target_strategies"] if r["id"] in choices]
+            if not candidate["allowed_strategies"]:
+                bindings.pop(candidate["candidate_id"], None)
+                candidates.remove(candidate)
     return ({"goal": spec["goal"], "phase": phase, "start": spec["start"], "end": spec["end"],
              "jobs": ready, "candidates": candidates, "observations": observations, "issues": issues,
-             "mechanisms": strategies, "reply_options": strategy.get("reply_options", {})}, bindings)
+             "strategy_plan": active_plan, "mechanisms": strategies, "reply_options": strategy.get("reply_options", {})}, bindings)
 
 
 def wave_postmortems(data, observations, now):
@@ -139,22 +177,7 @@ def wave_postmortems(data, observations, now):
 
 
 def ask_host(adapter, request):
-    """Reuse the growth host's administrator-selected adapter and its request-file protocol."""
-    with tempfile.TemporaryDirectory(prefix="growovo-window-") as tmp:
-        root = Path(tmp)
-        path = root / "request.json"
-        path.write_text(json.dumps(request, ensure_ascii=False))
-        proc = subprocess.run(growth_host._argv(adapter, path, root, "window"), cwd=root,
-                              env=growth_host._environment(adapter), capture_output=True, text=True,
-                              timeout=min(600, max(1, int(adapter.get("timeout_seconds", 60)))))
-        if proc.returncode:
-            raise ValueError("planner exited %d" % proc.returncode)
-        proposal = root / "proposal.json"
-        output = proposal.read_text() if proposal.exists() else proc.stdout
-        decision = json.loads(output)
-        if not isinstance(decision, dict) or decision.get("producer_id") != adapter["producer_id"]:
-            raise ValueError("planner producer mismatch")
-        return decision
+    return growth_host.request_decision(adapter, request, purpose="window")
 
 
 def dispatch(data, path, jid):
@@ -249,7 +272,7 @@ def serve(data, manifest, *, adapter=None, go=False, once=False, poll_sec=5, clo
                         if not candidate or jid is not None or "wait_until" in decision:
                             raise ValueError("candidate outside current options")
                         card = fresh["reply_options"][candidate["platform"]]
-                        if decision.get("strategy_id") not in {r["id"] for r in card["target_strategies"]}:
+                        if decision.get("strategy_id") not in candidate.get("allowed_strategies", [r["id"] for r in card["target_strategies"]]):
                             raise ValueError("candidate strategy mismatch")
                         case = json.loads(eligible[cid][0].read_text())
                         if scheduled_scope.digest(case) != cid:
@@ -268,6 +291,8 @@ def serve(data, manifest, *, adapter=None, go=False, once=False, poll_sec=5, clo
                             raise ValueError("job outside current options")
                         job = next(row for row in fresh["jobs"] if row["job_id"] == jid)
                         options = set(job["mechanism_ids"]) if job["kind"] == "wave" else {"observe"}
+                        if fresh.get("strategy_plan") and job["kind"] == "wave":
+                            options.update(job["tactic_ids"])
                         for channel in job["channels"]:
                             card = fresh["reply_options"].get(channel, {})
                             if (job["capacity"] or {}).get("targets", {}).get(channel + "/reply"):

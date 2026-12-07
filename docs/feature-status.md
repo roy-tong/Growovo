@@ -1,5 +1,12 @@
 # Growovo: implementation status
 
+## Host-composed growth strategy (v1.11.0, 2026-12-07)
+
+- `mkt growth strategy-select` / `strategy-adjust` and `mkt tactic recommend` compose a staged portfolio from the goal, observations and all registered mechanisms, tactics and platform reply methods. The host returns `plan / wait / stop` with phases, an alternative, observation and stop conditions; `--request-only`, `--proposal`, `--planner-adapter` and `--save` share the same protocol. Missing observations stay null; a zero must be observed.
+- Saved portfolios carry a stable `portfolio_id`, revision history, current-phase-only choices and `outcomes.for_decision` attribution. A saved choice, tactic run, local candidate review, window dispatch and committed receipt are counted separately; ambiguous campaigns stay unknown rather than being assigned.
+- `adaptive_window` lets a host select one signed job or a bounded wait from a named window. Preview and candidate review perform no external write; the strategy portfolio does not grant authorization or replace the signed job.
+- **Verification:** 3231 offline tests and the zero-network demo pass. No external write, platform permission or business outcome is claimed by this release.
+
 ## Adaptive windows and cross-platform reply review (v1.10.0, 2026-12-05)
 
 - `mkt cycle jobs-serve --file adaptive-window.json` lets a named host planner select one signed job, one local reply review or a bounded wait from the current window. It rechecks the manifest, context, approval, strategy, capacity and receipt path before execution; preview and candidate review perform no external write.

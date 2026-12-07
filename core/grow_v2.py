@@ -1263,14 +1263,14 @@ class GrowRunV2:
             "status": data.get("status"),
             "task_state": task_state.normalize("grow_v2", data.get("status")),
         }
-        card["strategy"] = self._strategy_decision(data, card)
+        card["strategy"] = self._strategy_decision(data, card, data_dir)
         return card
 
     @staticmethod
-    def _strategy_decision(data: Dict[str, Any], card: Dict[str, Any]) -> Dict[str, Any]:
+    def _strategy_decision(data: Dict[str, Any], card: Dict[str, Any], data_dir=None) -> Dict[str, Any]:
         """把日结果卡映射成策略上下文并给出只读建议。
 
-        上下文只取显式字段：没有质量分就记 0，缺的输入由
+        上下文只取显式字段，缺少观察时保留空值，缺的输入由
         `strategy_intelligence.recommend` 的 `missing_inputs` 暴露，不猜。
         建议不自动修改执行参数——`continue` / `optimize` 仍由负责人决定。
         """
@@ -1287,24 +1287,29 @@ class GrowRunV2:
             "intent": str(data.get("intent") or "scale"),
             "stage": str(data.get("stage") or "early"),
             "channels": channels,
-            "quality_score": float(learning.get("quality_score") or 0),
-            "accepted_results": int(learning.get("accepted_results") or 0),
+            "portfolio_id": data.get("id"), "goal": card.get("goal"),
+            "quality_score": learning.get("quality_score"),
+            "accepted_results": learning.get("accepted_results"),
             "product_assets": list(data.get("product_assets") or []),
-            "paid_allowed": bool(data.get("paid_allowed")),
+            "paid_allowed": data.get("paid_allowed") is True,
             "event": data.get("event"),
         }
         outcomes = {
             "actions": int(published.get("total") or 0),
-            "qualified_interactions": int(readings.get("interactions") or 0),
-            "first_runs": int(readings.get("first_runs") or 0),
+            "qualified_interactions": readings.get("interactions"),
+            "first_runs": readings.get("first_runs"),
             "accepted_results": context["accepted_results"],
-            "second_use": int(learning.get("second_use") or 0),
+            "second_use": learning.get("second_use"),
             "quality_score": context["quality_score"],
             "channel_stop": learning.get("channel_stop"),
         }
         decision = strategy_intelligence.recommend(context, outcomes,
-                                                   with_examples=False)
+                                                   with_examples=False, data=data_dir)
+        request = decision["portfolio"]["request"]
         return {
+            "portfolio_id": context["portfolio_id"], "strategy_context": context, "observations": outcomes,
+            "last_host_plan": request["previous"], "context_basis": request["basis"],
+            "selection_mode": decision["selection_mode"],
             "decision_id": decision.get("decision_id"),
             "status": decision.get("status"),
             "selected": [row.get("id") for row in decision.get("selected") or []],
@@ -1425,7 +1430,12 @@ class GrowRunV2:
         if strategy:
             lines += ["", "## 策略建议（只读）",
                       f"- 状态：{strategy.get('status') or 'UNKNOWN'}"]
-            adjustment = strategy.get("adjustment") or {}
+            plan = strategy.get("last_host_plan") or {}
+            if plan:
+                lines.append(f"- 上次宿主决定：{plan['reason']}；重新评估条件：{plan['revisit_when']}")
+                for phase in plan.get("phases") or []:
+                    lines.append(f"- {phase['start_when']}（{phase['scope']}）：{'、'.join(phase['choices'])}")
+            adjustment = {} if plan else strategy.get("adjustment") or {}
             if adjustment:
                 lines.append(f"- 下一步：{adjustment.get('action')}"
                              f"（{adjustment.get('reason') or '按当前结果调整'}）")
