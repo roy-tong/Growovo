@@ -38,10 +38,23 @@ class GrowthLearningTest(unittest.TestCase):
              "major_errors": 0, "quality_score": 80})
         self.assertEqual(50.0, got["time_reduction_percent"])
         self.assertTrue(got["quality_not_below"])
+        self.assertEqual(30.0, got["manual_minutes_per_accepted"])
+        self.assertEqual(15.0, got["assisted_minutes_per_accepted"])
         with self.assertRaisesRegex(ValueError, "definition"):
             growth_learning.compare_baseline(
                 {"definition": "a", "human_minutes": 1, "accepted_tasks": 1},
                 {"definition": "b", "human_minutes": 1, "accepted_tasks": 1})
+
+    def test_missing_measurement_is_distinct_from_observed_zero(self):
+        manual = {"definition": "same-work", "human_minutes": 120, "accepted_tasks": 4}
+        assisted = {"definition": "same-work", "human_minutes": None, "accepted_tasks": 2}
+        result = growth_learning.compare_baseline(manual, assisted)
+        self.assertIsNone(result["time_reduction_percent"])
+        self.assertIsNone(result["assisted_minutes_per_accepted"])
+        self.assertIsNone(result["major_errors"])
+        result = growth_learning.compare_baseline(manual, dict(assisted, human_minutes=0))
+        self.assertEqual(100.0, result["time_reduction_percent"])
+        self.assertEqual(0.0, result["assisted_minutes_per_accepted"])
 
     def test_advice_targets_the_actual_funnel_break_and_requires_human_for_scope_changes(self):
         growth_experiments.create(self.data, self.sid, {

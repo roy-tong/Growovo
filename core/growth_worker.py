@@ -41,21 +41,8 @@ def run_once(data_dir, service_id, github_repo=None, gmail_sync=False, watch_top
     capture("recovery", lambda: growth_runtime.recover_expired(data_dir))
     capture("reconciliation", lambda: growth_execution.reconcile_pending(
         data_dir, service_id, by="growth-worker"))
-    capture("cycle", lambda: growth_cycle.due(data_dir, service_id))
-    if host_adapter:
-        capture("host_wake", lambda: growth_host.wake_due(
-            data_dir, service_id, host_adapter))
-    if execute_accepted_by:
-        capture("cycle_execute", lambda: growth_cycle.execute_proposed(
-            data_dir, service_id, by=execute_accepted_by))
-    if execute_accepted_by and host_adapter:
-        def feedback():
-            report = (components.get("cycle_execute") or {}).get("result") or {}
-            return growth_host.create_followups(
-                data_dir, service_id, report, host_adapter)
-        capture("execution_feedback", feedback)
-    if wave_id:
-        capture("legacy_wave", lambda: engagement_cycle.run(data_dir, go=True, wave_id=wave_id))
+    # Import current events before choosing work for this tick; the same receipts
+    # and scope checks still govern external actions.
     if github_repo:
         def sync_github():
             client = github_client or github_app.GitHubAppClient.from_env()
@@ -84,6 +71,21 @@ def run_once(data_dir, service_id, github_repo=None, gmail_sync=False, watch_top
         capture("pubsub", lambda: gmail_events.pull_notifications(
             data_dir, service_id, gmail_client or gmail_api.GmailClient.from_env(),
             pubsub_subscription, account=account))
+    capture("cycle", lambda: growth_cycle.due(data_dir, service_id))
+    if host_adapter:
+        capture("host_wake", lambda: growth_host.wake_due(
+            data_dir, service_id, host_adapter))
+    if execute_accepted_by:
+        capture("cycle_execute", lambda: growth_cycle.execute_proposed(
+            data_dir, service_id, by=execute_accepted_by))
+    if execute_accepted_by and host_adapter:
+        def feedback():
+            report = (components.get("cycle_execute") or {}).get("result") or {}
+            return growth_host.create_followups(
+                data_dir, service_id, report, host_adapter)
+        capture("execution_feedback", feedback)
+    if wave_id:
+        capture("legacy_wave", lambda: engagement_cycle.run(data_dir, go=True, wave_id=wave_id))
     cycle_id = str(cycle_id or uuid.uuid4().hex)
     heartbeat = {"last_run_at": _now(), "service_id": service_id,
                  "account": account, "cycle_id": cycle_id, "cycle": int(cycle),

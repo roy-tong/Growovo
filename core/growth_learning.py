@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+
 from . import action_resolution, growth_engagement, growth_experiments, growth_opportunities, growth_service
 
 
@@ -65,22 +67,38 @@ def compare_baseline(manual, assisted):
         for key in ("definition", "human_minutes", "accepted_tasks"):
             if key not in payload:
                 raise ValueError(f"baseline.{key} 必填")
+        for key in ("human_minutes", "quality_score"):
+            value = payload.get(key)
+            if value is None:
+                continue
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not math.isfinite(value) or value < 0):
+                raise ValueError(f"baseline.{key} 必须是有限非负数")
+        count = payload["accepted_tasks"]
+        if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+            raise ValueError("baseline.accepted_tasks 必须是非负整数")
     if manual["definition"] != assisted["definition"]:
         raise ValueError("两组 definition 必须一致")
-    before = float(manual["human_minutes"])
-    after = float(assisted["human_minutes"])
-    reduction = ((before - after) / before * 100) if before > 0 else None
+    before = manual["human_minutes"]
+    after = assisted["human_minutes"]
+    reduction = ((before - after) / before * 100) if before and after is not None else None
+    manual_per_delivery = (before / manual["accepted_tasks"]
+                           if before is not None and manual["accepted_tasks"] else None)
+    assisted_per_delivery = (after / assisted["accepted_tasks"]
+                             if after is not None and assisted["accepted_tasks"] else None)
     manual_quality = manual.get("quality_score")
     assisted_quality = assisted.get("quality_score")
     return {
         "definition": manual["definition"],
         "time_reduction_percent": round(reduction, 2) if reduction is not None else None,
+        "manual_minutes_per_accepted": manual_per_delivery,
+        "assisted_minutes_per_accepted": assisted_per_delivery,
         "manual": manual,
         "assisted": assisted,
         "quality_not_below": (assisted_quality >= manual_quality
                               if manual_quality is not None and assisted_quality is not None else None),
         "accepted_task_delta": assisted["accepted_tasks"] - manual["accepted_tasks"],
-        "major_errors": assisted.get("major_errors", 0),
+        "major_errors": assisted.get("major_errors"),
         "causality": "not_claimed",
     }
 

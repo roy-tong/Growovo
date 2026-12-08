@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.12.0 — 2026-12-08
+
+### Added
+
+- Growth allocation can reduce future exposure for strategies with repeated weak results in complete, comparable observation windows.
+- `mkt growth content-request` creates a Folovo request, and `content-review` validates the approved draft's digest, platform and task before channel preparation.
+
+### Changed
+
+- Worker ticks ingest supported inbound events before selecting due work. Execution still uses the current signed authorization, quota and receipt rules.
+
 ## 1.11.0 — 2026-12-07
 
 ### Added

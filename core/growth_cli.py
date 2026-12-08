@@ -21,6 +21,17 @@ from . import output_strategy
 
 def register(parser):
     sub = parser.add_subparsers(dest="growth_action", required=True)
+    content = sub.add_parser("content-review", help="核对外部成稿并生成本地渠道备料")
+    content.add_argument("--file", required=True)
+    content.add_argument("--digest", required=True)
+    content.add_argument("--platform", required=True)
+    content.add_argument("--out", default="")
+    content.add_argument("--service-id", default="")
+    request = sub.add_parser("content-request", help="生成 Folovo 成稿请求")
+    request.add_argument("service_id")
+    request.add_argument("--brief", required=True)
+    request.add_argument("--platform", required=True)
+    request.add_argument("--audience", required=True)
     for name in ("compile", "start"):
         item = sub.add_parser(name)
         item.add_argument("--file", required=True)
@@ -358,7 +369,17 @@ def handle(args, data_dir):
         if not hasattr(args, name):
             setattr(args, name, value)
     try:
-        if args.growth_action == "delegate":
+        if args.growth_action == "content-review":
+            if not all(getattr(args, name, "") for name in ("file", "digest", "platform")):
+                raise ValueError("content-review 需要 file、digest 和 platform")
+            _emit(growth_assets.review_content_artifact(
+                _read(args.file), args.digest, args.platform, getattr(args, "service_id", "")), args.out)
+        elif args.growth_action == "content-request":
+            if not all(getattr(args, name, "") for name in ("service_id", "brief", "platform", "audience")):
+                raise ValueError("content-request 需要 service_id、brief、platform 和 audience")
+            _emit(growth_assets.content_request(
+                data_dir, args.service_id, args.brief, args.platform, args.audience))
+        elif args.growth_action == "delegate":
             from . import growth_mandate
             objective, repo_path = args.objective, args.repo
             channels, mode, success = args.channel or None, args.mode, args.success

@@ -8,7 +8,48 @@ import re
 import subprocess
 from pathlib import Path
 
-from . import growth_runtime
+from . import growth_runtime, growth_service
+from . import knowledge_bridge
+
+
+def content_request(data_dir, service_id, brief, platform, audience):
+    service = growth_service.load(data_dir, service_id)
+    if not all(isinstance(value, str) and value.strip() for value in (brief, platform, audience)):
+        raise ValueError("content request needs a brief, platform and audience")
+    product = service["goal"].get("product") or {}
+    name = str(product.get("name") or "").strip()
+    return {"tool": "folovo_start", "arguments": {
+        "input": "Editorial brief\n" + brief.strip(), "type": "text", "platform": platform.strip(),
+        "audience": audience.strip(), "intent": "article",
+        "context": {"schema": "folovo.host-context/1",
+                    "product": {"name": name} if name else {},
+                    "source": {"task_id": service_id}},
+    }, "send_authorized": False}
+
+
+def review_content_artifact(document, digest, platform, service_id=""):
+    """Bind a draft handoff to reviewed bytes and the intended channel."""
+    shared = knowledge_bridge.load_content_module("artifacts")
+    if shared is None:
+        raise ValueError("content handoff requires ovo-lab")
+    artifact = shared.require_artifact(document)
+    actual = shared.artifact_digest(artifact)
+    if actual != digest:
+        raise ValueError("content artifact digest does not match")
+    if artifact["platform"] != platform or not platform:
+        raise ValueError("content artifact platform does not match")
+    if service_id and artifact["provenance"].get("source_task_id") != service_id:
+        raise ValueError("content artifact belongs to a different growth task")
+    if artifact["status"] != "draft_ready" or artifact["delivery_state"] != "not_submitted":
+        raise ValueError("content artifact must be an unsubmitted draft")
+    if not any(check["id"] == "draft_approval" and check["verdict"] == "PASS"
+               for check in artifact["checks"]):
+        raise ValueError("content artifact requires draft approval evidence")
+    if any(check["verdict"] == "FAIL" for check in artifact["checks"]):
+        raise ValueError("content artifact has failed checks")
+    return {"artifact_id": artifact["artifact_id"], "platform": platform, "digest": actual,
+            "text": artifact["content"], "checks": shared.summary(artifact)["checks"],
+            "send_authorized": False}
 
 
 def _safe(value, label):

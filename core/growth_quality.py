@@ -150,6 +150,53 @@ def _distribute(rows, total):
     return counts
 
 
+def pruning_evidence(spec):
+    """Identify weak strategies using repeated, complete and comparable windows."""
+    if not isinstance(spec, dict):
+        raise ValueError("pruning must be an object")
+    minimum = spec.get("minimum_actions")
+    floor = spec.get("minimum_accepted_per_100")
+    if (type(minimum) is not int or minimum < 1 or type(floor) not in (int, float)
+            or not 0 < floor <= 100):
+        raise ValueError("pruning requires positive minimum_actions and minimum_accepted_per_100")
+    windows = spec.get("windows")
+    if not isinstance(windows, list):
+        raise ValueError("pruning.windows must be an array")
+    by_candidate = defaultdict(list)
+    window_ids, event_ids = set(), set()
+    for window in windows:
+        if not isinstance(window, dict) or not isinstance(window.get("id"), str) or not window["id"].strip():
+            raise ValueError("each pruning window needs an ID")
+        window_id = window["id"]
+        if window_id in window_ids:
+            raise ValueError("pruning windows must be distinct")
+        window_ids.add(window_id)
+        if window.get("observation_complete") is not True:
+            continue
+        events = window.get("events")
+        if not isinstance(events, list) or not all(isinstance(row, dict) for row in events):
+            raise ValueError("pruning window events must be objects")
+        ids = {event.get("event_id") for event in events if isinstance(event.get("event_id"), str)}
+        if len(ids) != len(events) or event_ids & ids:
+            raise ValueError("pruning windows contain overlapping or duplicate events")
+        event_ids.update(ids)
+        summary = project_funnel(events, complete_observation=True,
+                                 group_by=("campaign_id", "product", "persona"))
+        if summary["errors"]:
+            raise ValueError("pruning window contains invalid events")
+        for group in summary["groups"]:
+            key = group["key"]
+            scope = (key["campaign_id"], key["product"], key["persona"])
+            actions = group["counts"].get("committed", 0)
+            if not all(scope) or actions < minimum:
+                continue
+            accepted = group["unique_subjects"]["accepted_result"]
+            by_candidate[scope].append({"window": window_id, "actions": actions,
+                                        "accepted": accepted})
+    return {scope: rows for scope, rows in by_candidate.items() if len(rows) >= 2
+            and all(100 * row["accepted"] < floor * row["actions"] for row in rows)}
+
+
 def allocate(payload):
     total = int(payload.get("total_actions") or 0)
     floor = int(payload.get("min_quality_score", 65))
@@ -158,6 +205,7 @@ def allocate(payload):
         raise ValueError("total_actions 必须大于 0")
     if not 0 <= ratio <= 1:
         raise ValueError("explore_ratio 必须在 0 和 1 之间")
+    excluded = pruning_evidence(payload["pruning"]) if "pruning" in payload else {}
     rows = []
     for candidate in payload.get("candidates") or []:
         row = dict(candidate)
@@ -168,8 +216,12 @@ def allocate(payload):
         outcome_score = sum(observed) / len(observed) if observed else 0.5
         row["outcome_rates"] = rates
         row["priority_score"] = round(float(row.get("quality_score") or 0) * (0.5 + outcome_score), 4)
+        pruning = excluded.get((row.get("id"), row.get("product"), row.get("persona")))
         if float(row.get("quality_score") or 0) < floor:
             row.update(allocation=0, mode="excluded", reason="quality_below_floor")
+        elif pruning and not evidence.get("accepted_results"):
+            row.update(allocation=0, mode="excluded", reason="persistent_below_outcome_floor",
+                       pruning_evidence=pruning)
         else:
             row["mode"] = "exploit" if float(evidence.get("accepted_results") or 0) > 0 else "explore"
         rows.append(row)
