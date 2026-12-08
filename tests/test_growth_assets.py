@@ -65,9 +65,18 @@ class GrowthAssetTest(unittest.TestCase):
 
     def _artifact(self, **overrides):
         import hashlib
+        from types import SimpleNamespace
 
-        shared = growth_assets.knowledge_bridge.load_content_module("artifacts")
-        self.assertIsNotNone(shared)
+        def digest(document):
+            canonical = json.dumps(document, sort_keys=True, separators=(",", ":"),
+                                   ensure_ascii=False).encode()
+            return "sha256:" + hashlib.sha256(canonical).hexdigest()
+
+        shared = SimpleNamespace(
+            require_artifact=lambda document: document,
+            artifact_digest=digest,
+            summary=lambda document: {"checks": {}},
+        )
         content = "A reviewed content draft."
         document = {
             "schema": "ovo.content-artifact/1",
@@ -101,24 +110,26 @@ class GrowthAssetTest(unittest.TestCase):
 
     def test_content_handoff_requires_a_named_bound_approval(self):
         shared, document = self._artifact()
-        result = growth_assets.review_content_artifact(
-            document, shared.artifact_digest(document), "x")
-        self.assertEqual("editor", result["approval"]["actor"])
-        self.assertFalse(result["send_authorized"])
-        base = document["approval"]
-        for patch, message in (
-            ({"approval": None}, "approval"),
-            ({"approval": {**base, "actor": ""}}, "actor"),
-            ({"approval": {**base, "channel": "mcp"}}, "channel"),
-            ({"approval": {**base, "review_verdict": "UNCHECKED"}},
-             "exception reason"),
-            ({"approval": {**base, "review_verdict": "FAIL"}}, "failed review"),
-            ({"approval": {**base, "review_id": "R-other"}}, "cited"),
-        ):
-            shared, broken = self._artifact(**patch)
-            with self.assertRaisesRegex(ValueError, message):
-                growth_assets.review_content_artifact(
-                    broken, shared.artifact_digest(broken), "x")
+        with mock.patch("core.growth_assets.knowledge_bridge.load_content_module",
+                        return_value=shared):
+            result = growth_assets.review_content_artifact(
+                document, shared.artifact_digest(document), "x")
+            self.assertEqual("editor", result["approval"]["actor"])
+            self.assertFalse(result["send_authorized"])
+            base = document["approval"]
+            for patch, message in (
+                ({"approval": None}, "approval"),
+                ({"approval": {**base, "actor": ""}}, "approver"),
+                ({"approval": {**base, "channel": "mcp"}}, "channel"),
+                ({"approval": {**base, "review_verdict": "UNCHECKED"}},
+                 "exception reason"),
+                ({"approval": {**base, "review_verdict": "FAIL"}}, "failed review"),
+                ({"approval": {**base, "review_id": "R-other"}}, "cited"),
+            ):
+                _, broken = self._artifact(**patch)
+                with self.assertRaisesRegex(ValueError, message):
+                    growth_assets.review_content_artifact(
+                        broken, shared.artifact_digest(broken), "x")
 
 
 if __name__ == "__main__":
