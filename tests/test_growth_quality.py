@@ -74,6 +74,24 @@ class GrowthQualityTest(unittest.TestCase):
         self.assertEqual("explore", result["candidates"][0]["mode"])
         self.assertEqual(10, result["candidates"][0]["allocation"])
 
+    def test_pruning_requires_repeated_complete_observations_in_the_same_scope(self):
+        scope = {"campaign_id": "low", "product": "askovo", "persona": "researcher"}
+        first = {"id": "w1", "observation_complete": True,
+                 "events": [dict(scope, event_id="one", event_type="committed", subject_id="a")]}
+        second = {"id": "w2", "observation_complete": True,
+                  "events": [dict(scope, event_id="two", event_type="committed", subject_id="b")]}
+        spec = {"minimum_actions": 1, "minimum_accepted_per_100": 10,
+                "windows": [first, second]}
+        candidates = [{"id": "low", "product": "askovo", "persona": "researcher", "quality_score": 80},
+                      {"id": "other", "product": "askovo", "persona": "researcher", "quality_score": 80}]
+        report = growth_quality.allocate({"total_actions": 10, "candidates": candidates, "pruning": spec})
+        self.assertEqual(0, report["candidates"][0]["allocation"])
+        self.assertEqual("persistent_below_outcome_floor", report["candidates"][0]["reason"])
+        self.assertEqual(10, report["candidates"][1]["allocation"])
+        self.assertEqual({}, growth_quality.pruning_evidence(dict(spec, windows=[first, dict(second, observation_complete=False)])))
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            growth_quality.pruning_evidence(dict(spec, windows=[first, dict(second, events=first["events"])]))
+
     def test_incomplete_funnel_does_not_zero_fill_candidate_evidence(self):
         payload = {"candidates": [{"id": "c", "quality_score": 80, "evidence": {}}]}
         events = [{"event_id": "a", "event_type": "committed", "campaign_id": "c",
