@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.13.0 — 2026-12-09
+
+### Changed
+
+- Folovo content handoffs now require a named human approval record: approver, approval time, review ID, review verdict, content hash and channel. A non-passing review needs an explicit exception reason; a failed review is refused.
+- A handoff artifact without a bound approval record is rejected before channel preparation. The check still grants no send authorization.
+
+### Verification
+
+- `tests/test_growth_assets.py` covers the accepted approval and the missing, mismatched, non-human, failed-review and exception cases. The full suite has three environment-only failures because `gh` is not installed; no platform write is claimed.
+
 ## 1.12.0 — 2026-12-08
 
 ### Added
