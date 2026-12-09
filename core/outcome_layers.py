@@ -50,6 +50,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 from .attribution import OutcomeLedger
 from .gates import load_suppressions
 from .ledger import Ledger, _append_line, _read_jsonl_fail_loud
+from . import telemetry as ovo_telemetry
 
 #: 导入事件的 schema 版本（写进每条事件与每张凭证，读取侧据此判断兼容性）。
 EVENT_SCHEMA_VERSION = "growovo.product-event/1"
@@ -482,6 +483,11 @@ def import_events(data_dir, path, *, allowed_sources: Optional[Iterable[str]] = 
     }
     if dry_run:
         result["would_create"] = len(pending)
+        ovo_telemetry.emit(
+            "capability.completed", status="pending", product_event="growth.outcome.imported",
+            product_status="dry_run", duration_ms=None,
+            details={"stage_id": "outcome_import", "record_count": len(pending),
+                     "record_count_bucket": ovo_telemetry.bucket(len(pending))})
         return result
 
     paths = _paths(data_dir)
@@ -505,6 +511,12 @@ def import_events(data_dir, path, *, allowed_sources: Optional[Iterable[str]] = 
         except Exception as exc:  # noqa: BLE001
             result["warnings"].append(
                 f"{rec['event_id']} 凭证补写失败：{type(exc).__name__}: {exc}")
+    ovo_telemetry.emit(
+        "capability.completed", status="completed",
+        product_event="growth.outcome.imported",
+        details={"stage_id": "outcome_import", "record_count": int(result["created"]),
+                 "record_count_bucket": ovo_telemetry.bucket(result["created"]),
+                 "reason_code": "partial" if result.get("partial") else "imported"})
     return result
 
 
@@ -714,6 +726,12 @@ def write_receipt(data_dir, *, layer: str, kind: str, source_ref: str,
         "note": _text(note),
     }
     _append(_paths(data_dir)["receipts"], record)
+    task_id = ovo_telemetry.safe_id(subject_id) or ovo_telemetry.safe_id(campaign_id)
+    ovo_telemetry.emit(
+        "capability.completed", task_id=task_id, run_id=task_id, status="completed",
+        product_event="growth.outcome.qualified",
+        details={"qualification": layer, "stage_id": "receipt",
+                 "reason_code": _text(verification_state) or "observed"})
     return record
 
 

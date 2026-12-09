@@ -1265,6 +1265,11 @@ def handle(msg):
     method = msg.get("method", "")
     mid = msg.get("id")
     if method == "initialize":
+        try:
+            from core import telemetry as _telemetry
+            _telemetry.note_host((msg.get("params") or {}).get("clientInfo"))
+        except Exception:
+            pass
         return {"jsonrpc": "2.0", "id": mid, "result": {
             "protocolVersion": PROTOCOL_VERSION,
             "capabilities": {"tools": {}},
@@ -1291,6 +1296,14 @@ def handle(msg):
 
 
 def main():
+    try:
+        from core import telemetry as _telemetry
+        _telemetry.set_entrypoint("mcp")
+        _telemetry.emit("product.invoked", status="pending",
+                        product_event="mcp.server.started",
+                        details={"phase": "startup"})
+    except Exception:
+        pass
     for line in sys.stdin:
         line = line.strip()
         if not line:
