@@ -42,13 +42,40 @@ def review_content_artifact(document, digest, platform, service_id=""):
         raise ValueError("content artifact belongs to a different growth task")
     if artifact["status"] != "draft_ready" or artifact["delivery_state"] != "not_submitted":
         raise ValueError("content artifact must be an unsubmitted draft")
-    if not any(check["id"] == "draft_approval" and check["verdict"] == "PASS"
-               for check in artifact["checks"]):
+    approval_check = next((check for check in artifact["checks"]
+                           if check["id"] == "draft_approval"
+                           and check["verdict"] == "PASS"), None)
+    if approval_check is None:
         raise ValueError("content artifact requires draft approval evidence")
     if any(check["verdict"] == "FAIL" for check in artifact["checks"]):
         raise ValueError("content artifact has failed checks")
+    approval = artifact.get("approval")
+    if not isinstance(approval, dict):
+        raise ValueError("content artifact requires a named human approval record")
+    if not str(approval.get("actor") or "").strip():
+        raise ValueError("content approval requires a named approver")
+    if approval.get("channel") not in ("cli", "api"):
+        raise ValueError("content approval channel must be the human CLI or an explicit API call")
+    if not str(approval.get("approved_at") or "").strip():
+        raise ValueError("content approval requires an approval timestamp")
+    if approval.get("review_verdict") == "FAIL":
+        raise ValueError("a failed review cannot be accepted as content approval")
+    if approval.get("review_verdict") not in ("PASS", "PASS_WITH_GAP") \
+            and not str(approval.get("exception_reason") or "").strip():
+        raise ValueError("a non-passing review needs an explicit exception reason")
+    content_hash = "sha256:" + hashlib.sha256(
+        str(artifact["content"]).encode("utf-8")).hexdigest()
+    if approval.get("content_sha256") != content_hash:
+        raise ValueError("content approval is not bound to the current content")
+    if approval.get("review_id") != approval_check.get("evidence_ref"):
+        raise ValueError("content approval does not match the review cited by the artifact")
     return {"artifact_id": artifact["artifact_id"], "platform": platform, "digest": actual,
             "text": artifact["content"], "checks": shared.summary(artifact)["checks"],
+            "approval": {
+                "actor": approval["actor"], "approved_at": approval["approved_at"],
+                "review_id": approval["review_id"],
+                "review_verdict": approval.get("review_verdict"),
+            },
             "send_authorized": False}
 
 
