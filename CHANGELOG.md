@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.14.0 — 2026-12-10
+
+### Added
+
+- The action runner projects `capability.invoked` and each ledger terminal state into `ovo.capability-usage/2`. `committed`, `dry-run`, `indeterminate`, `failed`, `bounced`, `no-dm`, `suppressed` and target-level outcomes stay distinct; `indeterminate` is never folded into failure.
+- L1/L2/L3 receipts and imported product events emit qualification and import counts. Unknown cost and buyer acceptance remain outside the event.
+- The optional adapter keeps the action ledger authoritative and is fail-open when the family SDK is absent.
+
+### Verification
+
+- Targeted action, operations, outcome-layer, browser-attach, cycle, MCP and handoff suites: 208 passed. The full local suite has three pre-existing environment-only failures because `gh` is not installed; the release runner installs it.
+
 ## 1.13.0 — 2026-12-09
 
 ### Changed

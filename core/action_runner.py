@@ -19,6 +19,7 @@ transport=browser-attach 是 X publish/reply、GitHub reply、Discord publish/re
 owner-attested、页面身份、pause/DNC/quota/readback；统一回执、任务结果与操作日志。
 """
 import os
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -26,6 +27,7 @@ from .ledger import Ledger
 from .planlint import enforce_approval
 from .safety import is_paused
 from .workspace import resolve
+from . import telemetry as ovo_telemetry
 
 WRITE_ACTIONS = {"publish", "reply", "message", "engage"}
 READ_ACTIONS = {"search", "inbox", "audit"}
@@ -540,8 +542,55 @@ def run_action(**kwargs):
     if lease_guard is not None:
         lease_guard.ensure()
     started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    record = _dispatch_action(**kwargs)
+    task_id = (ovo_telemetry.safe_id(ops_context.get("run_id"))
+               or ovo_telemetry.safe_id(ops_context.get("queue_item_id")))
+    channel = str(kwargs.get("channel") or "unknown").lower()
+    action = str(kwargs.get("action") or "unknown").lower()
+    started = time.monotonic()
+    ovo_telemetry.emit(
+        "capability.invoked", task_id=task_id, run_id=task_id, status="pending",
+        product_event="growth.action.started",
+        details={"channel": channel if channel.isidentifier() else "unknown",
+                 "action_type": action if action.isidentifier() else "unknown",
+                 "stage_id": "action"})
+    try:
+        if task_id:
+            with ovo_telemetry.bind(task_id=task_id, run_id=task_id):
+                record = _dispatch_action(**kwargs)
+        else:
+            record = _dispatch_action(**kwargs)
+    except Exception as error:
+        ovo_telemetry.emit(
+            "capability.failed", task_id=task_id, run_id=task_id, status="failed",
+            duration_ms=int((time.monotonic() - started) * 1000),
+            error_code=type(error).__name__, product_event="growth.action.failed",
+            details={"channel": channel, "action_type": action, "stage_id": "action"})
+        raise
     finished_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    if isinstance(record, dict):
+        result = str(record.get("result") or "").strip().lower()
+        event_type, product_event, status = {
+            "committed": ("capability.completed", "growth.action.completed", "completed"),
+            "dry-run": ("capability.completed", "growth.action.completed", "pending"),
+            "indeterminate": ("capability.completed", "growth.action.indeterminate",
+                              "indeterminate"),
+            "failed": ("capability.failed", "growth.action.failed", "failed"),
+            "suppressed": ("capability.blocked", "growth.action.blocked", "blocked"),
+            "bounced": ("capability.blocked", "growth.action.blocked", "blocked"),
+            "no-dm": ("capability.blocked", "growth.action.blocked", "blocked"),
+            "target_rejected": ("capability.blocked", "growth.action.blocked", "blocked"),
+            "unavailable_or_unrenderable": ("capability.blocked", "growth.action.blocked",
+                                            "blocked"),
+        }.get(result, ("capability.completed", "growth.action.completed", "unknown"))
+        ovo_telemetry.emit(
+            event_type, task_id=task_id, run_id=task_id, status=status,
+            duration_ms=int((time.monotonic() - started) * 1000),
+            error_code=result if status == "failed" else (
+                result if status == "blocked" else None),
+            product_status=result or None,
+            product_event=product_event,
+            details={"channel": channel, "action_type": action, "stage_id": "action",
+                     "reason_code": result or "unknown"})
     if kwargs.get("go") and isinstance(record, dict):
         data = Path(kwargs.get("data_dir") or resolve())
         try:
