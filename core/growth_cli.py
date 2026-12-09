@@ -26,7 +26,7 @@ def register(parser):
     content.add_argument("--digest", required=True)
     content.add_argument("--platform", required=True)
     content.add_argument("--out", default="")
-    content.add_argument("--service-id", default="")
+    content.add_argument("--service-id", required=True)
     request = sub.add_parser("content-request", help="生成 Folovo 成稿请求")
     request.add_argument("service_id")
     request.add_argument("--brief", required=True)
@@ -370,8 +370,8 @@ def handle(args, data_dir):
             setattr(args, name, value)
     try:
         if args.growth_action == "content-review":
-            if not all(getattr(args, name, "") for name in ("file", "digest", "platform")):
-                raise ValueError("content-review 需要 file、digest 和 platform")
+            if not all(getattr(args, name, "") for name in ("file", "digest", "platform", "service_id")):
+                raise ValueError("content-review 需要 file、digest、platform 和 service_id")
             _emit(growth_assets.review_content_artifact(
                 _read(args.file), args.digest, args.platform, getattr(args, "service_id", "")), args.out)
         elif args.growth_action == "content-request":

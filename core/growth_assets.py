@@ -27,7 +27,7 @@ def content_request(data_dir, service_id, brief, platform, audience):
     }, "send_authorized": False}
 
 
-def review_content_artifact(document, digest, platform, service_id=""):
+def review_content_artifact(document, digest, platform, service_id):
     """Bind a draft handoff to reviewed bytes and the intended channel."""
     shared = knowledge_bridge.load_content_module("artifacts")
     if shared is None:
@@ -38,7 +38,9 @@ def review_content_artifact(document, digest, platform, service_id=""):
         raise ValueError("content artifact digest does not match")
     if artifact["platform"] != platform or not platform:
         raise ValueError("content artifact platform does not match")
-    if service_id and artifact["provenance"].get("source_task_id") != service_id:
+    if not str(service_id or "").strip():
+        raise ValueError("content review requires the originating growth service id")
+    if artifact["provenance"].get("source_task_id") != service_id:
         raise ValueError("content artifact belongs to a different growth task")
     if artifact["status"] != "draft_ready" or artifact["delivery_state"] != "not_submitted":
         raise ValueError("content artifact must be an unsubmitted draft")
