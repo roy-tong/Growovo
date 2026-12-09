@@ -90,6 +90,7 @@ class GrowthAssetTest(unittest.TestCase):
                 "platform_pack_digest": "sha256:" + "0" * 64,
                 "prompt_recipe_version": "",
                 "source_digest": "sha256:" + "1" * 64,
+                "source_task_id": "svc-test",
             },
             "checks": [{"id": "draft_approval", "verdict": "PASS", "evidence_ref": "R1"}],
             "approval": {
@@ -113,7 +114,7 @@ class GrowthAssetTest(unittest.TestCase):
         with mock.patch("core.growth_assets.knowledge_bridge.load_content_module",
                         return_value=shared):
             result = growth_assets.review_content_artifact(
-                document, shared.artifact_digest(document), "x")
+                document, shared.artifact_digest(document), "x", "svc-test")
             self.assertEqual("editor", result["approval"]["actor"])
             self.assertFalse(result["send_authorized"])
             base = document["approval"]
@@ -129,7 +130,13 @@ class GrowthAssetTest(unittest.TestCase):
                 _, broken = self._artifact(**patch)
                 with self.assertRaisesRegex(ValueError, message):
                     growth_assets.review_content_artifact(
-                        broken, shared.artifact_digest(broken), "x")
+                        broken, shared.artifact_digest(broken), "x", "svc-test")
+            with self.assertRaisesRegex(ValueError, "service id"):
+                growth_assets.review_content_artifact(
+                    document, shared.artifact_digest(document), "x", "")
+            with self.assertRaisesRegex(ValueError, "different growth task"):
+                growth_assets.review_content_artifact(
+                    document, shared.artifact_digest(document), "x", "svc-other")
 
 
 if __name__ == "__main__":
