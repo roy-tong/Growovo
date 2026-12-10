@@ -64,6 +64,56 @@ def _reuse_page(ctx, url_prefixes=None):
     return automation_page(ctx, url_prefixes)
 
 
+def _shared_browser():
+    import importlib
+    import sys
+    from pathlib import Path
+
+    try:
+        return importlib.import_module("ovo_runtime.browser")
+    except ImportError:
+        pass
+    for parent in Path(__file__).resolve().parents:
+        for name in ("ovo-lab", "ovo-acceptance"):
+            candidate = parent / name
+            if (candidate / "ovo_runtime" / "browser.py").is_file():
+                if str(candidate) not in sys.path:
+                    sys.path.insert(0, str(candidate))
+                return importlib.import_module("ovo_runtime.browser")
+    raise ImportError("scoped browser session requires ovo-lab (ovo_runtime.browser)")
+
+
+def session_for(page, *, scope="write_authorized", site="x", product="growovo",
+                authorization_token=""):
+    """Wrap one Playwright page in the shared scoped session.
+
+    ``write_authorized`` requires a non-empty token; the shared runtime enforces
+    the scope and hard-stops on botwall/interstitial challenges.
+    """
+    shared = _shared_browser()
+    BrowserSession = shared.BrowserSession
+    PlaywrightPageTransport = shared.PlaywrightPageTransport
+
+    token = authorization_token or os.environ.get("MKT_WRITE_AUTHORIZATION", "")
+    return BrowserSession(
+        PlaywrightPageTransport(page), product=product, scope=scope, site=site,
+        authorization_token=token,
+    )
+
+
+def guarded_goto(session, url, *, timeout_ms=None):
+    """Navigate through the scoped session (audit + botwall hard stop)."""
+    return session.navigate(url, **({"timeout_ms": timeout_ms} if timeout_ms else {}))
+
+
+def guarded_fill(session, selector, text):
+    return session.fill(selector, text)
+
+
+def guarded_click(session, selector):
+    return session.click(selector)
+
+
 def release_page(page):
     return None
 
