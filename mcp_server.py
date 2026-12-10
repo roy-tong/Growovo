@@ -1285,8 +1285,9 @@ def handle(msg):
         tool_name = str((msg.get("params") or {}).get("name") or "unknown")
         try:
             from core import telemetry as _telemetry
-            _telemetry.emit("product.invoked", status="pending",
-                            product_event="mcp.tool.started",
+            attempt_id = _telemetry.new_attempt_id()
+            _telemetry.emit("capability.invoked", status="pending",
+                            product_event="mcp.tool.started", attempt_id=attempt_id,
                             details={"phase": "tool", "intent": tool_name})
         except Exception:
             _telemetry = None
@@ -1298,13 +1299,25 @@ def handle(msg):
                                 status="failed" if failed else "completed",
                                 duration_ms=int((time.monotonic() - started) * 1000),
                                 error_code="tool_error" if failed else None,
-                                product_event="mcp.tool.completed",
+                                product_event="mcp.tool.completed", attempt_id=attempt_id,
                                 details={"phase": "tool", "intent": tool_name})
             return {"jsonrpc": "2.0", "id": mid, "result": res}
         except PlanNotApproved as exc:
+            if _telemetry is not None:
+                _telemetry.emit("capability.failed", status="failed",
+                                duration_ms=int((time.monotonic() - started) * 1000),
+                                error_code="plan_not_approved", product_event="mcp.tool.failed",
+                                attempt_id=attempt_id,
+                                details={"phase": "tool", "intent": tool_name})
             return {"jsonrpc": "2.0", "id": mid,
                     "result": _err(f"人审门禁: {exc}")}
         except (Exception, SystemExit) as exc:
+            if _telemetry is not None:
+                _telemetry.emit("capability.failed", status="failed",
+                                duration_ms=int((time.monotonic() - started) * 1000),
+                                error_code=type(exc).__name__, product_event="mcp.tool.failed",
+                                attempt_id=attempt_id,
+                                details={"phase": "tool", "intent": tool_name})
             return {"jsonrpc": "2.0", "id": mid,
                     "result": _err(f"{type(exc).__name__}: {exc}")}
     if mid is not None:  # 未知请求；notification 忽略
