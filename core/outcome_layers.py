@@ -726,7 +726,8 @@ def write_receipt(data_dir, *, layer: str, kind: str, source_ref: str,
         "note": _text(note),
     }
     _append(_paths(data_dir)["receipts"], record)
-    task_id = ovo_telemetry.safe_id(subject_id) or ovo_telemetry.safe_id(campaign_id)
+    # Never upload an external subject identity as a task id.
+    task_id = ovo_telemetry.safe_id(campaign_id)
     ovo_telemetry.emit(
         "capability.completed", task_id=task_id, run_id=task_id, status="completed",
         product_event="growth.outcome.qualified",

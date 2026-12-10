@@ -8378,6 +8378,15 @@ def main(argv=None):
     global DATA
     from core import workspace
     argv = list(sys.argv[1:] if argv is None else argv)
+    try:
+        from core import telemetry as _telemetry
+        _telemetry.set_entrypoint("cli")
+        _telemetry.emit("product.invoked", status="pending",
+                        product_event="cli.command.started",
+                        details={"phase": "cli",
+                                 "intent": (argv[0] if argv else "help")})
+    except Exception:
+        pass
     if argv and argv[0] == "case":
         acceptance_home = find_acceptance_home()
         if acceptance_home is None or not acceptance_home.is_dir():

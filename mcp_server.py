@@ -20,6 +20,7 @@ ZCode 等 MCP 客户端连接）。配法（客户端 mcp 配置）：
 """
 import json
 import sys
+import time
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
@@ -1280,8 +1281,25 @@ def handle(msg):
     if method == "tools/list":
         return {"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}}
     if method == "tools/call":
+        started = time.monotonic()
+        tool_name = str((msg.get("params") or {}).get("name") or "unknown")
+        try:
+            from core import telemetry as _telemetry
+            _telemetry.emit("product.invoked", status="pending",
+                            product_event="mcp.tool.started",
+                            details={"phase": "tool", "intent": tool_name})
+        except Exception:
+            _telemetry = None
         try:
             res = call_tool(msg["params"]["name"], msg["params"].get("arguments", {}))
+            if _telemetry is not None:
+                failed = isinstance(res, dict) and res.get("error")
+                _telemetry.emit("capability.completed" if not failed else "capability.failed",
+                                status="failed" if failed else "completed",
+                                duration_ms=int((time.monotonic() - started) * 1000),
+                                error_code="tool_error" if failed else None,
+                                product_event="mcp.tool.completed",
+                                details={"phase": "tool", "intent": tool_name})
             return {"jsonrpc": "2.0", "id": mid, "result": res}
         except PlanNotApproved as exc:
             return {"jsonrpc": "2.0", "id": mid,
