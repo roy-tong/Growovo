@@ -547,9 +547,10 @@ def run_action(**kwargs):
     channel = str(kwargs.get("channel") or "unknown").lower()
     action = str(kwargs.get("action") or "unknown").lower()
     started = time.monotonic()
+    attempt_id = ovo_telemetry.new_attempt_id()
     ovo_telemetry.emit(
         "capability.invoked", task_id=task_id, run_id=task_id, status="pending",
-        product_event="growth.action.started",
+        product_event="growth.action.started", attempt_id=attempt_id,
         details={"channel": channel if channel.isidentifier() else "unknown",
                  "action_type": action if action.isidentifier() else "unknown",
                  "stage_id": "action"})
@@ -588,7 +589,7 @@ def run_action(**kwargs):
             error_code=result if status == "failed" else (
                 result if status == "blocked" else None),
             product_status=result or None,
-            product_event=product_event,
+            product_event=product_event, attempt_id=attempt_id,
             details={"channel": channel, "action_type": action, "stage_id": "action",
                      "reason_code": result or "unknown"})
     if kwargs.get("go") and isinstance(record, dict):

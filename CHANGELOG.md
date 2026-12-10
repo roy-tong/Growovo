@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.15.2 — 2026-12-10
+
+### Fixed
+
+- Single actions carry one explicit attempt ID across start, completion, failure and readback.
+- MCP tools/call uses `capability.invoked` and records failed PlanNotApproved/exception paths.
+
+### Verification
+
+- Operations, outcome, MCP and browser-attach suites: 92 passed.
 ## 1.15.1 — 2026-12-10
 
 ### Added

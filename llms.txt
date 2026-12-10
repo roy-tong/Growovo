@@ -24,7 +24,7 @@ A general agent chooses the operating path. Growovo preserves authorization, ide
 
 ```bash
 # Stable
-<!--OVO:growovo-stable-->pipx install growovo==1.15.1
+<!--OVO:growovo-stable-->pipx install growovo==1.15.2
 mkt demo<!--/OVO:growovo-stable-->
 
 python3 mkt.py grow platforms
