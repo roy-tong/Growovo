@@ -42,9 +42,12 @@ try:
 except ImportError:  # standalone wheel: keep the family vocabulary locally
     _SHARED = None
 
-PROOF_SCHEMA = _SHARED.PROOF_SCHEMA if _SHARED else "ovo.proof/1"
-CHECKS_SCHEMA = _SHARED.CHECKS_SCHEMA if _SHARED else "ovo.proof-checks/1"
-REPLAY_SCHEMA = _SHARED.REPLAY_SCHEMA if _SHARED else "ovo.replay-manifest/1"
+_DEFAULT_PROOF_SCHEMA = "ovo.proof/1"
+_DEFAULT_CHECKS_SCHEMA = "ovo.proof-checks/1"
+_DEFAULT_REPLAY_SCHEMA = "ovo.replay-manifest/1"
+PROOF_SCHEMA = _SHARED.PROOF_SCHEMA if _SHARED else _DEFAULT_PROOF_SCHEMA
+CHECKS_SCHEMA = _SHARED.CHECKS_SCHEMA if _SHARED else _DEFAULT_CHECKS_SCHEMA
+REPLAY_SCHEMA = _SHARED.REPLAY_SCHEMA if _SHARED else _DEFAULT_REPLAY_SCHEMA
 SHARED_VALIDATOR_BOUNDARY = (_SHARED.SHARED_VALIDATOR_BOUNDARY if _SHARED
                              else "共享验证器只校验结构与投影一致，不验收业务结果")
 PROOF_STATUSES = (_SHARED.PROOF_STATUSES if _SHARED

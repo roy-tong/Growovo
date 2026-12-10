@@ -46,7 +46,7 @@ def _normalize(args):
     return args
 
 
-def call(_tool, _timeout=180, **args):
+def _local_call(_tool, _timeout=180, **args):
     _normalize(args)
     body = json.dumps({"action": _tool, "args": args, "session": SESSION}).encode("utf-8")
     last = None
@@ -68,6 +68,16 @@ def call(_tool, _timeout=180, **args):
             last = e
         time.sleep(1.5 * (attempt + 1))
     return {"ok": False, "error": {"code": "transport", "message": str(last)}}
+
+
+def call(_tool, _timeout=180, **args):
+    _normalize(args)
+    try:
+        from ovo_runtime.browser import post_json_command
+    except ImportError:
+        return _local_call(_tool, _timeout, **args)
+    return post_json_command(DAEMON, SESSION, _tool, args,
+                             timeout=_timeout, retries=RETRY_TRANSPORT)
 
 
 def data(_tool, **args):
