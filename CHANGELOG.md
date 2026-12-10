@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.15.1 — 2026-12-10
+
+### Added
+
+- Browser write readback emits `growth.action.readback` when an independent readback reference is available.
+
+### Verification
+
+- Browser-attach and operations suites: 36 passed.
 ## 1.15.0 — 2026-12-10
 
 ### Added
