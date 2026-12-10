@@ -19,7 +19,7 @@ Growovo is an AI-native revenue growth and B2B sales development service for sof
 
 ```bash
 # Stable
-<!--OVO:growovo-stable-->pipx install growovo==1.15.0
+<!--OVO:growovo-stable-->pipx install growovo==1.15.1
 mkt demo<!--/OVO:growovo-stable-->
 # Zero network and accounts: authorization, offline receipts, three refusals and a result card; writes ./data/demo
 ```

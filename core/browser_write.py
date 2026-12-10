@@ -399,6 +399,14 @@ def execute(channel: str, action: str, data_dir, *, text: str, target: Optional[
                     written = sid
                     result["status_binding"] = str(status.get("source") or "")
                     result["readback_ref"] = sid
+                    try:
+                        from . import telemetry as _telemetry
+                        _telemetry.emit("capability.completed", status="completed",
+                                        product_event="growth.action.readback",
+                                        details={"stage_id": "readback",
+                                                 "reason_code": "readback_ok"})
+                    except Exception:
+                        pass
                     result["ok"] = True
                 else:
                     key = "k%d" % (abs(hash(target)) % 10 ** 8)
