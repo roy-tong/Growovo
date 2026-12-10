@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "growovo"
-version = "1.14.0"
+version = "1.15.0"
 description = "Run small authorized GTM tasks and separate send receipts from qualified replies, product use and unknown outcomes."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -24,6 +24,9 @@ classifiers = [
 # offline CLI (status/demo/doctor/workflow/…) runs without it, but a normal
 # install should be able to drive a browser without extra steps.
 dependencies = ["playwright>=1.40"]
+
+[project.optional-dependencies]
+telemetry = ["ovo-lab>=0.17.0"]
 
 [project.scripts]
 mkt = "mkt:main"

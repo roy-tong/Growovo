@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.15.0 — 2026-12-10
+
+### Added
+
+- CLI startup and every MCP `tools/call` emit a per-invocation lifecycle; action and outcome projections keep their existing ledger semantics.
+- Outcome receipts no longer upload an external `subject_id` as a task id.
+
+### Verification
+
+- Targeted operations, outcome-layer, MCP, engagement-cycle and knowledge-bridge suites: 187 passed.
 ## 1.14.0 — 2026-12-10
 
 ### Added
