@@ -13,6 +13,12 @@ redlib 实例要过 JS 挑战——只有真浏览器能过，所以复用 CDP�
 """
 from __future__ import annotations
 
+# DEPRECATED (2026-12-10, T3-4): this platform harvester duplicates the shared
+# ``ovo_runtime.acquisition`` adapters. Keep it only for replaying existing jobs;
+# new collection goes through the shared runtime, and this file must not grow.
+DEPRECATED = "ovo_runtime.acquisition"
+
+
 import argparse
 import hashlib
 import json

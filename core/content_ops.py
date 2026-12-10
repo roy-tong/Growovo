@@ -15,6 +15,12 @@ Design principles:
 """
 from __future__ import annotations
 
+# FROZEN (2026-12-10, T4-1): Growovo no longer extends its own content
+# production or voice system. New content arrives as a Folovo approved
+# ``ovo.content-artifact/1``; this module stays for existing callers only.
+FROZEN = True
+
+
 import json
 import re
 from datetime import date, timedelta
