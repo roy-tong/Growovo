@@ -324,7 +324,7 @@ mkt growth preparation-status --file execution-plan.json --wave w01
 
 备料任务分三条支线，独立根任务可以在首波前启动：
 
-- 原创：生成标题 → 生成正文 → `my-voice` 审查当前正文哈希 → 冻结素材。
+- 原创：生成标题 → 生成正文 → `my-taste` 审查当前正文哈希 → 冻结素材。
 - 回帖：挖掘话题与 KOC → 资格判断 → 生成回复 → 回复策略审查 → 冻结素材。
 - 私信：挖掘对象 → 核验 DM 资格与整夜去重 → 生成邀请 → 内容审查 → 冻结素材。
 
@@ -351,7 +351,7 @@ mkt growth preparation-status --file execution-plan.json --wave w01
 
 调度报告的 `recovery.action` 区分 `wait`、`retry_same_job`、`approve_same_job`、`reload_job`、`diagnose_build`、`reconcile` 和 `new_recovery_job`。只有带 `retry_of` 且原审批范围与窗口仍有效的过期作业允许新建恢复作业；其他失败不换 campaign 或作业 ID 掩盖。tick 的 preparation 输出只含缺口、原因、任务状态、快照哈希／条数和状态路径，完整素材与 attempts 仍在状态文件中，不在每次输出里重复传输。
 
-当前实现不证明任何特定外部 miner、X DM 写路线、内容生成器或 my-voice reviewer 已完成生产验收。真实活动仍需分别核验 adapter、账号动作能力、合格素材和实际回执。
+当前实现不证明任何特定外部 miner、X DM 写路线、内容生成器或 my-taste reviewer 已完成生产验收。真实活动仍需分别核验 adapter、账号动作能力、合格素材和实际回执。
 
 ## 6.2 业务进展记录
 

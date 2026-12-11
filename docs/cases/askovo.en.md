@@ -25,7 +25,7 @@ The "value event" definition was pinned on day one: since Askovo is not yet on P
 
 **Build (completed 2026-10-31)**
 
-Five assets passed the my-voice style bar in one pass: landing page, Show HN post + first comment, comparison page, demo script, FAQ.
+Five assets passed the my-taste style bar in one pass: landing page, Show HN post + first comment, comparison page, demo script, FAQ.
 
 **Run (in progress, 2 of 3 channels executed)**
 

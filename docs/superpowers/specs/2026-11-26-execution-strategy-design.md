@@ -93,7 +93,7 @@ Originals:
 ```text
 generate-original-titles
 → generate-original-content
-→ review-originals-my-voice
+→ review-originals-my-taste
 → freeze-original-supply
 ```
 
@@ -117,7 +117,7 @@ mine-dm-prospects
 → freeze-dm-supply
 ```
 
-Independent roots start immediately. `review-originals-my-voice` requires a review record with reviewer `my-voice`, the current content hash, an explicit verdict, and concrete issues/revisions. It is not marked complete by calling a text linter or by writing `approved` without evidence. Other review tasks follow the same source-hash rule.
+Independent roots start immediately. `review-originals-my-taste` requires a review record with reviewer `my-taste`, the current content hash, an explicit verdict, and concrete issues/revisions. It is not marked complete by calling a text linter or by writing `approved` without evidence. Other review tasks follow the same source-hash rule.
 
 Task runners are explicit:
 
@@ -193,7 +193,7 @@ Tests are written before implementation and use no real accounts or external sen
 4. Missing targets, context, text, measurements, and DM qualification fail materialization.
 5. DM handles are globally unique; duplicate targets and quota overflow are rejected.
 6. Candidate counts never substitute for reviewed supply or trigger automatic backfill.
-7. Original preparation enforces title → content → my-voice review → freeze and stale-review invalidation.
+7. Original preparation enforces title → content → my-taste review → freeze and stale-review invalidation.
 8. Independent reply/DM roots start early; dependent tasks wait for their inputs.
 9. A wave with insufficient supply continues only missing branches, freezes when ready, and resumes later preparation after reconciliation.
 10. Queue/content/strategy changes invalidate approval. Unknown receipts and safety stops prevent further writes.
@@ -202,4 +202,4 @@ Tests are written before implementation and use no real accounts or external sen
 
 ## Scope boundary
 
-This change implements guided intake, the versioned strategy contract, preparation TODO/state management, wave snapshot gating, CLI projections, and scheduler integration with injected/local/miner/host adapters. It does not claim that a particular external miner, X DM browser route, host content generator, or my-voice reviewer is available in production. Those capabilities must be configured and independently accepted before a live campaign can become ready.
+This change implements guided intake, the versioned strategy contract, preparation TODO/state management, wave snapshot gating, CLI projections, and scheduler integration with injected/local/miner/host adapters. It does not claim that a particular external miner, X DM browser route, host content generator, or my-taste reviewer is available in production. Those capabilities must be configured and independently accepted before a live campaign can become ready.

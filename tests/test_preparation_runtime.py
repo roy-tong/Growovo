@@ -31,7 +31,7 @@ def ready_items(strategy, wave_id):
                                   qualification={"dm_open": True})
                 content = {"text": text, "sha256": sha}
                 if action == "publish":
-                    content["review"] = {"reviewer": "my-voice", "verdict": "pass",
+                    content["review"] = {"reviewer": "my-taste", "verdict": "pass",
                                          "source_sha256": sha}
                 items.append({
                     "id": "%s-%s-%s-%s" % (wave_id, product, key.replace("/", "-"), index),
@@ -197,7 +197,16 @@ class PreparationRuntimeTest(unittest.TestCase):
             self.tmp.name, self.strategy, "missing-wave")
         self.assertEqual("error", result["status"])
 
-    def test_stale_my_voice_review_does_not_make_supply_eligible(self):
+    def test_existing_review_keeps_eligibility_after_renaming(self):
+        items = ready_items(self.strategy, "w01")
+        items[0]["content"]["review"]["reviewer"] = "my-voice"
+        state = preparation_runtime.load_state(self.tmp.name, self.strategy)
+        state["supply"] = {"w01": {"items": items}}
+        preparation_runtime.save_state(self.tmp.name, self.strategy, state)
+        result = preparation_runtime.status(self.tmp.name, self.strategy, "w01")
+        self.assertEqual(30, result["eligible"])
+
+    def test_stale_my_taste_review_does_not_make_supply_eligible(self):
         items = ready_items(self.strategy, "w01")
         items[0]["content"]["review"]["source_sha256"] = "stale"
         state = preparation_runtime.load_state(self.tmp.name, self.strategy)

@@ -52,18 +52,37 @@ def search(query, *, limit=10, out=None, log=log):
     """只读：Algolia HN Search 公共 API（匿名、零凭据），抓标题+链接+分值。
 
     与 github 读原语同款定位：客群/讨论发现（如 "agent usage" 相关线程），
-    不依赖登录态，风控中性。
+    不依赖登录态，风控中性。优先通过共享 ``ovo_runtime.acquisition.fetch_hn_search`` 执行。
     """
-    req = urllib.request.Request(
-        f"{ALGOLIA}/search?query={urllib.parse.quote(query)}&tags=story&hitsPerPage={limit}",
-        headers=UA)
-    with urllib.request.urlopen(req, timeout=30) as r:
-        data = json.load(r)
-    rows = [{"title": h.get("title") or "", "url": h.get("url") or f"{HN}/item?id={h.get('objectID')}",
-             "points": h.get("points"), "comments": h.get("num_comments"),
-             "created": (h.get("created_at") or "")[:10],
-             "item": f"{HN}/item?id={h.get('objectID')}"}
-            for h in data.get("hits", [])[:limit]]
+    rows = None
+    try:
+        acq = cdp.runtime_module("acquisition")
+        records = acq.fetch_hn_search(
+            query, limit=limit, tags="story", user_agent=UA["User-Agent"], timeout=30,
+        )
+        rows = []
+        for rec in records[:limit]:
+            meta = rec.get("metadata") or {}
+            oid = meta.get("object_id") or ""
+            rows.append({
+                "title": meta.get("title") or "",
+                "url": rec.get("url") or f"{HN}/item?id={oid}",
+                "points": meta.get("points"),
+                "comments": meta.get("num_comments"),
+                "created": str(meta.get("created_at") or "")[:10],
+                "item": f"{HN}/item?id={oid}",
+            })
+    except ImportError:
+        req = urllib.request.Request(
+            f"{ALGOLIA}/search?query={urllib.parse.quote(query)}&tags=story&hitsPerPage={limit}",
+            headers=UA)
+        with urllib.request.urlopen(req, timeout=30) as r:
+            data = json.load(r)
+        rows = [{"title": h.get("title") or "", "url": h.get("url") or f"{HN}/item?id={h.get('objectID')}",
+                 "points": h.get("points"), "comments": h.get("num_comments"),
+                 "created": (h.get("created_at") or "")[:10],
+                 "item": f"{HN}/item?id={h.get('objectID')}"}
+                for h in data.get("hits", [])[:limit]]
     out = Path(out or (DATA / "hn-search.json"))
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps({"query": query, "results": rows},
@@ -81,15 +100,16 @@ def inbox(*, log=log):
     """
     browser, page = cdp.connect(site="hn", data_dir=DATA, managed_url=f"{HN}/replies")
     try:
-        cdp.safe_goto(page, f"{HN}/replies", log=log)
+        session = cdp.session_for(page, scope="read_only", site="news.ycombinator.com")
+        cdp.guarded_goto(session, f"{HN}/replies")
         time.sleep(2)
         if "login" in page.url:
             raise RuntimeError("HN 未登录（先在浏览器手动登录一次，agent 无法代登录）")
-        rows = page.evaluate("""() => [...document.querySelectorAll('.athing')].slice(0, 30).map(r => ({
+        rows = cdp.guarded_evaluate(session, """() => [...document.querySelectorAll('.athing')].slice(0, 30).map(r => ({
             text: r.querySelector('.commtext')?.innerText.slice(0, 200) || '',
             link: r.querySelector('a[href*="item"]')?.href || '',
             meta: r.querySelector('.onstory')?.innerText || ''
-          }))""")
+          }))""") or []
         for r_ in rows:
             log(f"[{r_.get('meta', '')}] {r_.get('text', '')[:80]}…")
         log(f"{len(rows)} 条新回复（守帖用：逐条实质回应，不灌 thanks）")
@@ -114,9 +134,14 @@ def publish(title, url=None, text=None, *, go=False, adhoc=False, campaign=None,
     ev = Evidence(data / "shots" / (campaign or "adhoc"))
     target = f"hn:submit:{(url or 'text')[:60]}"
     browser, page = cdp.connect(site="hn", data_dir=data, managed_url=f"{HN}/submit")
+    session = cdp.session_for(
+        page, scope="write_authorized" if go else "read_only",
+        site="news.ycombinator.com",
+        authorization_token=(campaign or "hn-publish-live") if go else "",
+    )
     try:
         def _compose(item):
-            cdp.safe_goto(page, f"{HN}/submit", log=log)
+            cdp.guarded_goto(session, f"{HN}/submit")
             time.sleep(2)
             if "login" in page.url:
                 raise RuntimeError("HN 未登录（先在浏览器手动登录一次）")
@@ -137,8 +162,11 @@ def publish(title, url=None, text=None, *, go=False, adhoc=False, campaign=None,
             return got  # url 为 input[type=url]，填错会被 HN 表单自身拒绝，不重复回读
 
         def _send(item):
-            page.locator("form[action='submit'] input[type=submit], "
-                         "form[action='/submit'] input[type=submit]").first.click()
+            cdp.guarded_click(
+                session,
+                "form[action='submit'] input[type=submit], form[action='/submit'] input[type=submit]",
+                first=True,
+            )
 
         def _confirm(item, timeout=25):
             time.sleep(5)
@@ -146,7 +174,7 @@ def publish(title, url=None, text=None, *, go=False, adhoc=False, campaign=None,
 
         def _shot(item):
             p = ev.shot_path(f"hn-submit-{int(time.time())}.png")
-            page.screenshot(path=str(p))
+            cdp.guarded_screenshot(session, p)
             return p
 
         return pipe.run_one(
@@ -176,9 +204,14 @@ def reply(item, text, *, go=False, adhoc=False, campaign=None, ledger=None, log=
     pipe = standard_pipeline(data, ledger, adhoc=adhoc)
     ev = Evidence(data / "shots" / (campaign or "adhoc"))
     browser, page = cdp.connect(site="hn", data_dir=data, managed_url=item)
+    session = cdp.session_for(
+        page, scope="write_authorized" if go else "read_only",
+        site="news.ycombinator.com",
+        authorization_token=(campaign or "hn-reply-live") if go else "",
+    )
     try:
         def _compose(i):
-            cdp.safe_goto(page, item, log=log)
+            cdp.guarded_goto(session, item)
             time.sleep(2)
             if "login" in page.url:
                 raise RuntimeError("HN 未登录（先在浏览器手动登录一次）")
@@ -195,8 +228,11 @@ def reply(item, text, *, go=False, adhoc=False, campaign=None, ledger=None, log=
                                               "textarea[name=text]").first)
 
         def _send(i):
-            page.locator("form[action='/comment'] input[type=submit], "
-                         "form[action='/comment'] button").first.click()
+            cdp.guarded_click(
+                session,
+                "form[action='/comment'] input[type=submit], form[action='/comment'] button",
+                first=True,
+            )
 
         def _confirm(i, timeout=20):
             time.sleep(4)
@@ -204,7 +240,7 @@ def reply(item, text, *, go=False, adhoc=False, campaign=None, ledger=None, log=
 
         def _shot(i):
             p = ev.shot_path(f"hn-reply-{int(time.time())}.png")
-            page.screenshot(path=str(p))
+            cdp.guarded_screenshot(session, p)
             return p
 
         return pipe.run_one(

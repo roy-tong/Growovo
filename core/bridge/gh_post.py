@@ -15,7 +15,7 @@ import shutil
 import subprocess
 import sys
 
-GH = os.environ.get("MKT_GH_BIN") or shutil.which("gh") or "/Users/tongxiarui/.local/bin/gh"
+GH = os.environ.get("MKT_GH_BIN") or shutil.which("gh") or os.path.expanduser("~/.local/bin/gh")
 
 
 def run(args, stdin=None, timeout=120):

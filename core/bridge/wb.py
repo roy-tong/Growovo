@@ -46,7 +46,7 @@ def _normalize(args):
     return args
 
 
-def call(_tool, _timeout=180, **args):
+def _local_call(_tool, _timeout=180, **args):
     _normalize(args)
     body = json.dumps({"action": _tool, "args": args, "session": SESSION}).encode("utf-8")
     last = None
@@ -68,6 +68,56 @@ def call(_tool, _timeout=180, **args):
             last = e
         time.sleep(1.5 * (attempt + 1))
     return {"ok": False, "error": {"code": "transport", "message": str(last)}}
+
+
+def _runtime_browser():
+    import importlib
+    from pathlib import Path
+
+    try:
+        return importlib.import_module("ovo_runtime.browser")
+    except ImportError:
+        pass
+    env_home = os.environ.get("OVO_LAB_HOME") or os.environ.get("OVO_ACCEPTANCE_HOME")
+    candidates = [Path(env_home)] if env_home else []
+    for parent in Path(__file__).resolve().parents:
+        candidates.append(parent / "ovo-lab")
+        candidates.append(parent / "ovo-acceptance")
+    for candidate in candidates:
+        if (candidate / "ovo_runtime" / "browser.py").is_file():
+            if str(candidate) not in sys.path:
+                sys.path.insert(0, str(candidate))
+            try:
+                return importlib.import_module("ovo_runtime.browser")
+            except ImportError:
+                pass
+    return None
+
+
+def session_for(*, scope="read_only", site="x.com", product="growovo",
+                authorization_token="", audit=None, lane_lock=None,
+                timeout=30.0, retries=2):
+    """Build a scoped ``ovo_runtime.browser.BrowserSession`` over WebBridge."""
+    shared = _runtime_browser()
+    if shared is None:
+        raise ImportError("scoped WebBridge session requires ovo-lab (ovo_runtime.browser)")
+    transport = shared.WebBridgeTransport(
+        DAEMON, session=SESSION, timeout=timeout, retries=retries, wire_format="action",
+    )
+    token = authorization_token or os.environ.get("MKT_WRITE_AUTHORIZATION", "")
+    return shared.BrowserSession(
+        transport, product=product, scope=scope, site=site,
+        authorization_token=token, audit=audit, lane_lock=lane_lock,
+    )
+
+
+def call(_tool, _timeout=180, **args):
+    _normalize(args)
+    shared = _runtime_browser()
+    if shared is None:
+        return _local_call(_tool, _timeout, **args)
+    return shared.post_json_command(DAEMON, SESSION, _tool, args,
+                                    timeout=_timeout, retries=RETRY_TRANSPORT)
 
 
 def data(_tool, **args):

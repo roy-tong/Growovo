@@ -41,7 +41,7 @@ def request():
             "personalization_token": "retry fixture", "cta_level": 2,
             "sender_name": "Roy Tong", "identity_link": "https://github.com/roy-tong",
             "facts": ["2"], "disclosures": [],
-            "voice_profile": {"source_version": "my-voice/2026-11-23", "scene": "expert"}}
+            "voice_profile": {"source_version": "my-taste/2026-11-23", "scene": "expert"}}
 
 
 class OutreachTests(unittest.TestCase):
@@ -81,7 +81,7 @@ class OutreachTests(unittest.TestCase):
 
     def test_voice_scene_is_metadata_not_a_global_rewrite(self):
         gtm = request()
-        gtm["voice_profile"] = {"source_version": "my-voice/2026-11-23", "scene": "gtm"}
+        gtm["voice_profile"] = {"source_version": "my-taste/2026-11-23", "scene": "gtm"}
         got = prepare_draft(gtm, today=TODAY)
         self.assertEqual("gtm", got["voice_scene"])
         self.assertEqual(BODY, got["draft"]["body"])

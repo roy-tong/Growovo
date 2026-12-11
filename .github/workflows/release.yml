@@ -40,6 +40,8 @@ jobs:
           python-version: "3.11"
       - name: Extract release notes
         run: python scripts/release_notes.py "${GITHUB_REF_NAME#v}" /tmp/notes.md
+      - name: Install shared ovo-lab runtime
+        run: python -m pip install 'ovo-lab>=0.20.0'
       - name: Offline tests and demo
         run: |
           python -m unittest discover tests -v

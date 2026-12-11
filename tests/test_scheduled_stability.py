@@ -514,7 +514,7 @@ class ScheduledStabilityTests(unittest.TestCase):
             approved = subprocess.run(base + ["jobs-approve", "--file", str(config), "--by", "fixture"],
                                       text=True, capture_output=True)
             self.assertEqual(0, approved.returncode, approved.stdout + approved.stderr)
-            with (source / "core" / "engagement_cycle.py").open("a") as handle:
+            with (source / "core" / "domains" / "campaigns" / "engagement_cycle.py").open("a") as handle:
                 handle.write("\n# development tree changed after approval\n")
             ran = subprocess.run(base + ["jobs-tick", "--file", str(config), "--job-id", "first"],
                                  text=True, capture_output=True)

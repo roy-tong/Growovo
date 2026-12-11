@@ -71,10 +71,14 @@ def _navigate(tab, url):
 def _read_until(attach, tab, markers, timeout_sec=20):
     deadline = time.monotonic() + timeout_sec
     text = ""
+    shared = wb._runtime_browser()
     while True:
         text = attach.read_page(tab, max_chars=12000)
         lowered = text.lower()
-        if any(word in lowered for word in ("captcha", "verify your identity", "unusual activity")):
+        if shared is not None:
+            if shared.detect_botwall(text, extra_patterns=("verify your identity", "unusual activity")):
+                raise RuntimeError("platform_challenge")
+        elif any(word in lowered for word in ("captcha", "verify your identity", "unusual activity")):
             raise RuntimeError("platform_challenge")
         if is_protected_text(text):
             return text
