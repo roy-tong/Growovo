@@ -42,7 +42,25 @@ Changelog = "https://github.com/roy-tong/Growovo/blob/main/CHANGELOG.md"
 # import ...`) keep working after installation because the packages land at
 # the site-packages root.
 py-modules = ["mkt", "mcp_server"]
-packages = ["core", "core.bridge", "channels", "channels.x"]
+packages = [
+    'core',
+    'core.domains',
+    'core.domains.geo',
+    'core.domains.growth',
+    'core.domains.campaigns',
+    'core.domains.channels',
+    'core.domains.scheduler',
+    'core.domains.policies',
+    'core.domains.interfaces',
+    'core.domains.infra',
+    'core.domains.execution',
+    'core.domains.business',
+    'core.domains.gmail',
+    'core.domains.misc',
+    'core.bridge',
+    'channels',
+    'channels.x',
+]
 include-package-data = false
 
 [tool.setuptools.package-data]
