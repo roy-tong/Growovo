@@ -18,11 +18,13 @@ Growovo 是一项 AI 原生收入增长与销售开发服务，面向已有可�
 **关注进展：** [X @elliwoodtong](https://x.com/elliwoodtong) · [加入 OVO Lab Discord](https://discord.gg/UqrM8MCXb)
 
 ```bash
-# 稳定版
+# 稳定版（零网络、零账号，30 秒本地离线体验授权门禁、幂等拦截与结果卡）
 <!--OVO:growovo-stable-->pipx install growovo==1.16.0
 mkt demo<!--/OVO:growovo-stable-->
-# 零网络零账号：授权、离线回执、三次拦截和结果卡；写入 ./data/demo
+# 写入 ./data/demo
 ```
+
+> **For English developers ([English README](README.en.md)):** Looking for idempotent agent write gateways (`in_flight -> committed / indeterminate / failed`), claim-key deduplication, or timeout readback recovery? Inspect [`core/action_gateway.py`](core/action_gateway.py) and [`core/bridge/gh_post.py`](core/bridge/gh_post.py), run `mkt demo` offline, or **[open an issue](https://github.com/roy-tong/Growovo/issues/new)** to compare a sanitized timeout trace. **⭐ Star** to follow.
 
 ## 为什么需要 Growovo
 

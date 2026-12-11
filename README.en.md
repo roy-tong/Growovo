@@ -18,11 +18,13 @@ Growovo is an AI-native revenue growth and B2B sales development service for sof
 **Follow the build:** [X @elliwoodtong](https://x.com/elliwoodtong) · [Join the OVO Lab Discord](https://discord.gg/UqrM8MCXb)
 
 ```bash
-# Stable
+# Stable (zero network, zero accounts — 30s offline demo of auth gates, idempotent refusals & result cards)
 <!--OVO:growovo-stable-->pipx install growovo==1.16.0
 mkt demo<!--/OVO:growovo-stable-->
-# Zero network and accounts: authorization, offline receipts, three refusals and a result card; writes ./data/demo
+# writes ./data/demo
 ```
+
+> **Debugging agent double-writes or timeout readback?** Inspect the claim-key state machine ([`core/action_gateway.py`](core/action_gateway.py)) and GitHub readback adapter ([`core/bridge/gh_post.py`](core/bridge/gh_post.py)), or **[open an issue](https://github.com/roy-tong/Growovo/issues/new)** with a sanitized timeout trace to compare recovery flows. **⭐ Star** to bookmark.
 
 ## Why we exist
 
