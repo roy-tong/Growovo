@@ -119,7 +119,28 @@ def _hit_stop_word(channel: str, text: str) -> str:
     for word in STOP_WORDS.get(channel, ()):
         if word in low:
             return word
+    try:
+        from core.bridge import wb as _wb
+        shared = _wb._runtime_browser()
+        if shared is not None:
+            marker = shared.detect_botwall(low)
+            if marker:
+                return str(marker)
+    except Exception:  # noqa: BLE001
+        pass
     return ""
+
+
+def write_session(*, site: str, authorization_token: str, audit=None):
+    """Build a shared ``SCOPE_WRITE_AUTHORIZED`` WebBridge session for authorized writes."""
+    from core.bridge import wb as _wb
+
+    return _wb.session_for(
+        scope="write_authorized",
+        site=site,
+        authorization_token=authorization_token,
+        audit=audit,
+    )
 
 
 # 风控词只许在「页面信号」字段里找。引擎结果同时带回读到的正文（`content`、

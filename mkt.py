@@ -1891,7 +1891,7 @@ def cmd_grow(args):
         return 2
 
     if act == "change":
-        from core import controlled_learning as cl
+        from core import strategy_gate
         try:
             run, raw = _open()
         except FileNotFoundError as exc:
@@ -1925,7 +1925,7 @@ def cmd_grow(args):
                 record = run.approve_change(
                     DATA, args.change, by=args.by, on=args.on or None,
                     dry_run=not args.apply)
-            except GrowErrors + (cl.ControlledLearningError,) as exc:
+            except GrowErrors + (strategy_gate.StrategyGateError,) as exc:
                 print(f"未批准：{exc}")
                 return 2
             if args.json:
@@ -1941,7 +1941,7 @@ def cmd_grow(args):
                 result = run.rollback_changes(
                     DATA, by=args.by, on=args.on or None,
                     change_id=args.change or "", dry_run=not args.apply)
-            except GrowErrors + (cl.ControlledLearningError,) as exc:
+            except GrowErrors + (strategy_gate.StrategyGateError,) as exc:
                 print(f"未回滚：{exc}")
                 return 2
             if args.json:

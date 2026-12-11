@@ -22,17 +22,18 @@ def search(keywords, *, limit=10, out=None, log=log):
     from urllib.parse import quote
     url = f"https://www.linkedin.com/search/results/people/?keywords={quote(keywords)}"
     browser, page = cdp.connect(site="linkedin", data_dir=DATA, managed_url=url)
+    session = cdp.session_for(page, scope="read_only", site="linkedin.com")
     try:
-        cdp.safe_goto(page, url, log=log)
+        cdp.guarded_goto(session, url)
         time.sleep(4)
         if "login" in page.url:
             log("LinkedIn 未登录", "ERROR")
             return []
-        rows = page.evaluate("""() => [...document.querySelectorAll('.reusable-search__result-container')].map(r => ({
+        rows = cdp.guarded_evaluate(session, """() => [...document.querySelectorAll('.reusable-search__result-container')].map(r => ({
             name: r.querySelector('.entity-result__title-text')?.innerText?.trim() || '',
             title: r.querySelector('.entity-result__primary-subtitle')?.innerText?.trim() || '',
             link: r.querySelector('a.app-aware-link')?.href || ''
-          }))""")
+          }))""") or []
         rows = [r for r in rows if r["name"]][:limit]
         out = Path(out or (DATA / "linkedin-search.json"))
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -62,9 +63,14 @@ def message(profile_url, note, *, go=False, adhoc=False, campaign=None, ledger=N
     pipe = standard_pipeline(data, ledger, adhoc=adhoc)
     ev = Evidence(data / "shots" / (campaign or "adhoc"))
     browser, page = cdp.connect(site="linkedin", data_dir=data, managed_url=profile_url)
+    session = cdp.session_for(
+        page, scope="write_authorized" if go else "read_only",
+        site="linkedin.com",
+        authorization_token=(campaign or "linkedin-message-live") if go else "",
+    )
     try:
         def _compose(item):
-            cdp.safe_goto(page, profile_url, log=log)
+            cdp.guarded_goto(session, profile_url)
             time.sleep(4)
             if "login" in page.url:
                 raise RuntimeError("LinkedIn 未登录")
@@ -90,7 +96,11 @@ def message(profile_url, note, *, go=False, adhoc=False, campaign=None, ledger=N
             return cdp.read_back(page.locator("textarea[name='message'], #custom-message").first)
 
         def _send(item):
-            page.locator("button[type=submit]:has-text('Send'), button:has-text('发送'), button[aria-label='Send']").first.click()
+            cdp.guarded_click(
+                session,
+                "button[type=submit]:has-text('Send'), button:has-text('发送'), button[aria-label='Send']",
+                first=True,
+            )
 
         def _confirm(item, timeout=15):
             time.sleep(4)
@@ -99,7 +109,7 @@ def message(profile_url, note, *, go=False, adhoc=False, campaign=None, ledger=N
 
         def _shot(item):
             p = ev.shot_path(f"li-connect-{int(time.time())}.png")
-            page.screenshot(path=str(p))
+            cdp.guarded_screenshot(session, p)
             return p
 
         mode = "业务执行（平台风险仅提示）" if go else "dry-run"

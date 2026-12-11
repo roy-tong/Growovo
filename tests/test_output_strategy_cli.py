@@ -41,7 +41,7 @@ class OutputStrategyCliTest(unittest.TestCase):
         self.assertEqual(0, got.returncode, got.stderr)
         self.assertIn("## 波次矩阵", got.stdout)
         self.assertIn("## 备料 TODO", got.stdout)
-        self.assertIn("review-originals-my-voice", got.stdout)
+        self.assertIn("review-originals-my-taste", got.stdout)
 
     def test_quality_allocation_and_funnel_cli(self):
         with tempfile.TemporaryDirectory() as tmp:

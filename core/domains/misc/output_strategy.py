@@ -347,9 +347,9 @@ def _item_errors(item, document):
         errors.append("content_hash_mismatch")
     if action == "publish":
         review = content.get("review") or {}
-        if (review.get("reviewer") != "my-voice" or review.get("verdict") != "pass"
+        if (review.get("reviewer") not in ("my-taste", "my-voice") or review.get("verdict") != "pass"
                 or review.get("source_sha256") != content.get("sha256")):
-            errors.append("my_voice_review_missing")
+            errors.append("my_taste_review_missing")
     if any(not str(measurement.get(key) or "").strip()
            for key in ("execution_event", "interaction_event", "business_event")):
         errors.append("measurement_missing")
@@ -447,7 +447,7 @@ def render_strategy(document):
                 task["id"], ", ".join(task.get("depends_on") or []) or "可立即开始",
                 task.get("runner"), task.get("status")))
     else:
-        lines.append("- 待生成原创标题与正文，并用 my-voice 审查当前正文哈希。")
+        lines.append("- 待生成原创标题与正文，并用 my-taste 审查当前正文哈希。")
         lines.append("- 待挖掘回帖话题、KOC，审查回复策略并生成对应回复。")
         lines.append("- 待挖掘私信对象，核验资格并生成一对一邀请。")
     quality = readiness.get("quality") or {}

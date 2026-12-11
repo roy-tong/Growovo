@@ -105,9 +105,9 @@
 
 **Interfaces:**
 - Produces: `AccountMap`, `HookEvidence`, `DraftBundle`, `Contribution`, `prepare_draft(...)`, `record_contribution(...)`.
-- Consumes: versioned JSON policy exports of B2B/warm/expert-review/my-voice, existing voice fact-preservation and human approval.
+- Consumes: versioned JSON policy exports of B2B/warm/expert-review/my-taste, existing voice fact-preservation and human approval.
 
-- [x] Write tests for company-to-person requirement, persona/replacement limits, same-day hook freshness, warm/expert hard gates, my-voice scene routing and fact/disclosure preservation.
+- [x] Write tests for company-to-person requirement, persona/replacement limits, same-day hook freshness, warm/expert hard gates, my-taste scene routing and fact/disclosure preservation.
 - [x] Test contribution states `received→triaged→patch_proposed→reviewed→merged→credited→followed_up`; merged requires a real change reference and reviewer, never auto-commits.
 - [x] Implement stdlib dataclasses and append-only contribution events; policy exports carry source version/hash, not absolute skill dependencies.
 - [x] Add dry-run CLI preparation and feedback commands; existing approval and execution remain unchanged.

@@ -902,13 +902,17 @@ class GrowRunV2:
                 log(f"[grow] 解析自己帖子 URL 失败：{exc}")
         # Daily learning is part of the loop, with no external reads in dry-run/tests.
         if metrics_reader is not None or (data.get("go") and not injected_runner):
-            from core import grow_learning
+            from core import learning_ledger, learning_port
             try:
                 collected = self.metrics(data_dir, on=on, reader=metrics_reader, _data=data)
-                learning = grow_learning.analyze(data_dir, data["id"], data)
+                learning = learning_port.run_learning_analysis(data_dir, data["id"], data)
                 learning["on"] = on
                 learning["collection"] = {k: v for k, v in collected.items() if k != "items"}
-                grow_learning.write_learning(data_dir, data["id"], learning, on=on)
+                learning_ledger.write_learning(data_dir, data["id"], learning, on=on)
+                learning_ledger.emit_learning_event(
+                    data_dir, data["id"], "tick_learning",
+                    {"sample": learning.get("sample", 0),
+                     "analysis_mode": learning.get("analysis_mode", "")}, on=on)
                 data["learning"] = learning
             except Exception as exc:
                 data["learning"] = {"on": on, "changes": [],
@@ -946,7 +950,7 @@ class GrowRunV2:
     def _resolve_post_urls(self, data: Dict[str, Any], data_dir: Path, on: str,
                            *, limit: int = 3, log=print) -> int:
         """对今天新 committed 的 X 帖子解析「我们自己的 URL」，供指标采集。"""
-        from core import grow_learning
+        from core import learning_ledger
         post_urls = data.setdefault("post_urls", {})
         readers = (data.get("measurement") or {}).get("readers") or []
         handle = next((str(r.get("handle") or "") for r in readers
@@ -976,7 +980,7 @@ class GrowRunV2:
             if not body:
                 continue
             lookup = f"https://x.com/{handle}" if rec.get("action") == "publish" else key
-            found = grow_learning.resolve_post_url(
+            found = learning_ledger.resolve_post_url(
                 lookup, body, handle, log=log)
             if found:
                 post_urls[key] = found
@@ -1554,10 +1558,10 @@ class GrowRunV2:
             old = int(plan.get("actions_per_week") or 0)
             new = max(1, round(old * 0.8))
             detail = f"账号健康 {health} < 60：先降量 20%，修好再谈加量"
-            from core import controlled_learning
+            from core import strategy_gate
             try:
                 # G-04：降量属于 auto_safe，可自动执行；记录改动前后策略 hash。
-                controlled_learning.record_auto_reduce(
+                strategy_gate.record_auto_reduce(
                     data, param="actions_per_week", from_value=old,
                     to_value=new, reason=detail, on=end)
             except Exception:  # noqa: BLE001 受控层失败也先降量（安全方向）
@@ -1574,7 +1578,7 @@ class GrowRunV2:
             cap = round(SCALE_UP_CAP_RATIO * initial)
             new = min(round(old * SCALE_UP_RATIO), cap)
             if new != old:
-                from core import controlled_learning
+                from core import strategy_gate
                 change = {"param": "actions_per_week", "from": old, "to": new}
                 adjustments.append({
                     "on": end, "kind": "proposal",
@@ -1582,7 +1586,7 @@ class GrowRunV2:
                     "detail": f"第 {week} 周完成 {committed}/{planned}"
                               f"（≥90%），建议下周计划量 {old} → {new}（上限 {cap}）；等待用户决定",
                     "requires_reapproval": True,
-                    "change_sha256": controlled_learning.change_sha256(change)})
+                    "change_sha256": strategy_gate.change_sha256(change)})
         elif planned and committed < QUOTA_ATTENTION_BELOW * planned:
             kind = "dry-run" if not data.get("go") and committed == 0 else "attention"
             adjustments.append({
@@ -1627,7 +1631,7 @@ class GrowRunV2:
         on = on or _today()
         data_dir = Path(data_dir) if data_dir else self.path.parent.parent
         data = self.load()
-        from core import controlled_learning
+        from core import learning_ledger, learning_port, strategy_gate
         proposal = None
         changes: List[Dict[str, Any]] = []
         held: List[Dict[str, Any]] = []
@@ -1638,12 +1642,7 @@ class GrowRunV2:
             evidence_hash = str(proposal.get("evidence_hash")
                                 or proposal.get("evidence_id") or "")
             if proposal.get("source") == "learning":
-                assessment = controlled_learning.assess(
-                    sample=int(proposal.get("sample") or 0),
-                    changes=changes,
-                    declared_min=proposal.get("min_sample_declared"),
-                    review_required=proposal.get("review_required"),
-                    review_reasons=proposal.get("review_reasons"))
+                assessment = learning_port.assess_proposal(proposal)
                 proposal["assessment"] = assessment
                 if not assessment["can_optimize"]:
                     held = [self._held_change(change, assessment["next_action"])
@@ -1652,11 +1651,10 @@ class GrowRunV2:
             if dry_run:
                 proposal["would_need_review"] = [
                     change for change in changes
-                    if controlled_learning.classify_change(change)[
-                        "requires_human_reapproval"]]
+                    if strategy_gate.classify_change(change)["requires_human_reapproval"]]
                 status = "preview" if (changes or held) else "no_change"
             elif changes:
-                outcome = controlled_learning.apply_changes(
+                outcome = strategy_gate.apply_changes(
                     data, changes, actor="human", by=by or "local-operator",
                     evidence_hash=evidence_hash, on=on)
                 proposal["applied"] = outcome["applied"]
@@ -1691,16 +1689,20 @@ class GrowRunV2:
         data.setdefault("decisions", []).append(decision)
         if not dry_run:
             self.save(data)
+            learning_ledger.emit_learning_event(
+                data_dir, data["id"], "decision",
+                {"action": action, "status": status,
+                 "applied": len(changes), "held": len(held)}, on=on)
         return {"decision": decision, "proposal": proposal}
 
     @staticmethod
     def _held_change(change: Dict[str, Any], reason: str) -> Dict[str, Any]:
         """把一项待批准改动整理成 decision.held 的形状。"""
-        from core import controlled_learning
-        info = controlled_learning.classify_change(change)
+        from core import strategy_gate
+        info = strategy_gate.classify_change(change)
         return {"change": change, "tier": info["tier"],
                 "reason_code": "REVIEW_REQUIRED", "detail": reason,
-                "change_sha256": controlled_learning.change_sha256(change),
+                "change_sha256": strategy_gate.change_sha256(change),
                 "next_actor": "human"}
 
     @locked
@@ -1708,22 +1710,19 @@ class GrowRunV2:
                        on: Optional[str] = None,
                        dry_run: bool = False) -> Dict[str, Any]:
         """人审批准当前提案里的某一项改动（按 change_sha256 定位）。"""
-        from core import controlled_learning
+        from core import strategy_gate
         if not str(by or "").strip():
             raise GrowError("批准改动必须署名（--by）：机器不能替人背书")
         data = self.load()
         on = on or _today()
         proposal = self._proposal(data, Path(data_dir), on)
-        hit = None
-        for change in proposal.get("changes") or []:
-            if controlled_learning.change_sha256(change) == change_sha256:
-                hit = change
-                break
+        hit = next((c for c in proposal.get("changes") or []
+                    if strategy_gate.change_sha256(c) == change_sha256), None)
         if hit is None:
             raise GrowError(
                 "这个 change_sha256 不在当前提案里：批准必须针对当前策略下的具体改动"
                 "（先 mkt grow decide <id> --action optimize 看提案）")
-        record = controlled_learning.approve_change(data, hit, by=by, on=on)
+        record = strategy_gate.approve_change(data, hit, by=by, on=on)
         if not dry_run:
             self.save(data)
         return record
@@ -1733,9 +1732,9 @@ class GrowRunV2:
                          change_id: str = "", note: str = "",
                          dry_run: bool = False) -> Dict[str, Any]:
         """撤销上一次策略改动：恢复前一份策略，不撤销已发外部动作。"""
-        from core import controlled_learning
+        from core import strategy_gate
         data = self.load()
-        result = controlled_learning.rollback_changes(
+        result = strategy_gate.rollback_changes(
             data, by=by, on=on or _today(), change_id=change_id, note=note)
         if result.get("rolled_back") and not dry_run:
             self.save(data)
@@ -1747,10 +1746,10 @@ class GrowRunV2:
 
     def list_changes(self) -> Dict[str, Any]:
         """策略改动、批准与已应用证据（只读）。"""
-        from core import controlled_learning
+        from core import strategy_gate
         data = self.load()
         return {"run": data.get("id"),
-                "current_hash": controlled_learning.strategy_hash(data),
+                "current_hash": strategy_gate.strategy_hash(data),
                 "changes": data.get("strategy_changes") or [],
                 "approvals": data.get("change_approvals") or [],
                 "applied_evidence": data.get("applied_evidence") or []}
@@ -1762,7 +1761,7 @@ class GrowRunV2:
                 "go": bool(data.get("go"))}
 
     def _proposal(self, data: Dict[str, Any], data_dir: Path, on: str) -> Dict[str, Any]:
-        from core.grow_learning import latest_proposal
+        from core.learning_ledger import latest_proposal
         learning = latest_proposal(data_dir, data.get("id") or "")
         if learning.get("changes"):
             evidence_id = hashlib.sha256(json.dumps(
@@ -2017,7 +2016,7 @@ class GrowRunV2:
                 on: Optional[str] = None, reader=None,
                 resolve: bool = False, _data=None) -> Dict[str, Any]:
         """采集最近 N 天已 committed 帖子的公开指标（查看/喜欢/回复）。"""
-        from core import grow_learning
+        from core import learning_ledger
         data = _data if _data is not None else self.load()
         data_dir = Path(data_dir)
         end = date.fromisoformat(on or _today())
@@ -2053,26 +2052,26 @@ class GrowRunV2:
             return {"pending": 0, "written": 0, "items": [], "skipped": skipped,
                     "note": "没有可采集的自己帖子 URL：加 --resolve 让引擎回原帖解析，"
                             "或先跑 tick" if skipped else "最近没有已发布帖子"}
-        return grow_learning.collect(data_dir, data["id"], rows=rows,
-                                     limit=limit, reader=reader, on=end.isoformat())
+        return learning_ledger.collect(data_dir, data["id"], rows=rows,
+                                       limit=limit, reader=reader, on=end.isoformat())
 
     def learn(self, data_dir, *, on: Optional[str] = None) -> Dict[str, Any]:
         """按公式/窗口归因，输出样本与调参建议（样本不足只给建议）。"""
-        from core import grow_learning
+        from core import learning_ledger, learning_port
         data = self.load()
         data_dir = Path(data_dir)
-        payload = grow_learning.analyze(data_dir, data["id"], data)
+        payload = learning_port.run_learning_analysis(data_dir, data["id"], data)
         payload["on"] = on or _today()
-        from core import controlled_learning
-        payload["assessment"] = controlled_learning.assess(
-            sample=int(payload.get("sample") or 0),
-            changes=payload.get("changes") or [],
-            review_required=payload.get("review_required"),
-            review_reasons=payload.get("review_reasons"))
-        path = grow_learning.write_learning(data_dir, data["id"], payload,
-                                            on=payload["on"])
+        payload["assessment"] = learning_port.assess_proposal(payload)
+        path = learning_ledger.write_learning(data_dir, data["id"], payload,
+                                              on=payload["on"])
+        learning_ledger.emit_learning_event(
+            data_dir, data["id"], "learn",
+            {"sample": payload.get("sample", 0),
+             "analysis_mode": payload.get("analysis_mode", "")},
+            on=payload["on"])
         payload["path"] = str(path)
-        payload["rendered"] = grow_learning.render(payload)
+        payload["rendered"] = learning_port.render_learning(payload)
         return payload
 
     def prospects(self, data_dir, queries, *, limit: int = 20, top: int = 8,
@@ -2297,11 +2296,13 @@ class GrowRunV2:
             if prospects_dir.is_dir() else []
         latest_prospect = prospect_dates[-1] if prospect_dates else ""
         try:
-            from core import grow_learning
-            metric_rows = [row for row in grow_learning.load_metrics(data_dir, data["id"])
+            from core import learning_ledger
+            all_metrics = learning_ledger.load_metrics(data_dir, data["id"])
+            metric_rows = [row for row in all_metrics
                            if start <= str(row.get("read_at") or "")[:10] <= on]
+            metric_count = len(all_metrics)
         except Exception:  # noqa: BLE001
-            metric_rows = []
+            metric_rows, metric_count = [], 0
         from core import grow_fit as _fit
         watch_count = len(_fit.load_watchlist(data_dir, data["id"]))
         koc_target_share = float((data.get("growth_strategy") or {})
@@ -2315,11 +2316,6 @@ class GrowRunV2:
             shortfalls.append(f"暂存内容结构分均值 "
                               f"{round(sum(queue_scores) / len(queue_scores))}，偏低")
             next_actions.append("按内容公式重写：mkt grow formulas；先同意具体观点再补事实")
-        try:
-            from core import grow_learning
-            metric_count = len(grow_learning.load_metrics(data_dir, data["id"]))
-        except Exception:  # noqa: BLE001
-            metric_count = 0
         if metric_count == 0:
             shortfalls.append("还没有采集帖子指标，无法判断哪种内容有效")
             next_actions.append(f"mkt grow metrics {data['id']} --resolve → "

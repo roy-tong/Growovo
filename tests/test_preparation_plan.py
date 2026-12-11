@@ -18,12 +18,12 @@ class PreparationPlanTest(unittest.TestCase):
         self.assertEqual("ready", by_id["mine-reply-topics"]["status"])
         self.assertEqual("ready", by_id["mine-koc"]["status"])
         self.assertEqual("ready", by_id["mine-dm-prospects"]["status"])
-        self.assertEqual("pending", by_id["review-originals-my-voice"]["status"])
+        self.assertEqual("pending", by_id["review-originals-my-taste"]["status"])
 
-    def test_original_review_requires_my_voice_and_current_hash(self):
+    def test_original_review_requires_my_taste_and_current_hash(self):
         tasks = self.strategy["preparation"]["tasks"]
-        review = next(row for row in tasks if row["id"] == "review-originals-my-voice")
-        self.assertEqual("my-voice", review["config"]["reviewer"])
+        review = next(row for row in tasks if row["id"] == "review-originals-my-taste")
+        self.assertEqual("my-taste", review["config"]["reviewer"])
         self.assertEqual(["generate-original-content"], review["depends_on"])
         self.assertTrue(review["config"]["requires_source_sha256"])
 

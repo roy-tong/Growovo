@@ -28,17 +28,18 @@ def search(query, *, limit=10, out=None, log=log):
     from urllib.parse import quote
     url = f"{OLD}/search?q={quote(query)}&sort=new"
     browser, page = cdp.connect(site="reddit", data_dir=DATA, managed_url=url)
+    session = cdp.session_for(page, scope="read_only", site="old.reddit.com")
     try:
-        cdp.safe_goto(page, url, log=log)
+        cdp.guarded_goto(session, url)
         time.sleep(3)
         if "login" in page.url or page.locator(".search-result").count() == 0:
             log("未登录或无结果（Reddit 结构可能变化，本模块 UNVERIFIED）", "WARN")
-        rows = page.evaluate("""() => [...document.querySelectorAll('.search-result')].map(r => ({
+        rows = cdp.guarded_evaluate(session, """() => [...document.querySelectorAll('.search-result')].map(r => ({
             title: r.querySelector('.search-title')?.innerText || '',
             link: r.querySelector('.search-title')?.href || '',
             sub: r.querySelector('.search-subreddit-link')?.innerText || '',
             meta: r.querySelector('.search-result-meta')?.innerText || ''
-          }))""")
+          }))""") or []
         rows = rows[:limit]
         out = Path(out or (DATA / "reddit-search.json"))
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -67,9 +68,14 @@ def reply(thread_url, text, *, go=False, adhoc=False, campaign=None, ledger=None
     pipe = standard_pipeline(data, ledger, adhoc=adhoc)
     ev = Evidence(data / "shots" / (campaign or "adhoc"))
     browser, page = cdp.connect(site="reddit", data_dir=data, managed_url=thread_url)
+    session = cdp.session_for(
+        page, scope="write_authorized" if go else "read_only",
+        site="old.reddit.com",
+        authorization_token=(campaign or "reddit-reply-live") if go else "",
+    )
     try:
         def _compose(item):
-            cdp.safe_goto(page, thread_url, log=log)
+            cdp.guarded_goto(session, thread_url)
             time.sleep(3)
             if "reddit.com/login" in page.url:
                 raise RuntimeError("Reddit 未登录")
@@ -81,7 +87,7 @@ def reply(thread_url, text, *, go=False, adhoc=False, campaign=None, ledger=None
             return cdp.read_back(_comment_box(page))
 
         def _send(item):
-            page.locator(".commentarea button[type=submit]").first.click()
+            cdp.guarded_click(session, ".commentarea button[type=submit]", first=True)
 
         def _confirm(item, timeout=20):
             time.sleep(4)
@@ -90,7 +96,7 @@ def reply(thread_url, text, *, go=False, adhoc=False, campaign=None, ledger=None
 
         def _shot(item):
             p = ev.shot_path(f"reddit-reply-{int(time.time())}.png")
-            page.screenshot(path=str(p))
+            cdp.guarded_screenshot(session, p)
             return p
 
         return pipe.run_one(
@@ -112,9 +118,14 @@ def publish(subreddit, title, body, *, go=False, adhoc=False, campaign=None, led
     browser, page = cdp.connect(
         site="reddit", data_dir=data,
         managed_url=f"{OLD}/r/{subreddit}/submit?selftext=yes")
+    session = cdp.session_for(
+        page, scope="write_authorized" if go else "read_only",
+        site="old.reddit.com",
+        authorization_token=(campaign or "reddit-publish-live") if go else "",
+    )
     try:
         def _compose(item):
-            cdp.safe_goto(page, f"{OLD}/r/{subreddit}/submit?selftext=yes", log=log)
+            cdp.guarded_goto(session, f"{OLD}/r/{subreddit}/submit?selftext=yes")
             time.sleep(3)
             if "reddit.com/login" in page.url:
                 raise RuntimeError("Reddit 未登录")
@@ -130,7 +141,7 @@ def publish(subreddit, title, body, *, go=False, adhoc=False, campaign=None, led
             return cdp.read_back(ta)  # 标题 input 的回读在 fill 内隐式成功（type_slow 不静默）
 
         def _send(item):
-            page.locator("button[type=submit], .submit button").first.click()
+            cdp.guarded_click(session, "button[type=submit], .submit button", first=True)
 
         def _confirm(item, timeout=25):
             time.sleep(5)
@@ -138,7 +149,7 @@ def publish(subreddit, title, body, *, go=False, adhoc=False, campaign=None, led
 
         def _shot(item):
             p = ev.shot_path(f"reddit-submit-{int(time.time())}.png")
-            page.screenshot(path=str(p))
+            cdp.guarded_screenshot(session, p)
             return p
 
         return pipe.run_one(

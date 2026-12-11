@@ -31,7 +31,10 @@ def _task(task_id, kind, runner, depends_on, supply_keys, config=None):
 
 def build_preparation_plan(strategy):
     preparation = strategy.get("preparation") or {}
-    adapters = preparation.get("adapters") or {}
+    adapters = copy.deepcopy(preparation.get("adapters") or {})
+    legacy_review = "review-originals-my-voice"
+    if legacy_review in adapters:
+        adapters.setdefault("review-originals-my-taste", adapters.pop(legacy_review))
     miners = preparation.get("miners") or {}
 
     def generation_runner(task_id):
@@ -56,12 +59,12 @@ def build_preparation_plan(strategy):
         _task("generate-original-content", "generate", generation_runner("generate-original-content"),
               ["generate-original-titles"], original_keys,
               generation_config("generate-original-content")),
-        _task("review-originals-my-voice", "review", generation_runner("review-originals-my-voice"),
+        _task("review-originals-my-taste", "review", generation_runner("review-originals-my-taste"),
               ["generate-original-content"], original_keys,
-              generation_config("review-originals-my-voice",
-                                {"reviewer": "my-voice", "requires_source_sha256": True})),
+              generation_config("review-originals-my-taste",
+                                {"reviewer": "my-taste", "requires_source_sha256": True})),
         _task("freeze-original-supply", "freeze", "local",
-              ["review-originals-my-voice"], original_keys),
+              ["review-originals-my-taste"], original_keys),
         _task("mine-reply-topics", "mine", "miner", [], reply_keys,
               miners.get("reply_topics") or {}),
         _task("mine-koc", "mine", "miner", [], reply_keys,

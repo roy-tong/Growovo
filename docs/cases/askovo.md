@@ -23,7 +23,7 @@
 
 **造（2026-10-31 完成）**
 
-5 件资产一次过 my-voice 文风底线：landing 页、Show HN 帖 + 首评、对比页、demo 脚本、FAQ。
+5 件资产一次过 my-taste 文风底线：landing 页、Show HN 帖 + 首评、对比页、demo 脚本、FAQ。
 
 **跑（进行中，2/3 渠道已执行）**
 

@@ -263,6 +263,15 @@ def from_url(url):
 
 
 def _fetch(url, limit=400_000):
+    try:
+        from core import cdp as _cdp
+        acq = _cdp.runtime_module("acquisition")
+        return acq._http_get(
+            url, user_agent="growovo-profile", timeout=20, max_bytes=limit,
+            opener=urllib.request.urlopen,
+        )["text"]
+    except ImportError:
+        pass
     request = urllib.request.Request(url, headers={"User-Agent": "growovo-profile"})
     with urllib.request.urlopen(request, timeout=20) as response:
         raw = response.read(limit)
@@ -270,7 +279,16 @@ def _fetch(url, limit=400_000):
 
 
 def _fetch_json(url):
-    return json.loads(_fetch(url))
+    try:
+        from core import cdp as _cdp
+        acq = _cdp.runtime_module("acquisition")
+        rec = acq.fetch_json(
+            url, access_basis="public_product_profile", user_agent="growovo-profile",
+            timeout=20, opener=urllib.request.urlopen,
+        )
+        return rec["metadata"]["value"]
+    except ImportError:
+        return json.loads(_fetch(url))
 
 
 def _first_paragraph(text):

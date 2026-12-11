@@ -1,4 +1,4 @@
-"""Draft-only B2B/warm/expert/my-voice pipeline with fact preservation."""
+"""Draft-only B2B/warm/expert/my-taste pipeline with fact preservation."""
 from __future__ import annotations
 
 from dataclasses import asdict

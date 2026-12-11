@@ -64,27 +64,36 @@ def _reuse_page(ctx, url_prefixes=None):
     return automation_page(ctx, url_prefixes)
 
 
-def _shared_browser():
+def runtime_module(name: str):
+    """Load ``ovo_runtime.<name>`` from installed wheel, OVO_LAB_HOME or sibling checkout."""
     import importlib
     import sys
     from pathlib import Path
 
+    target = f"ovo_runtime.{name}"
     try:
-        return importlib.import_module("ovo_runtime.browser")
+        return importlib.import_module(target)
     except ImportError:
         pass
+    env_home = os.environ.get("OVO_LAB_HOME") or os.environ.get("OVO_ACCEPTANCE_HOME")
+    candidates = [Path(env_home)] if env_home else []
     for parent in Path(__file__).resolve().parents:
-        for name in ("ovo-lab", "ovo-acceptance"):
-            candidate = parent / name
-            if (candidate / "ovo_runtime" / "browser.py").is_file():
-                if str(candidate) not in sys.path:
-                    sys.path.insert(0, str(candidate))
-                return importlib.import_module("ovo_runtime.browser")
-    raise ImportError("scoped browser session requires ovo-lab (ovo_runtime.browser)")
+        candidates.append(parent / "ovo-lab")
+        candidates.append(parent / "ovo-acceptance")
+    for candidate in candidates:
+        if (candidate / "ovo_runtime" / f"{name}.py").is_file():
+            if str(candidate) not in sys.path:
+                sys.path.insert(0, str(candidate))
+            return importlib.import_module(target)
+    raise ImportError(f"shared runtime requires ovo-lab ({target})")
+
+
+def _shared_browser():
+    return runtime_module("browser")
 
 
 def session_for(page, *, scope="write_authorized", site="x", product="growovo",
-                authorization_token=""):
+                authorization_token="", audit=None, lane_lock=None):
     """Wrap one Playwright page in the shared scoped session.
 
     ``write_authorized`` requires a non-empty token; the shared runtime enforces
@@ -97,7 +106,7 @@ def session_for(page, *, scope="write_authorized", site="x", product="growovo",
     token = authorization_token or os.environ.get("MKT_WRITE_AUTHORIZATION", "")
     return BrowserSession(
         PlaywrightPageTransport(page), product=product, scope=scope, site=site,
-        authorization_token=token,
+        authorization_token=token, audit=audit, lane_lock=lane_lock,
     )
 
 
@@ -106,12 +115,28 @@ def guarded_goto(session, url, *, timeout_ms=None):
     return session.navigate(url, **({"timeout_ms": timeout_ms} if timeout_ms else {}))
 
 
+def guarded_read(session, *, max_chars=8000):
+    return session.read(max_chars=max_chars)
+
+
+def guarded_evaluate(session, script, *, mutating=False):
+    return session.evaluate(script, mutating=mutating).get("value")
+
+
+def guarded_scroll(session, delta_y):
+    return session.scroll(delta_y)
+
+
+def guarded_screenshot(session, path):
+    return session.screenshot(str(path))
+
+
 def guarded_fill(session, selector, text):
     return session.fill(selector, text)
 
 
-def guarded_click(session, selector):
-    return session.click(selector)
+def guarded_click(session, selector, *, first=False):
+    return session.click(selector, first=first)
 
 
 def release_page(page):

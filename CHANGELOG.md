@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.16.0 — 2026-12-11
+
+### Changed
+
+- Decoupled `grow_v2` from `grow_learning`, `controlled_learning`, and `ovo_eval`: extracted lightweight production `learning_ledger.py`, `strategy_gate.py`, and lazy `learning_port.py` while migrating statistical attribution and controlled experiment evaluation to `ovo-lab/ovo_eval` (`controlled_learning.py` 1432 → 281 lines; `grow_learning.py` 463 → 65 lines).
+- Unified Growovo channels (`channels/hn.py`, `email_cdp.py`, `reddit.py`, `linkedin.py`, `x/read_stats.py`) and bridges (`core/bridge/wb.py`, `cdp.py`, `cdp_identity.py`, `x_read_bridge.py`, `browser_write.py`, `seo_audit.py`, `product_profile.py`) onto shared `ovo_runtime.{browser,cdp,acquisition}` with scoped sessions and shared botwall detection.
+- Split `core/` into domain packages with compatibility aliases, added Folovo approved content artifact consumption, shared `ProductTelemetry` / error semantics / notification outbox, and updated declarative My Taste naming.
+
+### Verification
+
+- Full suite: 3,249 passed, 0 failed. Architecture guard `test_grow_v2_has_no_eval_coupling`: PASS.
+
 ## 1.15.2 — 2026-12-10
 
 ### Fixed
@@ -509,7 +521,7 @@ A compatibility-preserving architecture release that combines the v0.18.1 platfo
 - **One runtime and policy contract**: `RunContext` correlates run/attempt/action ids through manifests, wave results and operations logs. Atomic JSON/JSONL storage fails loudly on corruption; EffectivePolicy binds a canonical policy hash and ordered decision explanations without replacing existing approval or transport gates.
 - **Durable local execution state**: queue snapshots now replay consume events after interruption without replaying external sends. Both scheduler interfaces share one job state machine for dependencies, expiry, interruption, lock deferral and indeterminate no-retry handling.
 - **Deterministic evidence and projections**: `cycle report`, independent structural/live receipt audits, inbox ownership, eligible-supply forecasts, KOC qualification, business baseline/final observations and rebuildable named projections separate execution receipts from replies, product use and causal claims.
-- **Qualified outreach and feedback**: B2B company-to-person mapping, same-day public hooks, warm/expert draft gates and scene-routed my-voice metadata produce unapproved DraftBundles only. Append-only feedback contributions require review and a real change reference before `merged`; no automatic repository write, approval or send is added.
+- **Qualified outreach and feedback**: B2B company-to-person mapping, same-day public hooks, warm/expert draft gates and scene-routed my-taste metadata produce unapproved DraftBundles only. Append-only feedback contributions require review and a real change reference before `merged`; no automatic repository write, approval or send is added.
 - **`mkt review-ops`** adds named-person/account mapping, cross-campaign cooldown, company spacing, specific review artifacts and anti-template rules for native unapproved email/GitHub queues. Business goals define reader value, observable outcomes and non-goals; capacity is three deep-research items per channel per wave with no quota padding. Confirmed replies project to idempotent private feedback drafts without external actions.
 - **Modern lazy CLI and compatibility handlers**: `runtime context/project`, `outreach prepare/feedback`, `review-ops` and `proof export` coexist with existing cycle/supply/grow commands.
 

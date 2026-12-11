@@ -42,6 +42,54 @@ def _check(check_id, status, detail, evidence=None):
 
 def _fetch(url, *, timeout=10, max_bytes=2_000_000):
     started = time.monotonic()
+    try:
+        from core import cdp as _cdp
+        acq = _cdp.runtime_module("acquisition")
+    except ImportError:
+        acq = None
+    if acq is not None:
+        try:
+            fetched = acq._http_get(
+                url, user_agent=USER_AGENT, timeout=timeout, max_bytes=max_bytes,
+                opener=urllib.request.urlopen,
+            )
+            body = fetched.get("bytes") or fetched.get("text", "").encode("utf-8")
+            ctype = str(fetched.get("content_type") or "")
+            mime = ctype.split(";", 1)[0].strip().lower()
+            charset = "utf-8"
+            for part in ctype.split(";")[1:]:
+                key, _, val = part.strip().partition("=")
+                if key.lower() == "charset" and val:
+                    charset = val.strip(" \"'")
+                    break
+            status = int(fetched.get("status") or 200)
+            return {
+                "ok": 200 <= status < 300,
+                "status": status,
+                "final_url": fetched.get("url") or url,
+                "content_type": mime,
+                "charset": charset,
+                "body": body,
+                "truncated": False,
+                "elapsed_ms": int((time.monotonic() - started) * 1000),
+            }
+        except urllib.error.HTTPError as exc:
+            body = exc.read(max_bytes + 1)
+            return {"ok": False, "status": int(exc.code), "final_url": url,
+                    "content_type": exc.headers.get_content_type() if exc.headers else "",
+                    "charset": "utf-8", "body": body, "truncated": len(body) > max_bytes,
+                    "elapsed_ms": int((time.monotonic() - started) * 1000)}
+        except ValueError as exc:
+            if "max_bytes" not in str(exc):
+                return {"ok": False, "status": None, "final_url": url, "content_type": "",
+                        "charset": "utf-8", "body": b"", "truncated": False,
+                        "elapsed_ms": int((time.monotonic() - started) * 1000),
+                        "error": str(exc)[:300]}
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            return {"ok": False, "status": None, "final_url": url, "content_type": "",
+                    "charset": "utf-8", "body": b"", "truncated": False,
+                    "elapsed_ms": int((time.monotonic() - started) * 1000),
+                    "error": str(exc)[:300]}
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:

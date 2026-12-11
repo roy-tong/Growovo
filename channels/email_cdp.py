@@ -22,21 +22,24 @@ def scan(query=DEFAULT_QUERY, *, out=None, log=log):
     out = Path(out or (DATA / "inbox-scan.json"))
     url = "https://mail.google.com/mail/u/0/#search/" + query.replace(" ", "+")
     browser, page = cdp.connect(site="gmail", data_dir=DATA, managed_url=url)
+    session = cdp.session_for(page, scope="read_only", site="mail.google.com")
     try:
-        page.goto(url, timeout=45000)
+        cdp.guarded_goto(session, url, timeout_ms=45000)
         time.sleep(4)
         if "accounts.google.com" in page.url:
             log("Gmail 未登录（先在 CDP 会话里登录）", "ERROR")
             return None
         rows, stagnant, last = [], 0, 0
         for _ in range(40):
-            found = page.evaluate(
-                '() => [...document.querySelectorAll(\'div[role="main"] tr.zA\')].map(r => r.innerText)')
+            found = cdp.guarded_evaluate(
+                session,
+                '() => [...document.querySelectorAll(\'div[role="main"] tr.zA\')].map(r => r.innerText)',
+            ) or []
             stagnant = stagnant + 1 if len(found) == last else 0
             last, rows = len(found), found
             if stagnant >= 2:
                 break
-            page.mouse.wheel(0, 4000)
+            cdp.guarded_scroll(session, 4000)
             time.sleep(1.2)
         result = {"query": query, "count": len(rows), "rows": rows}
         out.parent.mkdir(parents=True, exist_ok=True)

@@ -14,7 +14,7 @@
 - Preserve `action_gateway → action_runner → pipeline`, account leases, quotas, suppression, identity checks, stop states, and unknown-receipt handling.
 - `growovo.execution-strategy/1` is data-driven; do not hardcode OVO product names or the 300-action allocation into compiler rules.
 - Every external item needs target, context, qualification, complete text, and measurement IDs. Candidate count is not eligible supply.
-- Original content requires a current-hash `my-voice` review before it is ready.
+- Original content requires a current-hash `my-taste` review before it is ready.
 - Preparation candidates and approved wave queues are separate snapshots.
 - Legacy jobs without `strategy` retain their current behavior.
 - User-facing text must be plain language. Update `docs/feature-status.md` and `docs/growth-service.md` to describe actual implemented behavior and remaining production acceptance boundaries.
@@ -198,12 +198,12 @@ class PreparationPlanTest(unittest.TestCase):
         self.assertEqual("ready", by_id["mine-reply-topics"]["status"])
         self.assertEqual("ready", by_id["mine-koc"]["status"])
         self.assertEqual("ready", by_id["mine-dm-prospects"]["status"])
-        self.assertEqual("pending", by_id["review-originals-my-voice"]["status"])
+        self.assertEqual("pending", by_id["review-originals-my-taste"]["status"])
 
-    def test_original_review_requires_my_voice_and_current_hash(self):
+    def test_original_review_requires_my_taste_and_current_hash(self):
         tasks = self.strategy["preparation"]["tasks"]
-        review = next(row for row in tasks if row["id"] == "review-originals-my-voice")
-        self.assertEqual("my-voice", review["config"]["reviewer"])
+        review = next(row for row in tasks if row["id"] == "review-originals-my-taste")
+        self.assertEqual("my-taste", review["config"]["reviewer"])
         self.assertEqual(["generate-original-content"], review["depends_on"])
         self.assertTrue(review["config"]["requires_source_sha256"])
 
@@ -307,7 +307,7 @@ Use atomic JSON writes. Stable task attempts prevent duplicate artifact applicat
 
 - [ ] **Step 4: Implement host/miner runner and review validation**
 
-Provide a default runner for deterministic local tasks, configured existing supply miners, and authorized host adapters. Host output must match `growovo.preparation-result/1` and declared producer ID. `my-voice` review requires reviewer, verdict, source SHA-256, and issues/revisions. Missing adapters return `waiting_input` rather than success.
+Provide a default runner for deterministic local tasks, configured existing supply miners, and authorized host adapters. Host output must match `growovo.preparation-result/1` and declared producer ID. `my-taste` review requires reviewer, verdict, source SHA-256, and issues/revisions. Missing adapters return `waiting_input` rather than success.
 
 - [ ] **Step 5: Verify runtime and planner tests**
 

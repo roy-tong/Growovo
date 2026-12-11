@@ -211,10 +211,18 @@ def port_of(base_url):
 
 
 # --------------------------------------------------------------------------- #
-# 最小 WebSocket 客户端（DevTools 只用到文本帧 + ping/close）
+# 最小 WebSocket 客户端（优先复用 ovo_runtime.cdp.LoopbackWebSocket）
 # --------------------------------------------------------------------------- #
 
 _WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+
+def _shared_cdp():
+    try:
+        from core import cdp as _cdp
+        return _cdp.runtime_module("cdp")
+    except ImportError:
+        return None
 
 
 class _WsClient:
@@ -222,8 +230,15 @@ class _WsClient:
         parts = urllib.parse.urlsplit(url)
         if parts.scheme != "ws" or not parts.hostname or not parts.port:
             raise ConnectionError("CDP WebSocket 地址非法: %r" % url)
-        self._sock = socket.create_connection((parts.hostname, parts.port),
-                                              timeout=timeout)
+        shared = _shared_cdp()
+        if shared is not None:
+            try:
+                self._ws = shared.LoopbackWebSocket(url, timeout=timeout, allow_localhost=False)
+                return
+            except ValueError as exc:
+                raise ConnectionError(str(exc)) from exc
+        self._ws = None
+        self._sock = socket.create_connection((parts.hostname, parts.port), timeout=timeout)
         self._sock.settimeout(timeout)
         self._buffer = b""
         key = base64.b64encode(os.urandom(16)).decode("ascii")
@@ -248,42 +263,18 @@ class _WsClient:
         text = head.decode("latin-1")
         if " 101 " not in text.split("\r\n", 1)[0] + " ":
             self.close()
-            raise ConnectionError("CDP WebSocket 握手失败: %s"
-                                  % text.split("\r\n", 1)[0][:80])
+            raise ConnectionError("CDP WebSocket 握手失败: %s" % text.split("\r\n", 1)[0][:80])
         expected = base64.b64encode(
             hashlib.sha1((key + _WS_GUID).encode("ascii")).digest()).decode("ascii")
         if expected not in text:
             self.close()
             raise ConnectionError("CDP WebSocket Sec-WebSocket-Accept 不匹配")
 
-    # -- 帧读写 ---------------------------------------------------------
-
-    def _read_exact(self, size):
-        while len(self._buffer) < size:
-            chunk = self._sock.recv(4096)
-            if not chunk:
-                raise ConnectionError("CDP WebSocket 已关闭")
-            self._buffer += chunk
-        data, self._buffer = self._buffer[:size], self._buffer[size:]
-        return data
-
-    def _read_frame(self):
-        first = self._read_exact(2)
-        opcode = first[0] & 0x0F
-        length = first[1] & 0x7F
-        if length == 126:
-            length = struct.unpack("!H", self._read_exact(2))[0]
-        elif length == 127:
-            length = struct.unpack("!Q", self._read_exact(8))[0]
-        masked = bool(first[1] & 0x80)
-        mask = self._read_exact(4) if masked else b"\x00\x00\x00\x00"
-        payload = self._read_exact(length) if length else b""
-        if masked:
-            payload = bytes(byte ^ mask[i % 4] for i, byte in enumerate(payload))
-        return opcode, payload
-
-    def _send_text(self, text):
-        data = text.encode("utf-8")
+    def send_json(self, payload):
+        if self._ws is not None:
+            self._ws.send_text(json.dumps(payload))
+            return
+        data = json.dumps(payload).encode("utf-8")
         mask = os.urandom(4)
         header = bytearray([0x81])
         if len(data) < 126:
@@ -297,21 +288,46 @@ class _WsClient:
         masked = bytes(byte ^ mask[i % 4] for i, byte in enumerate(data))
         self._sock.sendall(bytes(header) + mask + masked)
 
-    def send_json(self, payload):
-        self._send_text(json.dumps(payload))
-
     def recv_json(self):
+        if self._ws is not None:
+            return json.loads(self._ws.recv_text())
         while True:
-            opcode, payload = self._read_frame()
+            while len(self._buffer) < 2:
+                chunk = self._sock.recv(4096)
+                if not chunk:
+                    raise ConnectionError("CDP WebSocket 已关闭")
+                self._buffer += chunk
+            first, self._buffer = self._buffer[:2], self._buffer[2:]
+            opcode, length = first[0] & 0x0F, first[1] & 0x7F
+            need = 2 if length == 126 else (8 if length == 127 else 0)
+            while len(self._buffer) < need:
+                self._buffer += self._sock.recv(4096)
+            if need == 2:
+                length = struct.unpack("!H", self._buffer[:2])[0]
+                self._buffer = self._buffer[2:]
+            elif need == 8:
+                length = struct.unpack("!Q", self._buffer[:8])[0]
+                self._buffer = self._buffer[8:]
+            mask_n = 4 if (first[1] & 0x80) else 0
+            while len(self._buffer) < mask_n + length:
+                self._buffer += self._sock.recv(4096)
+            mask = self._buffer[:mask_n]
+            payload = self._buffer[mask_n:mask_n + length]
+            self._buffer = self._buffer[mask_n + length:]
+            if mask_n:
+                payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
             if opcode == 8:
                 raise ConnectionError("CDP WebSocket 被对端关闭")
-            if opcode == 9:  # ping → pong
+            if opcode == 9:
                 self._sock.sendall(b"\x8a\x00")
                 continue
             if opcode in (1, 2):
                 return json.loads(payload.decode("utf-8"))
 
     def close(self):
+        if self._ws is not None:
+            self._ws.close()
+            return
         try:
             self._sock.close()
         except OSError:

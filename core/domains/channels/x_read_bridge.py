@@ -18,6 +18,11 @@ def legacy_enabled() -> bool:
     return os.environ.get(LEGACY_ENV) == "1"
 
 
+def read_session(*, site: str = "x.com"):
+    """Return a shared ``SCOPE_READ_ONLY`` WebBridge session for X reads."""
+    return wb.session_for(scope="read_only", site=site)
+
+
 def open_x(data_dir, url: str, *, group_title: str = "OVO X read"):
     attach = BrowserAttach()
     tab = attach.ensure_managed_tab(
@@ -41,8 +46,16 @@ def read_page_text(attach, tab, *, max_chars: int = 12000) -> str:
 
 
 def assert_ready(attach, tab) -> None:
-    text = read_page_text(attach, tab, max_chars=3000).casefold()
-    if "log in" in text or "sign in" in text or "登录" in text:
+    text = read_page_text(attach, tab, max_chars=3000)
+    shared = wb._runtime_browser()
+    if shared is not None:
+        marker = shared.detect_botwall(text)
+        if marker is not None:
+            raise shared.ChallengeDetectedError(
+                f"x_challenge_detected: botwall/challenge ({marker}); human intervention required"
+            )
+    low = text.casefold()
+    if "log in" in low or "sign in" in low or "登录" in low:
         raise RuntimeError(
             "x_login_required: WebBridge 页面停在登录页；请先登录操作者浏览器")
 
