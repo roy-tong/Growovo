@@ -385,8 +385,7 @@ def execute(channel: str, action: str, data_dir, *, text: str, target: Optional[
     except ComplianceError as exc:
         raise ActionBlocked(exc.code, str(exc)) from exc
     from core.bridge import wb as _wb
-    _wb.set_write_grant(_wb.build_write_grant(
-        site={"x": "x.com", "github": "github.com", "discord": "discord.com"}[channel]))
+    site_name = {"x": "x.com", "github": "github.com", "discord": "discord.com"}[channel]
 
     from core import action_claims
     claim_key = action_claims.stable_key(channel, action, target, text, identity["handle"])
@@ -412,6 +411,16 @@ def execute(channel: str, action: str, data_dir, *, text: str, target: Optional[
                               "authorization": permit, "focus_emulation": focus}
     written = ""
     action_claims.phase(data_dir, key=claim_key, phase="dispatching")
+    _write_ctx = _wb.write_window_session(
+        site=site_name,
+        account_ref=identity.get("handle") or "",
+        task_id=ref,
+        data_dir=data_dir,
+    )
+    _session = _write_ctx.__enter__()
+    if _session is not None:
+        result["session_audit_id"] = _session.audit.session_id
+        result["grant_id"] = _session._grant_id()
     try:
         if channel == "x" and action == "reply":
             out = x_engine.reply_native(tab, str(target), text)
@@ -525,17 +534,35 @@ def execute(channel: str, action: str, data_dir, *, text: str, target: Optional[
                       identity_handle=identity["handle"], actor=actor)
         action_claims.finish(data_dir, key=claim_key, result="rejected")
         raise StopChannel(channel, str(exc), reset_at=reset_hint(str(exc))) from exc
+    except _wb.IndeterminateWrite as exc:
+        # Transport response lost after write submission: never auto-retry.
+        result.update(
+            error=str(exc),
+            dispatch_unknown=True,
+            operation_id=exc.operation_id or _wb.last_operation_id(),
+        )
     except BridgeError as exc:
         # The adapter has been called. Losing its response cannot prove no write.
-        result.update(error=str(exc), dispatch_unknown=True)
+        result.update(
+            error=str(exc),
+            dispatch_unknown=True,
+            operation_id=_wb.last_operation_id(),
+        )
     except ActionBlocked:
         action_claims.finish(data_dir, key=claim_key, result="not_dispatched")
         raise
     except Exception as exc:  # 引擎内部异常：结果未知，记 indeterminate
-        result.update(error="%s: %s" % (type(exc).__name__, str(exc)[:300]), dispatch_unknown=True)
+        result.update(
+            error="%s: %s" % (type(exc).__name__, str(exc)[:300]),
+            dispatch_unknown=True,
+            operation_id=getattr(exc, "operation_id", "") or _wb.last_operation_id(),
+        )
     finally:
-        from core.bridge import wb as _wb
-        _wb.clear_write_grant()
+        _write_ctx.__exit__(None, None, None)
+        if not result.get("operation_id"):
+            op_id = _wb.last_operation_id()
+            if op_id:
+                result["operation_id"] = op_id
         if focus["used"]:
             attach.focus_emulation(tab, False)
 
