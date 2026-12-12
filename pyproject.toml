@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "growovo"
-version = "1.16.0"
+version = "1.17.0"
 description = "Run small authorized GTM tasks and separate send receipts from qualified replies, product use and unknown outcomes."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -21,12 +21,12 @@ classifiers = [
   "Topic :: Office/Business",
 ]
 # playwright is imported lazily and only needed for the CDP channel; the
-# offline CLI (status/demo/doctor/workflow/…) runs without it, but a normal
-# install should be able to drive a browser without extra steps.
-dependencies = ["playwright>=1.40"]
+# offline CLI (status/demo/doctor/workflow/…) runs without it. ovo-lab carries
+# the shared scoped browser runtime used by CDP/WebBridge channels.
+dependencies = ["playwright>=1.40", "ovo-lab>=1.0.0"]
 
 [project.optional-dependencies]
-telemetry = ["ovo-lab>=0.17.0"]
+telemetry = ["ovo-lab>=1.0.0"]
 
 [project.scripts]
 mkt = "mkt:main"

@@ -20,7 +20,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install shared ovo-lab runtime
-        run: python -m pip install 'ovo-lab>=0.20.0'
+        run: python -m pip install 'ovo-lab>=1.0.0'
       - name: Offline unit tests
         run: python -m unittest discover tests -v
       - name: Zero-network demo

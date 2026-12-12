@@ -154,8 +154,9 @@ class TestGTMOSMCP(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
 
     def call(self, name, args):
-        response = mcp_server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                                      "params": {"name": name, "arguments": args}})
+        with patch.dict("os.environ", {"MKT_MCP_PROFILE": "full"}):
+            response = mcp_server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                          "params": {"name": name, "arguments": args}})
         self.assertFalse(response["result"].get("isError", False), response)
         return json.loads(response["result"]["content"][0]["text"])
 

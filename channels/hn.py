@@ -28,6 +28,11 @@ from core.pipeline import standard_pipeline
 DATA = Path(__file__).resolve().parents[1] / "data"
 HN = "https://news.ycombinator.com"
 ALGOLIA = "https://hn.algolia.com/api/v1"
+HN_INBOX_SCRIPT = """() => [...document.querySelectorAll('.athing')].slice(0, 30).map(r => ({
+  text: r.querySelector('.commtext')?.innerText.slice(0, 200) || '',
+  link: r.querySelector('a[href*="item"]')?.href || '',
+  meta: r.querySelector('.onstory')?.innerText || ''
+}))"""
 UA = {"User-Agent": "mkt-automation-hn"}
 
 TITLE_MAX = 80  # HN 官方指引：标题不超过 80 字符（showhn-pack 提交检查同款）
@@ -100,16 +105,13 @@ def inbox(*, log=log):
     """
     browser, page = cdp.connect(site="hn", data_dir=DATA, managed_url=f"{HN}/replies")
     try:
-        session = cdp.session_for(page, scope="read_only", site="news.ycombinator.com")
+        session = cdp.session_for(page, scope="read_only", site="news.ycombinator.com",
+                                  read_scripts=(HN_INBOX_SCRIPT,))
         cdp.guarded_goto(session, f"{HN}/replies")
         time.sleep(2)
         if "login" in page.url:
             raise RuntimeError("HN 未登录（先在浏览器手动登录一次，agent 无法代登录）")
-        rows = cdp.guarded_evaluate(session, """() => [...document.querySelectorAll('.athing')].slice(0, 30).map(r => ({
-            text: r.querySelector('.commtext')?.innerText.slice(0, 200) || '',
-            link: r.querySelector('a[href*="item"]')?.href || '',
-            meta: r.querySelector('.onstory')?.innerText || ''
-          }))""") or []
+        rows = cdp.guarded_evaluate(session, HN_INBOX_SCRIPT) or []
         for r_ in rows:
             log(f"[{r_.get('meta', '')}] {r_.get('text', '')[:80]}…")
         log(f"{len(rows)} 条新回复（守帖用：逐条实质回应，不灌 thanks）")

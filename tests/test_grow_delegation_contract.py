@@ -13,7 +13,8 @@ from core.execution_policy import authorize
 from core.grow_v2 import GrowRunV2
 
 ROOT = Path(__file__).resolve().parents[1]
-RUNBOOK = ROOT / "core" / "domains" / "growth" / "grow_runbook.py"
+RUNBOOK = ROOT / "core" / "domains" / "growth" / "grow_runbook_status.py"
+RECOVERY = ROOT / "core" / "domains" / "growth" / "grow_runbook_recovery.py"
 # `ovo-lab` 是族级共享运行时，在 `代码仓库/` 上面两层；Growovo 可以单独
 # 安装，那个目录不在时与之相关的断言跳过，在的时候必须真比。
 FAMILY_TASK_RESULT_SCHEMA = (ROOT.parents[2] / "ovo-lab" / "contracts"
@@ -174,7 +175,7 @@ class TaskResultVocabularyTests(unittest.TestCase):
                          % (sorted(assigned - set(rb.TASK_RESULT_STATUSES)),))
 
     def test_the_renderer_does_not_redeclare_a_status_table(self):
-        tree = ast.parse(RUNBOOK.read_text(encoding="utf-8"))
+        tree = ast.parse(RECOVERY.read_text(encoding="utf-8"))
         function = next(node for node in tree.body
                         if isinstance(node, ast.FunctionDef) and node.name == "render_status")
         for node in ast.walk(function):

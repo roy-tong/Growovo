@@ -32,6 +32,70 @@ class WBError(RuntimeError):
 
 RETRY_TRANSPORT = 3
 
+#: Only reads may be retried on transport failure. Typing, clicking, sending
+#: and arbitrary page scripts are never replayed automatically.
+READ_TOOLS = frozenset({
+    "list_tabs", "list_browser_tabs", "attach_tab", "tabs", "read", "shot",
+    "wait", "nav", "scroll", "screenshot",
+})
+
+
+class IndeterminateWrite(RuntimeError):
+    """The write may have reached the platform; read back before retrying."""
+
+    code = "indeterminate"
+
+    def __init__(self, error, operation_id=""):
+        super().__init__(json.dumps(error, ensure_ascii=False))
+        self.err = error
+        self.operation_id = operation_id
+
+
+#: Page mutations. Identity/read evaluation stays outside this set so the
+#: owner-attested permit can be obtained before a write grant is installed.
+WRITE_TOOLS = frozenset({
+    "publish", "reply", "comment", "post", "send", "message", "dm", "fill",
+    "click", "keys", "submit", "upload", "download", "like", "follow",
+    "repost", "retweet", "vote", "delete",
+})
+_WRITE_GRANT = None
+
+
+def build_write_grant(*, site: str, ttl_seconds: int = 600):
+    """Build the shared grant for one owner-attested write window."""
+    shared = _runtime_browser()
+    if shared is None:
+        return None
+    return shared.AuthorizationGrant.issue(
+        grant_id="growovo-write:%s" % site,
+        issuer="growovo", product="growovo", site=site,
+        allowed_actions=("*",),
+        allowed_cdp_methods=("*",), ttl_seconds=ttl_seconds,
+    )
+
+
+def set_write_grant(grant) -> None:
+    global _WRITE_GRANT
+    _WRITE_GRANT = grant
+
+
+def clear_write_grant() -> None:
+    global _WRITE_GRANT
+    _WRITE_GRANT = None
+
+
+def _check_write_grant(tool: str):
+    if tool not in WRITE_TOOLS:
+        return None
+    if _WRITE_GRANT is None:
+        return {"code": "WRITE_AUTH_REQUIRED",
+                "message": "owner-attested write grant is not active"}
+    try:
+        _WRITE_GRANT.verify(product="growovo", action=tool)
+    except Exception as exc:  # GrantError without importing ovo_runtime here
+        return {"code": "WRITE_AUTH_DENIED", "message": str(exc)}
+    return None
+
 
 def set_session(name):
     """切换 WebBridge 会话（决定可见的标签页组）。"""
@@ -48,9 +112,18 @@ def _normalize(args):
 
 def _local_call(_tool, _timeout=180, **args):
     _normalize(args)
-    body = json.dumps({"action": _tool, "args": args, "session": SESSION}).encode("utf-8")
+    idempotent = _tool in READ_TOOLS
+    attempts = RETRY_TRANSPORT if idempotent else 1
+    operation_id = ""
+    if not idempotent:
+        import uuid
+        operation_id = uuid.uuid4().hex
+    body_document = {"action": _tool, "args": args, "session": SESSION}
+    if operation_id:
+        body_document["operation_id"] = operation_id
+    body = json.dumps(body_document).encode("utf-8")
     last = None
-    for attempt in range(RETRY_TRANSPORT):
+    for attempt in range(attempts):
         req = urllib.request.Request(DAEMON, data=body, headers={"Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=_timeout) as r:
@@ -66,8 +139,12 @@ def _local_call(_tool, _timeout=180, **args):
                 break
         except Exception as e:  # noqa: BLE001 - transport failures are reported as JSON
             last = e
-        time.sleep(1.5 * (attempt + 1))
-    return {"ok": False, "error": {"code": "transport", "message": str(last)}}
+        if attempt + 1 < attempts:
+            time.sleep(1.5 * (attempt + 1))
+    code = "transport" if idempotent else "indeterminate"
+    return {"ok": False, "operation_id": operation_id,
+            "error": {"code": code, "message": str(last), "action": _tool,
+                      "retryable": bool(idempotent)}}
 
 
 def _runtime_browser():
@@ -96,7 +173,7 @@ def _runtime_browser():
 
 def session_for(*, scope="read_only", site="x.com", product="growovo",
                 authorization_token="", audit=None, lane_lock=None,
-                timeout=30.0, retries=2):
+                timeout=30.0, retries=2, read_scripts=(), ttl_seconds=3600):
     """Build a scoped ``ovo_runtime.browser.BrowserSession`` over WebBridge."""
     shared = _runtime_browser()
     if shared is None:
@@ -105,19 +182,42 @@ def session_for(*, scope="read_only", site="x.com", product="growovo",
         DAEMON, session=SESSION, timeout=timeout, retries=retries, wire_format="action",
     )
     token = authorization_token or os.environ.get("MKT_WRITE_AUTHORIZATION", "")
+    grant = None
+    if scope == "write_authorized":
+        if not str(token or "").strip():
+            raise shared.ScopeViolationError("Growovo write session requires an authorization grant")
+        grant = shared.AuthorizationGrant.issue(
+            grant_id="growovo:%s" % token,
+            issuer="growovo",
+            product=product,
+            site=site,
+            allowed_actions=("tabs", "navigate", "wait_for", "scroll", "read",
+                             "download", "screenshot", "fill", "click", "keys",
+                             "submit", "evaluate", "query", "cdp_call"),
+            allowed_script_hashes=tuple(shared.script_sha256(script)
+                                        for script in read_scripts),
+            allowed_cdp_methods=("*",),
+            ttl_seconds=ttl_seconds,
+        )
+    catalog = shared.ReadScriptCatalog(read_scripts) if read_scripts else None
     return shared.BrowserSession(
         transport, product=product, scope=scope, site=site,
-        authorization_token=token, audit=audit, lane_lock=lane_lock,
+        authorization_grant=grant, read_script_catalog=catalog,
+        audit=audit, lane_lock=lane_lock,
     )
 
 
 def call(_tool, _timeout=180, **args):
     _normalize(args)
+    denied = _check_write_grant(_tool)
+    if denied is not None:
+        return {"ok": False, "error": denied}
     shared = _runtime_browser()
     if shared is None:
         return _local_call(_tool, _timeout, **args)
     return shared.post_json_command(DAEMON, SESSION, _tool, args,
-                                    timeout=_timeout, retries=RETRY_TRANSPORT)
+                                    timeout=_timeout, retries=RETRY_TRANSPORT,
+                                    idempotent=_tool in READ_TOOLS)
 
 
 def data(_tool, **args):

@@ -1,0 +1,422 @@
+"""GTM OS / growth / tactics CLI subparser registrations extracted from mkt.py."""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+
+def register(sub, ns):
+    cmd_capability = ns.cmd_capability
+    cmd_context = ns.cmd_context
+    cmd_deliverable = ns.cmd_deliverable
+    cmd_evaluate = ns.cmd_evaluate
+    cmd_execute = ns.cmd_execute
+    cmd_followup = ns.cmd_followup
+    cmd_geo = ns.cmd_geo
+    cmd_growth = ns.cmd_growth
+    cmd_handoff = ns.cmd_handoff
+    cmd_intent = ns.cmd_intent
+    cmd_journey = ns.cmd_journey
+    cmd_metric = ns.cmd_metric
+    cmd_objective = ns.cmd_objective
+    cmd_orchestrate = ns.cmd_orchestrate
+    cmd_playbook_model = ns.cmd_playbook_model
+    cmd_progress = ns.cmd_progress
+    cmd_reply_growth = ns.cmd_reply_growth
+    cmd_retro = ns.cmd_retro
+    cmd_revise = ns.cmd_revise
+    cmd_seo = ns.cmd_seo
+    cmd_sop = ns.cmd_sop
+    cmd_tactic = ns.cmd_tactic
+    cmd_target = ns.cmd_target
+    cmd_template = ns.cmd_template
+    cmd_watch = ns.cmd_watch
+    cmd_work = ns.cmd_work
+    cmd_work_action = ns.cmd_work_action
+    sp = sub.add_parser("growth", help="AI Growth Service：目标编译、执行策略、备料调度、持久服务与结果评估")
+    from core import growth_cli
+    growth_cli.register(sp)
+    sp.set_defaults(fn=cmd_growth)
+
+    from core import geo_cli, seo_cli
+    geo_cli.register(sub).set_defaults(fn=cmd_geo)
+    seo_cli.register(sub).set_defaults(fn=cmd_seo)
+
+    sp = sub.add_parser("orchestrate", help="按产品/目标/任务选择最小岗位组合、交付物与表达方式")
+    sp.add_argument("--product", required=True, help="产品事实 JSON；也接受含 product 的事实包")
+    sp.add_argument("--product-name", default="", help="旧 Askovo 上下文的产品名；标准 facts pack 不覆盖原名")
+    sp.add_argument("--goal", required=True, help="本轮业务目标")
+    sp.add_argument("--task", required=True, help="具体任务、受众、渠道和范围描述")
+    sp.add_argument("--audience", default="", choices=["", "executive", "operator", "developer", "sales", "customer", "partner", "高管", "运营", "开发者", "销售", "客户", "伙伴"])
+    sp.add_argument("--channel", default="", help="email/github/x/linkedin/xiaohongshu/wechat/landing/presentation 或中文别名")
+    sp.add_argument("--motion", default="", help="可选：显式覆盖任务类型推断")
+    sp.add_argument("--format", choices=["json", "md"], default="json", help="输出结构化编排或可阅读方案 brief")
+    sp.add_argument("--out", default="", help="可选：保存 Workstream 候选 JSON")
+    sp.set_defaults(fn=cmd_orchestrate)
+
+    sp = sub.add_parser("capability", help="GTM OS：18 能力域与 40 岗位族注册表")
+    csub = sp.add_subparsers(dest="action", required=True)
+    a = csub.add_parser("list", help="列出能力域与岗位族"); a.add_argument("--capability", default="")
+    a = csub.add_parser("show", help="查看能力域或岗位完整契约")
+    a.add_argument("--capability", default=""); a.add_argument("--role-family", default="")
+    a = csub.add_parser("lint", help="校验 18/40 覆盖与引用完整性")
+    sp.set_defaults(fn=cmd_capability)
+
+    sp = sub.add_parser("template", help="GTM OS：32 个交付物模板与实例校验")
+    tsub = sp.add_subparsers(dest="action", required=True)
+    a = tsub.add_parser("list")
+    a = tsub.add_parser("show"); a.add_argument("template_id")
+    a = tsub.add_parser("lint"); a.add_argument("--file", default="", help="可选：{template_id,version,fields} 实例")
+    sp.set_defaults(fn=cmd_template)
+
+    sp = sub.add_parser("context", help="GTM OS：导入不可变 Askovo/用户业务上下文快照")
+    csub = sp.add_subparsers(dest="action", required=True)
+    a = csub.add_parser("import"); a.add_argument("--file", required=True); a.add_argument("--by", default="operator")
+    a = csub.add_parser("list")
+    a = csub.add_parser("show"); a.add_argument("context_id"); a.add_argument("--version", default="")
+    sp.set_defaults(fn=cmd_context)
+
+    sp = sub.add_parser("objective", help="GTM OS：运营目标与主结果指标契约")
+    osub = sp.add_subparsers(dest="action", required=True)
+    a = osub.add_parser("create"); a.add_argument("--file", required=True); a.add_argument("--by", default="operator")
+    a = osub.add_parser("list")
+    a = osub.add_parser("show"); a.add_argument("objective_id"); a.add_argument("--version", default="")
+    sp.set_defaults(fn=cmd_objective)
+
+    sp = sub.add_parser("work", help="GTM OS：WorkOrder 创建、校验、ready、状态与下一步")
+    wsub = sp.add_subparsers(dest="action", required=True)
+    a = wsub.add_parser("create"); a.add_argument("--file", required=True); a.add_argument("--by", default="operator")
+    a = wsub.add_parser("list")
+    a = wsub.add_parser("show"); a.add_argument("--id", required=True)
+    a = wsub.add_parser("lint"); a.add_argument("--id", default=""); a.add_argument("--file", default="")
+    a = wsub.add_parser("ready"); a.add_argument("--id", required=True); a.add_argument("--by", default="operator")
+    a = wsub.add_parser("transition"); a.add_argument("--id", required=True); a.add_argument("--to", required=True)
+    a.add_argument("--by", default="operator"); a.add_argument("--reason", default="")
+    a = wsub.add_parser("update"); a.add_argument("--id", required=True); a.add_argument("--file", required=True); a.add_argument("--by", default="operator")
+    a = wsub.add_parser("replace"); a.add_argument("--id", required=True); a.add_argument("--file", required=True); a.add_argument("--by", default="operator")
+    a = wsub.add_parser("next")
+    sp.set_defaults(fn=cmd_work)
+
+    sp = sub.add_parser("sop", help="GTM OS：版本化专业 SOP 与证据门运行器")
+    ssub = sp.add_subparsers(dest="action", required=True)
+    a = ssub.add_parser("list")
+    a = ssub.add_parser("coverage", help="人读：18 个能力域的 SOP 覆盖率与未覆盖项")
+    a = ssub.add_parser("show"); a.add_argument("sop_id"); a.add_argument("--version", default="")
+    a = ssub.add_parser("lint"); a.add_argument("--file", required=True)
+    a = ssub.add_parser(
+        "register",
+        help="注册 SOP：5–8 个主要步骤；工具限 read_only/draft/action_request；on_pass 指向下一步或 close",
+        description="注册不可变 SOP 版本。主要步骤须为 5–8 个；工具类型只允许 read_only/draft/action_request；每步 on_pass 必须指向已定义步骤或 close。")
+    a.add_argument("--file", required=True, help="SOP JSON 文件；先用 mkt sop lint 预检")
+    a.add_argument("--by", default="operator")
+    a = ssub.add_parser("start"); a.add_argument("--work-order-id", required=True); a.add_argument("--by", default="operator")
+    a = ssub.add_parser("run"); a.add_argument("--run-id", required=True)
+    a = ssub.add_parser("complete"); a.add_argument("--run-id", required=True); a.add_argument("--step-id", required=True)
+    a.add_argument("--outputs", required=True, help="步骤产物 JSON 数组文件")
+    a.add_argument("--dod", default="", help="DoD 结果 JSON 数组文件（完成步骤必填）")
+    a.add_argument("--by", default="operator"); a.add_argument("--approval-by", default=""); a.add_argument("--approval-scope", default="")
+    a = ssub.add_parser("block"); a.add_argument("--run-id", required=True); a.add_argument("--step-id", required=True)
+    a.add_argument("--reason", required=True); a.add_argument("--by", default="operator")
+    a = ssub.add_parser("reopen"); a.add_argument("--run-id", required=True); a.add_argument("--step-id", required=True)
+    a.add_argument("--reason", required=True); a.add_argument("--by", default="operator")
+    sp.set_defaults(fn=cmd_sop)
+
+    sp = sub.add_parser("deliverable", help="GTM OS：模板交付物、提交、独立验收与修订")
+    dsub = sp.add_subparsers(dest="action", required=True)
+    a = dsub.add_parser("create"); a.add_argument("--file", required=True); a.add_argument("--by", default="operator")
+    a = dsub.add_parser("list")
+    a = dsub.add_parser("show"); a.add_argument("--id", required=True); a.add_argument("--version", default="")
+    a = dsub.add_parser("submit"); a.add_argument("--id", required=True); a.add_argument("--version", default=""); a.add_argument("--by", default="operator")
+    a = dsub.add_parser("review"); a.add_argument("--id", required=True); a.add_argument("--version", default="")
+    a.add_argument("--results", required=True, help="逐项 rubric 审核结果 JSON 数组"); a.add_argument("--by", required=True)
+    a = dsub.add_parser("revise"); a.add_argument("--id", required=True); a.add_argument("--fields", required=True); a.add_argument("--by", default="operator")
+    sp.set_defaults(fn=cmd_deliverable)
+
+    sp = sub.add_parser("handoff", help="GTM OS：跨岗位交接、接收、拒收与 SLA")
+    hsub = sp.add_subparsers(dest="action", required=True)
+    a = hsub.add_parser("create"); a.add_argument("--file", required=True); a.add_argument("--by", default="operator")
+    a = hsub.add_parser("list")
+    a = hsub.add_parser("show"); a.add_argument("--id", required=True)
+    a = hsub.add_parser("pending"); a.add_argument("--now", default="")
+    a = hsub.add_parser("accept"); a.add_argument("--id", required=True); a.add_argument("--by", required=True)
+    a = hsub.add_parser("reject"); a.add_argument("--id", required=True); a.add_argument("--by", required=True)
+    a.add_argument("--reason", required=True); a.add_argument("--return-step", required=True)
+    sp.set_defaults(fn=cmd_handoff)
+
+    sp = sub.add_parser("metric", help="GTM OS：版本化指标字典与确定性测量")
+    msub = sp.add_subparsers(dest="action", required=True)
+    a = msub.add_parser("list")
+    a = msub.add_parser("show"); a.add_argument("metric_id"); a.add_argument("--version", default="")
+    a = msub.add_parser("register"); a.add_argument("--file", required=True); a.add_argument("--by", default="operator")
+    a.add_argument("--count", action="store_true",
+                   help="计数型指标：显式声明无分母，formula=numerator_count")
+    a = msub.add_parser("measure"); a.add_argument("--metric-id", required=True); a.add_argument("--version", default="")
+    a.add_argument("--events", required=True, help="事件 JSON 数组或 JSONL")
+    a.add_argument("--campaign", default=""); a.add_argument("--subject", default="")
+    a.add_argument("--since", default=""); a.add_argument("--until", default="")
+    a.add_argument("--cohort-end", default=""); a.add_argument("--as-of", default="")
+    sp.set_defaults(fn=cmd_metric)
+
+    sp = sub.add_parser("work-action", help="GTM OS：accepted 交付物→既有 plan/queue；不发送")
+    asub = sp.add_subparsers(dest="action", required=True)
+    a = asub.add_parser("materialize")
+    a.add_argument("--work-order-id", required=True); a.add_argument("--step-id", required=True)
+    a.add_argument("--deliverable-id", required=True); a.add_argument("--deliverable-version", default="")
+    a.add_argument("--strategy-file", required=True); a.add_argument("--targets", required=True)
+    a.add_argument("--campaign", required=True); a.add_argument("--account", default="")
+    a.add_argument("--execution-workspace", default=""); a.add_argument("--by", default="operator")
+    a.add_argument("--allow-unbound", action="store_true",
+                   help="允许交付物未声明 execution_payload 的旧路径；会在 provenance 中标记 unbound_explicit")
+    a.add_argument("--binding-note", default="", help="解释为何允许未绑定载荷")
+    sp.set_defaults(fn=cmd_work_action)
+
+    sp = sub.add_parser("playbook-model", help="Playbook 组合：Platform × Motion × Vertical")
+    sp.add_argument("action", choices=["list", "compose"])
+    sp.add_argument("--platform", default="")
+    sp.add_argument("--motion", default="")
+    sp.add_argument("--vertical", default="")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(fn=cmd_playbook_model)
+
+    sp = sub.add_parser("evaluate", help="能力/竞争/进化评估：同条件对照与外部未见任务")
+    sp.add_argument("action", choices=["compare", "evolution", "external"])
+    sp.add_argument("--ours", default=""); sp.add_argument("--alternative", default="")
+    sp.add_argument("--previous", default=""); sp.add_argument("--current", default="")
+    sp.add_argument("--file", default="")
+    sp.set_defaults(fn=cmd_evaluate)
+
+    sp = sub.add_parser("journey", help="用户旅程：同 campaign/subject/time_window 的断点诊断")
+    sp.add_argument("--events", required=True, help="事件 JSON 或 JSONL")
+    sp.add_argument("--campaign", required=True)
+    sp.add_argument("--subject", default="")
+    sp.add_argument("--identity-map", default="", help="可选身份别名→规范主体 JSON；不猜测合并身份")
+    sp.add_argument("--since", required=True); sp.add_argument("--until", required=True)
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(fn=cmd_journey)
+
+    sp = sub.add_parser("revise", help="优化回流：改哪个参数、从多少到多少")
+    sp.add_argument("--result", default="", help="人工钉定的结果 JSON（复盘上一轮时用）")
+    sp.add_argument("--params", default="", help="当前参数 JSON")
+    sp.add_argument("--campaign", default=""); sp.add_argument("--subject", default="")
+    sp.add_argument("--since", default=""); sp.add_argument("--until", default="")
+    sp.add_argument("--intent", default="")
+    sp.set_defaults(fn=cmd_revise)
+
+    sp = sub.add_parser("execute", help="执行桥：策略+名单→计划与队列（人审后才发）")
+    sp.add_argument("--strategy-file", required=True, help="strategy build --json 的输出")
+    sp.add_argument("--targets", required=True, help="CSV，列：target,body[,subject]")
+    sp.add_argument("--campaign", required=True)
+    sp.add_argument("--account", default="", help="执行账号；默认 default")
+    sp.add_argument("--workspace", default="", help="执行工作区；默认当前 MKT_HOME")
+    sp.add_argument("--criteria", default="")
+    sp.set_defaults(fn=cmd_execute)
+
+    sp = sub.add_parser("progress", help="进度：日报/周报")
+    psub = sp.add_subparsers(dest="action", required=True)
+    a = psub.add_parser("daily", help="今天该关心什么")
+    a.add_argument("--on", default=""); a.add_argument("--intent", default="")
+    a = psub.add_parser("weekly", help="这一周比上一周好还是差")
+    a.add_argument("--on", default=""); a.add_argument("--intent", default="")
+    sp.set_defaults(fn=cmd_progress)
+
+    sp = sub.add_parser("retro", help="复盘：扫描本地日志→事实→渠道账→业务结论")
+    rsub = sp.add_subparsers(dest="action", required=True)
+    a = rsub.add_parser("scan", help="扫描目录，提取带出处的事实")
+    a.add_argument("--path", required=True, help="要扫描的目录")
+    a.add_argument("--out", default="")
+    a.add_argument("--max-files", type=int, default=20000)
+    a = rsub.add_parser("analyze", help="看渠道账")
+    a.add_argument("--scan", default="")
+    a = rsub.add_parser("report", help="生成业务复盘报告（需要人工钉定的口径文件）")
+    a.add_argument("--facts", required=True, help="口径文件 JSON：{渠道: {动作,回应,结果}}")
+    a.add_argument("--path", default="")
+    a.add_argument("--scan", default="")
+    a.add_argument("--out", default="")
+    a.add_argument("--max-files", type=int, default=20000)
+    sp.set_defaults(fn=cmd_retro)
+
+    sp = sub.add_parser("followup", help="跟进：说过话的人、到期提醒、三次原则")
+    fsub = sp.add_subparsers(dest="action", required=True)
+    a = fsub.add_parser("add", help="登记一个刚接触过的对象")
+    a.add_argument("--platform", required=True)
+    a.add_argument("--target", required=True, help="账号/邮箱/仓库")
+    a.add_argument("--source", default="", help="从哪条讨论来的")
+    a.add_argument("--note", default="")
+    a.add_argument("--channel", default="")
+    a.add_argument("--campaign", default="", help="可选活动归属；结果投影按此隔离")
+    a.add_argument("--on", default="", help="日期 YYYY-MM-DD，默认今天")
+    a = fsub.add_parser("due", help="今天该跟谁")
+    a.add_argument("--on", default=""); a.add_argument("--json", action="store_true")
+    a = fsub.add_parser("list", help="全部对象")
+    a.add_argument("--stage", default=""); a.add_argument("--json", action="store_true")
+    a = fsub.add_parser("touch", help="记一次跟进结果")
+    a.add_argument("id")
+    a.add_argument("--result", required=True,
+                   choices=["no_reply", "replied", "asked", "used", "declined"])
+    a.add_argument("--note", default=""); a.add_argument("--channel", default="")
+    a.add_argument("--campaign", default="", help="可选活动归属；默认沿用对象所属活动")
+    a.add_argument("--on", default="")
+    a = fsub.add_parser("stats", help="跟进健康度")
+    a.add_argument("--on", default=""); a.add_argument("--json", action="store_true")
+    a = fsub.add_parser("close", help="人工关闭")
+    a.add_argument("id"); a.add_argument("--reason", default="")
+    sp.set_defaults(fn=cmd_followup)
+
+    sp = sub.add_parser("intent", help="意图信号学习实验：可配置周期与观察指标，不自动判死渠道")
+    isub = sp.add_subparsers(dest="action", required=True)
+    a = isub.add_parser("start", help="开一个可配置学习实验")
+    a.add_argument("id"); a.add_argument("--platform", default="reddit")
+    a.add_argument("--subs", default="", help="逗号分隔的目标 sub")
+    a.add_argument("--owner", default=""); a.add_argument("--on", default="")
+    a.add_argument("--weeks", type=int, default=4, help="学习周期，默认 4 周")
+    a.add_argument("--weekly-target", type=int, default=None, help="可选每周观察目标，不设为产品生死门")
+    a = isub.add_parser("log", help="记一周的触达数")
+    a.add_argument("id"); a.add_argument("--sent", type=int, default=0)
+    a.add_argument("--deleted", type=int, default=0); a.add_argument("--replied", type=int, default=0)
+    a.add_argument("--moved", type=int, default=0); a.add_argument("--note", default="")
+    a.add_argument("--on", default="")
+    a = isub.add_parser("show", help="看进度与配额"); a.add_argument("id"); a.add_argument("--on", default="")
+    a = isub.add_parser("verdict", help="输出学习观察与安全异常，不给渠道生死判决")
+    a.add_argument("id"); a.add_argument("--on", default="")
+    sp.set_defaults(fn=cmd_intent)
+
+    sp = sub.add_parser("reply-growth", help="跨平台回复增长：选帖、草稿、主页承接与分层读数（不直接发送）")
+    rgsub = sp.add_subparsers(dest="action", required=True)
+    a = rgsub.add_parser("platforms", help="列出九个平台的策略与执行边界")
+    a.add_argument("--json", action="store_true")
+    a = rgsub.add_parser("show", help="查看一个平台的完整策略卡和来源")
+    a.add_argument("platform", choices=["x", "github", "xiaohongshu", "linkedin", "reddit",
+                                        "zhihu", "hackernews", "discord", "youtube"])
+    a.add_argument("--json", action="store_true")
+    for action, help_text in (("target", "评估一个帖子是否值得回复"),
+                              ("draft", "检查回复草稿的证据、信息增量和平台规则"),
+                              ("profile", "检查主页能否承接评论访客"),
+                              ("measure", "分别计算曝光、主页访问、关注与业务读数"),
+                              ("review", "联合检查选帖、草稿和主页；只生成人工复核候选")):
+        a = rgsub.add_parser(action, help=help_text)
+        a.add_argument("--file", required=True, help="JSON 输入文件")
+        a.add_argument("--json", action="store_true")
+    rgsub.add_parser("lint", help="策略注册表不变量自检")
+    sp.set_defaults(fn=cmd_reply_growth)
+
+    sp = sub.add_parser("tactic", help="非常规增长战术：注册表、候选检查、执行记录与四周判定")
+    tsub = sp.add_subparsers(dest="action", required=True)
+    a = tsub.add_parser("list", help="列出战术（可按渠道/机制/风险筛选；证据过期默认排除）")
+    a.add_argument("--channel", default=""); a.add_argument("--mechanism", default="")
+    a.add_argument("--risk-max", default="gray", choices=["white", "light_gray", "gray"])
+    a.add_argument("--status", default="", choices=["", "usable", "proposed"])
+    a.add_argument("--include-stale", action="store_true",
+                   help="包含证据过期未复核的战术（mkt tactic stale 可查）")
+    a = tsub.add_parser("show", help="看一条战术的全部参数与证据")
+    a.add_argument("id")
+    a = tsub.add_parser("start", help="开一条战术执行记录（默认四周）")
+    a.add_argument("id"); a.add_argument("--tactic", required=True)
+    a.add_argument("--owner", default=""); a.add_argument("--on", default="")
+    a.add_argument("--weeks", type=int, default=4)
+    a.add_argument("--target-list", default="",
+                   help="关联目标清单 id（koc-first 类战术：mkt target 先建）")
+    a = tsub.add_parser("draft", help="加一条候选回复（发出前检查：禁链/占位符/重复/上限）")
+    a.add_argument("id"); a.add_argument("--target", required=True)
+    a.add_argument("--text", required=True)
+    a.add_argument("--formula", default="", help="内容公式（mkt tactic show 可见）")
+    a.add_argument("--post-age", type=int, default=None, help="目标帖子已发布分钟数")
+    a.add_argument("--hour", type=int, default=None, help="准备回复的小时（节奏核算用）")
+    a.add_argument("--on", default="")
+    a = tsub.add_parser("check", help="只检查不落盘：一条候选是否可发")
+    a.add_argument("--tactic", required=True); a.add_argument("--target", required=True)
+    a.add_argument("--text", required=True); a.add_argument("--formula", default="")
+    a.add_argument("--post-age", type=int, default=None)
+    a = tsub.add_parser("log", help="记录当日实际发生数")
+    a.add_argument("id")
+    a.add_argument("--sent", type=int, default=0); a.add_argument("--deleted", type=int, default=0)
+    a.add_argument("--replied", type=int, default=0); a.add_argument("--moved", type=int, default=0)
+    a.add_argument("--metrics", default="",
+                   help="周指标 JSON，如 '{\"profile_visits\": 210, \"new_followers\": 31}'")
+    a.add_argument("--note", default=""); a.add_argument("--on", default="")
+    a = tsub.add_parser("show-run", help="看执行进度、配额与纪律提醒")
+    a.add_argument("id"); a.add_argument("--on", default="")
+    a = tsub.add_parser("verdict", help="学习观察判定（人判，不自动判渠道生死）")
+    a.add_argument("id"); a.add_argument("--on", default="")
+    a = tsub.add_parser("export", help="把候选导出成队列文件，走既有审批发送路径")
+    a.add_argument("id"); a.add_argument("--campaign", default="")
+    a = tsub.add_parser("sync", help="回读账本核对实际发出数（committed 才算发出）")
+    a.add_argument("id")
+    a = tsub.add_parser("stale", help="证据到期未复核的战术（机会随采用人数衰减）")
+    a.add_argument("--on", default="")
+    a = tsub.add_parser("forbidden", help="已证伪的做法清单：证据齐全，不要碰")
+    a = tsub.add_parser("recommend", help="按产品事实包+目标选战术组合（带入选理由）")
+    a.add_argument("--context", help="场景、受众、资产、冲突约束等 JSON")
+    source = a.add_mutually_exclusive_group()
+    source.add_argument("--proposal", help="宿主给出的分阶段策略 JSON")
+    source.add_argument("--planner-adapter", help="本地宿主适配器")
+    source.add_argument("--request-only", action="store_true", help="输出当前宿主请求")
+    a.add_argument("--json", action="store_true")
+    a.add_argument("--facts", required=True, help="产品事实包 JSON 路径")
+    a.add_argument("--goal", default="", help="目标 id（如 awareness.followers）")
+    a.add_argument("--phase", default="cold_start", choices=["cold_start", "scale"])
+    a.add_argument("--risk-max", default="white", choices=["white", "light_gray", "gray"])
+    a.add_argument("--top", type=int, default=6)
+    a.add_argument("--include-stale", action="store_true")
+    a = tsub.add_parser("lint", help="注册表不变量自检")
+    sp.set_defaults(fn=cmd_tactic)
+
+    sp = sub.add_parser("watch", help="对手事件监控：价格/status/changelog diff → 套利事件与承接战术")
+    wsub = sp.add_subparsers(dest="action", required=True)
+    a = wsub.add_parser("start", help="建一个监控清单")
+    a.add_argument("id"); a.add_argument("--owner", default="")
+    a = wsub.add_parser("add", help="加监控项（加时即抓基线快照；死链/内网拒收）")
+    a.add_argument("id"); a.add_argument("--url", required=True)
+    a.add_argument("--kind", required=True, choices=["price", "status", "changelog"])
+    a.add_argument("--competitor", required=True)
+    a.add_argument("--note", default="")
+    a.add_argument("--allow-local-file", action="store_true",
+                   help="仅测试/离线演示：允许 file:// 本地页面（生产默认拒绝）")
+    a = wsub.add_parser("remove", help="移除监控项")
+    a.add_argument("id"); a.add_argument("--url", required=True)
+    a = wsub.add_parser("check", help="抓取并 diff（cron 调用；变化只记 page_content_changed）")
+    a.add_argument("id")
+    a.add_argument("--allow-local-file", action="store_true",
+                   help="仅测试/离线演示：允许 file:// 本地页面（生产默认拒绝）")
+    a = wsub.add_parser("events", help="看变化事件（新在前；含人工核实状态）")
+    a.add_argument("id"); a.add_argument("--n", type=int, default=20)
+    a = wsub.add_parser("confirm", help="人工核实一条事件（追加式审计，不改原事件）")
+    a.add_argument("id"); a.add_argument("event_id")
+    a.add_argument("--claim", required=True,
+                   choices=["price_change", "status_incident",
+                            "changelog_update", "content_only", "rejected"])
+    a.add_argument("--by", required=True); a.add_argument("--note", required=True)
+    a = wsub.add_parser("summary", help="清单概况")
+    a.add_argument("id")
+    sp.set_defaults(fn=cmd_watch)
+
+    sp = sub.add_parser("target", help="信任节点目标库：KOC 评分、先打谁、阶段推进（研究 II）")
+    tgsub = sp.add_subparsers(dest="action", required=True)
+    a = tgsub.add_parser("start", help="建一个目标清单（Dream-100 式）")
+    a.add_argument("id"); a.add_argument("--niche", default="")
+    a.add_argument("--owner", default="")
+    a = tgsub.add_parser("score", help="只评分不入库：一个候选账号的信任价格")
+    a.add_argument("--followers", type=int, required=True)
+    a.add_argument("--engagement-rate", default="", help="如 0.032（3.2%）")
+    a.add_argument("--sponsored-recent", type=int, default=None, help="近 90 天商单数")
+    a.add_argument("--niche-match", action="store_true")
+    a = tgsub.add_parser("add", help="加入候选（自动评分、同账号去重）")
+    a.add_argument("id"); a.add_argument("--platform", required=True)
+    a.add_argument("--handle", required=True)
+    a.add_argument("--followers", type=int, required=True)
+    a.add_argument("--engagement-rate", default="")
+    a.add_argument("--sponsored-recent", type=int, default=None)
+    a.add_argument("--niche-match", action="store_true")
+    a.add_argument("--note", default=""); a.add_argument("--on", default="")
+    a = tgsub.add_parser("list", help="按信任价格排序看全清单")
+    a.add_argument("id")
+    a = tgsub.add_parser("next", help="下一批该接触谁（候选里分数最高）")
+    a.add_argument("id"); a.add_argument("--n", type=int, default=5)
+    a = tgsub.add_parser("advance", help="阶段推进（只进不退：candidate→contacted→engaged→amplified→partner）")
+    a.add_argument("id"); a.add_argument("--handle", required=True)
+    a.add_argument("--stage", required=True,
+                   choices=["contacted", "engaged", "amplified", "partner"])
+    a.add_argument("--note", default=""); a.add_argument("--on", default="")
+    a = tgsub.add_parser("summary", help="清单进度：阶段分布、近 7 天互动、累计再传播")
+    a.add_argument("id"); a.add_argument("--on", default="")
+    sp.set_defaults(fn=cmd_target)
+

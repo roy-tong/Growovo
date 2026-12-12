@@ -19,6 +19,12 @@ from core.ledger import Ledger
 from core.pipeline import standard_pipeline
 
 DATA = Path(__file__).resolve().parents[1] / "data"  # 仓库根/data（架构 §6；原 parents[2] 误指仓库外层）
+REDDIT_SEARCH_SCRIPT = """() => [...document.querySelectorAll('.search-result')].map(r => ({
+  title: r.querySelector('.search-title')?.innerText || '',
+  link: r.querySelector('.search-title')?.href || '',
+  sub: r.querySelector('.search-subreddit-link')?.innerText || '',
+  meta: r.querySelector('.search-result-meta')?.innerText || ''
+}))"""
 
 OLD = "https://old.reddit.com"
 
@@ -28,18 +34,14 @@ def search(query, *, limit=10, out=None, log=log):
     from urllib.parse import quote
     url = f"{OLD}/search?q={quote(query)}&sort=new"
     browser, page = cdp.connect(site="reddit", data_dir=DATA, managed_url=url)
-    session = cdp.session_for(page, scope="read_only", site="old.reddit.com")
+    session = cdp.session_for(page, scope="read_only", site="old.reddit.com",
+                              read_scripts=(REDDIT_SEARCH_SCRIPT,))
     try:
         cdp.guarded_goto(session, url)
         time.sleep(3)
         if "login" in page.url or page.locator(".search-result").count() == 0:
             log("未登录或无结果（Reddit 结构可能变化，本模块 UNVERIFIED）", "WARN")
-        rows = cdp.guarded_evaluate(session, """() => [...document.querySelectorAll('.search-result')].map(r => ({
-            title: r.querySelector('.search-title')?.innerText || '',
-            link: r.querySelector('.search-title')?.href || '',
-            sub: r.querySelector('.search-subreddit-link')?.innerText || '',
-            meta: r.querySelector('.search-result-meta')?.innerText || ''
-          }))""") or []
+        rows = cdp.guarded_evaluate(session, REDDIT_SEARCH_SCRIPT) or []
         rows = rows[:limit]
         out = Path(out or (DATA / "reddit-search.json"))
         out.parent.mkdir(parents=True, exist_ok=True)

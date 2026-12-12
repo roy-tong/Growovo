@@ -44,7 +44,7 @@ class TestMCPTools(unittest.TestCase):
                 "campaign": "research", "result": "committed",
                 "target": "issue:secret/repo#2",
             }) + "\n", encoding="utf-8")
-            with patch.object(mcp_server, "DATA", data):
+            with patch.object(mcp_server, "DATA", data), patch.dict("os.environ", {"MKT_MCP_PROFILE": "full"}):
                 response = mcp_server.handle({
                     "jsonrpc": "2.0", "id": 8, "method": "tools/call",
                     "params": {"name": "mkt_memory", "arguments": {"campaign": "research"}},
