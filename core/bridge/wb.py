@@ -13,8 +13,10 @@ Usage:
   python3 wb.py shot --tab 123 --path /tmp/shot.png
 """
 import argparse
+from contextvars import ContextVar
 import json
 import os
+import secrets
 import sys
 import time
 import urllib.error
@@ -68,20 +70,60 @@ DEFAULT_ALLOWED_CDP_METHODS = (
     "Input.dispatchKeyEvent",
     "Emulation.setFocusEmulationEnabled",
 )
-_WRITE_GRANT = None
-_ACTIVE_SESSION = None
-_LAST_OPERATION_ID = ""
+_EPHEMERAL_GRANT_SECRET = secrets.token_hex(32)
+TRUSTED_GRANT_ISSUERS = ("growovo",)
+_WRITE_GRANT_VAR: ContextVar = ContextVar("growovo_wb_write_grant", default=None)
+_ACTIVE_SESSION_VAR: ContextVar = ContextVar("growovo_wb_active_session", default=None)
+_LAST_OPERATION_ID_VAR: ContextVar = ContextVar("growovo_wb_last_operation_id", default="")
 
-_MUTATING_JS_MARKERS = (
-    ".click(",
-    "dispatchEvent(new ClipboardEvent",
-    "execCommand(",
-    "form.submit(",
-)
+_PINNED_READ_SCRIPTS = {
+    "document.visibilityState",
+    "location.href",
+}
+_REVOKED_GRANTS: set = set()
+
+
+def _grant_secret() -> str:
+    return os.environ.get("MKT_GRANT_SECRET") or _EPHEMERAL_GRANT_SECRET
+
+
+def register_read_script(script: str) -> None:
+    """Pin an exact read-only page script into Growovo's ReadScriptCatalog."""
+    if script:
+        _PINNED_READ_SCRIPTS.add(str(script))
+
+
+def revoke_grant(grant_id: str) -> None:
+    """Dynamically revoke a write grant ID for all subsequent browser calls."""
+    if grant_id:
+        _REVOKED_GRANTS.add(str(grant_id))
+
+
+def is_grant_revoked(grant_id: str) -> bool:
+    return str(grant_id or "") in _REVOKED_GRANTS
+
+
+def clear_revocations() -> None:
+    _REVOKED_GRANTS.clear()
+
+
+def _read_script_catalog(extra_scripts=()):
+    shared = _runtime_browser()
+    if shared is None:
+        return None
+    all_scripts = list(_PINNED_READ_SCRIPTS) + [str(s) for s in (extra_scripts or ()) if s]
+    return shared.ReadScriptCatalog(all_scripts)
 
 
 def _canonical_grant_action(tool: str) -> str:
     mapping = {
+        "list_tabs": "tabs",
+        "list_browser_tabs": "tabs",
+        "attach_tab": "tabs",
+        "nav": "navigate",
+        "read_page": "read",
+        "shot": "screenshot",
+        "wait": "wait_for",
         "mouse_click": "click",
         "send_keys": "keys",
         "cdp": "cdp_call",
@@ -105,40 +147,60 @@ def _canonical_grant_action(tool: str) -> str:
 
 def build_write_grant(*, site: str, account_ref: str = "", ttl_seconds: int = 600,
                       allowed_actions=DEFAULT_ALLOWED_WRITE_ACTIONS,
-                      allowed_cdp_methods=DEFAULT_ALLOWED_CDP_METHODS):
-    """Build the shared grant for one owner-attested write window."""
+                      allowed_cdp_methods=DEFAULT_ALLOWED_CDP_METHODS,
+                      secret: str = ""):
+    """Build a signed shared AuthorizationGrant for one owner-attested write window."""
     shared = _runtime_browser()
     if shared is None:
         return None
-    return shared.AuthorizationGrant.issue(
-        grant_id="growovo-write:%s" % site,
+    grant = shared.AuthorizationGrant.issue(
+        grant_id="growovo-write:%s:%s" % (site, secrets.token_hex(6)),
         issuer="growovo",
         product="growovo",
         site=site,
-        account_ref=str(account_ref or ""),
+        account_ref=str(account_ref or "").strip(),
         allowed_actions=tuple(allowed_actions),
         allowed_cdp_methods=tuple(allowed_cdp_methods),
         ttl_seconds=ttl_seconds,
     )
+    return grant.sign(secret or _grant_secret())
 
 
 def set_write_grant(grant) -> None:
-    global _WRITE_GRANT
-    _WRITE_GRANT = grant
+    _WRITE_GRANT_VAR.set(grant)
 
 
 def clear_write_grant() -> None:
-    global _WRITE_GRANT, _ACTIVE_SESSION
-    _WRITE_GRANT = None
-    _ACTIVE_SESSION = None
+    _WRITE_GRANT_VAR.set(None)
+    _ACTIVE_SESSION_VAR.set(None)
+
+
+def active_session():
+    return _ACTIVE_SESSION_VAR.get()
 
 
 def last_operation_id() -> str:
-    return _LAST_OPERATION_ID
+    return str(_LAST_OPERATION_ID_VAR.get() or "")
 
 
 def _check_write_grant(tool: str, args=None):
+    """Pre-flight check matching BrowserSession enforcement rules (no JS blacklist)."""
     params = args if isinstance(args, dict) else {}
+    grant = _WRITE_GRANT_VAR.get()
+    active = _ACTIVE_SESSION_VAR.get()
+    if grant is None and active is not None:
+        grant = getattr(active, "authorization_grant", None)
+    account_ref = str(
+        params.get("account_ref")
+        or (getattr(active, "account_ref", "") if active is not None else "")
+        or (getattr(grant, "account_ref", "") if grant is not None else "")
+    ).strip()
+    site = str(
+        params.get("site")
+        or (getattr(active, "site", "") if active is not None else "")
+        or (getattr(grant, "site", "") if grant is not None else "")
+    ).strip()
+
     if tool == "cdp":
         method = str(params.get("method") or "")
         cdp_params = params.get("params") if isinstance(params.get("params"), dict) else {}
@@ -154,35 +216,73 @@ def _check_write_grant(tool: str, args=None):
             if method.startswith(("Network.getCookies", "Storage.", "DOMStorage.", "IndexedDB.", "CacheStorage.")):
                 return {"code": "FORBIDDEN_CDP",
                         "message": f"CDP method {method!r} is permanently forbidden"}
-        if _WRITE_GRANT is None:
+        if grant is None:
             return {"code": "WRITE_AUTH_REQUIRED",
                     "message": f"mutating CDP {method!r} requires an active owner-attested write grant"}
         try:
-            _WRITE_GRANT.verify(product="growovo", action="cdp_call", cdp_method=method)
+            grant.verify(
+                secret=_grant_secret(),
+                product="growovo",
+                site=site,
+                action="cdp_call",
+                cdp_method=method,
+                account_ref=account_ref,
+                trusted_issuers=TRUSTED_GRANT_ISSUERS,
+                require_signature=True,
+                require_account_binding=bool(grant.account_ref),
+                revocation_checker=is_grant_revoked,
+            )
         except Exception as exc:
             return {"code": "WRITE_AUTH_DENIED", "message": str(exc)}
         return None
     if tool == "evaluate":
         code = str(params.get("code") or params.get("script") or "")
-        looks_mutating = bool(params.get("mutating")) or any(m in code for m in _MUTATING_JS_MARKERS)
-        if not looks_mutating:
+        catalog = _read_script_catalog()
+        is_pinned_read = (
+            not bool(params.get("mutating"))
+            and catalog is not None
+            and bool(code)
+            and catalog.allows(code)
+        )
+        if is_pinned_read:
             return None
-        if _WRITE_GRANT is None:
+        if grant is None:
             return {"code": "WRITE_AUTH_REQUIRED",
-                    "message": "mutating evaluate requires an active owner-attested write grant"}
+                    "message": "unpinned evaluate requires an active owner-attested write grant"}
         try:
-            _WRITE_GRANT.verify(product="growovo", action="evaluate")
+            grant.verify(
+                secret=_grant_secret(),
+                product="growovo",
+                site=site,
+                action="evaluate",
+                script=code,
+                account_ref=account_ref,
+                trusted_issuers=TRUSTED_GRANT_ISSUERS,
+                require_signature=True,
+                require_account_binding=bool(grant.account_ref),
+                revocation_checker=is_grant_revoked,
+            )
         except Exception as exc:
             return {"code": "WRITE_AUTH_DENIED", "message": str(exc)}
         return None
     if tool not in WRITE_TOOLS:
         return None
-    if _WRITE_GRANT is None:
+    if grant is None:
         return {"code": "WRITE_AUTH_REQUIRED",
                 "message": "owner-attested write grant is not active"}
     try:
-        _WRITE_GRANT.verify(product="growovo", action=_canonical_grant_action(tool))
-    except Exception as exc:  # GrantError without importing ovo_runtime here
+        grant.verify(
+            secret=_grant_secret(),
+            product="growovo",
+            site=site,
+            action=_canonical_grant_action(tool),
+            account_ref=account_ref,
+            trusted_issuers=TRUSTED_GRANT_ISSUERS,
+            require_signature=True,
+            require_account_binding=bool(grant.account_ref),
+            revocation_checker=is_grant_revoked,
+        )
+    except Exception as exc:
         return {"code": "WRITE_AUTH_DENIED", "message": str(exc)}
     return None
 
@@ -263,7 +363,11 @@ def _runtime_browser():
 
 def session_for(*, scope="read_only", site="x.com", product="growovo",
                 authorization_token="", authorization_grant=None,
-                account_ref="", audit=None, lane_lock=None, site_lease=None,
+                grant_secret="", account_ref="", audit=None, lane_lock=None,
+                site_lease=None, require_site_lease=False, auto_renew_lease=False,
+                require_signature=None, require_account_binding=None,
+                trusted_issuers=TRUSTED_GRANT_ISSUERS,
+                revocation_checker=None,
                 task_id="", timeout=30.0, retries=2, read_scripts=(), ttl_seconds=3600):
     """Build a scoped ``ovo_runtime.browser.BrowserSession`` over WebBridge."""
     shared = _runtime_browser()
@@ -272,6 +376,7 @@ def session_for(*, scope="read_only", site="x.com", product="growovo",
     transport = shared.WebBridgeTransport(
         DAEMON, session=SESSION, timeout=timeout, retries=retries, wire_format="action",
     )
+    secret = grant_secret or _grant_secret()
     grant = authorization_grant
     if scope == "write_authorized" and grant is None:
         token = authorization_token or os.environ.get("MKT_WRITE_AUTHORIZATION", "")
@@ -285,105 +390,202 @@ def session_for(*, scope="read_only", site="x.com", product="growovo",
                 issuer="growovo",
                 product=product,
                 site=site,
-                account_ref=str(account_ref or ""),
+                account_ref=str(account_ref or "").strip(),
                 allowed_actions=DEFAULT_ALLOWED_WRITE_ACTIONS,
                 allowed_script_hashes=tuple(shared.script_sha256(script)
                                             for script in read_scripts),
                 allowed_cdp_methods=DEFAULT_ALLOWED_CDP_METHODS,
                 ttl_seconds=ttl_seconds,
-            )
-    catalog = shared.ReadScriptCatalog(read_scripts) if read_scripts else None
+            ).sign(secret)
+    catalog = _read_script_catalog(read_scripts)
+    eff_require_sig = (scope == "write_authorized") if require_signature is None else bool(require_signature)
+    eff_require_acct = (scope == "write_authorized") if require_account_binding is None else bool(require_account_binding)
+    eff_revocation = revocation_checker if revocation_checker is not None else is_grant_revoked
     return shared.BrowserSession(
         transport, product=product, scope=scope, site=site,
-        authorization_grant=grant, account_ref=str(account_ref or ""),
+        authorization_grant=grant, grant_secret=secret,
+        account_ref=str(account_ref or "").strip(),
+        trusted_issuers=tuple(trusted_issuers or ()),
+        require_signature=eff_require_sig,
+        require_account_binding=eff_require_acct,
+        revocation_checker=eff_revocation,
         read_script_catalog=catalog, audit=audit, lane_lock=lane_lock,
-        site_lease=site_lease, task_id=str(task_id or ""),
+        site_lease=site_lease,
+        require_site_lease=bool(require_site_lease),
+        auto_renew_lease=bool(auto_renew_lease),
+        task_id=str(task_id or ""),
     )
 
 
 def write_window_session(*, site: str, account_ref: str = "", task_id: str = "",
-                         data_dir=None, ttl_seconds: int = 600, lease_ttl_seconds: int = 300):
-    """Context manager unifying BrowserSession + SiteLease + persistent AuditLedger for writes."""
+                         data_dir=None, ttl_seconds: int = 600, lease_ttl_seconds: int = 300,
+                         lease_wait_seconds: float = 2.0, grant_secret: str = ""):
+    """Context manager unifying BrowserSession + fail-closed SiteLease + persistent AuditLedger."""
     from contextlib import contextmanager
+    import importlib
+    import tempfile
     from pathlib import Path
 
     @contextmanager
     def _ctx():
-        global _ACTIVE_SESSION
         shared = _runtime_browser()
-        grant = build_write_grant(site=site, account_ref=account_ref, ttl_seconds=ttl_seconds)
-        session = None
-        lease = None
-        if shared is not None and grant is not None:
+        if shared is None:
+            raise ImportError("write_window_session requires ovo-lab (ovo_runtime.browser)")
+        acct = str(account_ref or "").strip()
+        if not acct:
+            raise shared.ScopeViolationError(
+                "Growovo write_window_session requires a non-empty account_ref"
+            )
+        secret = grant_secret or _grant_secret()
+        grant = build_write_grant(
+            site=site,
+            account_ref=acct,
+            ttl_seconds=ttl_seconds,
+            secret=secret,
+        )
+        lease_mod = importlib.import_module("ovo_runtime.lease")
+        if data_dir is not None:
+            state_dir = Path(data_dir) / "state"
+            audit_path = str(state_dir / "browser-audit.jsonl")
+            lease_dir = state_dir / "site-leases"
+        else:
             audit_path = None
-            if data_dir is not None:
-                audit_path = str(Path(data_dir) / "state" / "browser-audit.jsonl")
-                try:
-                    import importlib
-                    lease_mod = importlib.import_module("ovo_runtime.lease")
-                    mgr = lease_mod.SiteLeaseManager(
-                        str(Path(data_dir) / "state" / "site-leases"),
-                        ttl_seconds=lease_ttl_seconds,
-                        wait_seconds=2.0,
-                    )
-                    lease = mgr.acquire(site, owner="growovo", task_id=str(task_id or "write"))
-                except Exception:
-                    lease = None
+            lease_dir = Path(tempfile.gettempdir()) / "growovo-site-leases"
+        mgr = lease_mod.SiteLeaseManager(
+            str(lease_dir),
+            ttl_seconds=lease_ttl_seconds,
+            wait_seconds=lease_wait_seconds,
+        )
+        # Fail-closed: if SiteLease acquisition fails or conflicts, refuse execution.
+        lease = mgr.acquire(site, owner="growovo", task_id=str(task_id or "write"))
+        try:
             audit = shared.AuditLedger(path=audit_path)
             session = session_for(
                 scope="write_authorized",
                 site=site,
                 authorization_grant=grant,
-                account_ref=account_ref,
+                grant_secret=secret,
+                account_ref=acct,
                 audit=audit,
                 site_lease=lease,
+                require_site_lease=True,
+                auto_renew_lease=True,
+                require_signature=True,
+                require_account_binding=True,
+                trusted_issuers=TRUSTED_GRANT_ISSUERS,
+                revocation_checker=is_grant_revoked,
                 task_id=task_id,
             )
-        set_write_grant(grant)
-        _ACTIVE_SESSION = session
+        except Exception:
+            lease.release()
+            raise
+        grant_token = _WRITE_GRANT_VAR.set(grant)
+        session_token = _ACTIVE_SESSION_VAR.set(session)
         try:
             yield session
         finally:
-            if session is not None:
+            try:
                 session.close()
-            elif lease is not None:
-                lease.release()
-            clear_write_grant()
+            finally:
+                _ACTIVE_SESSION_VAR.reset(session_token)
+                _WRITE_GRANT_VAR.reset(grant_token)
 
     return _ctx()
 
 
 def call(_tool, _timeout=180, **args):
-    global _LAST_OPERATION_ID
+    """Execute a WebBridge tool strictly through ``ovo_runtime.browser.BrowserSession``."""
     _normalize(args)
-    denied = _check_write_grant(_tool, args)
-    if denied is not None:
-        if _ACTIVE_SESSION is not None:
-            _ACTIVE_SESSION.audit.append(
-                product="growovo", scope="write_authorized", site=_ACTIVE_SESSION.site,
-                action=_tool, status="denied", detail=str(denied.get("message") or denied),
-                grant_id=_ACTIVE_SESSION._grant_id(), task_id=_ACTIVE_SESSION.task_id,
-            )
-        return {"ok": False, "error": denied}
     shared = _runtime_browser()
     if shared is None:
-        env = _local_call(_tool, _timeout, **args)
+        denied = _check_write_grant(_tool, args)
+        if denied is not None:
+            return {"ok": False, "error": denied}
+        return _local_call(_tool, _timeout, **args)
+
+    canonical = _canonical_grant_action(_tool)
+    active = _ACTIVE_SESSION_VAR.get()
+    if active is not None:
+        session = active
+        ephemeral = False
     else:
-        env = shared.post_json_command(DAEMON, SESSION, _tool, args,
-                                       timeout=_timeout, retries=RETRY_TRANSPORT,
-                                       idempotent=_tool in READ_TOOLS)
+        grant = _WRITE_GRANT_VAR.get()
+        if grant is not None:
+            try:
+                session = session_for(
+                    scope="write_authorized",
+                    site=str(getattr(grant, "site", "") or "x.com"),
+                    authorization_grant=grant,
+                    grant_secret=_grant_secret(),
+                    account_ref=str(getattr(grant, "account_ref", "") or ""),
+                    require_signature=True,
+                    require_account_binding=bool(getattr(grant, "account_ref", "")),
+                    trusted_issuers=TRUSTED_GRANT_ISSUERS,
+                    revocation_checker=is_grant_revoked,
+                    require_site_lease=False,
+                    timeout=float(_timeout),
+                    retries=max(0, RETRY_TRANSPORT - 1),
+                )
+            except Exception as exc:
+                return {"ok": False, "error": {"code": "WRITE_AUTH_DENIED", "message": str(exc)}}
+            ephemeral = True
+        else:
+            session = session_for(
+                scope="read_only",
+                site=str(args.get("site") or "x.com"),
+                timeout=float(_timeout),
+                retries=max(0, RETRY_TRANSPORT - 1),
+            )
+            ephemeral = True
+
+    wire_params = dict(args)
+    if canonical == "evaluate" and "code" in wire_params and "script" not in wire_params:
+        wire_params["script"] = wire_params["code"]
+    target = str(
+        wire_params.get("url")
+        or wire_params.get("selector")
+        or wire_params.get("method")
+        or ""
+    )
+    try:
+        env = session.dispatch(
+            canonical,
+            wire_params,
+            target=target,
+            wire_action=_tool,
+            timeout=float(_timeout),
+            mutating=bool(wire_params.get("mutating")),
+        )
+    except shared.IndeterminateWriteError as exc:
+        if exc.operation_id:
+            _LAST_OPERATION_ID_VAR.set(str(exc.operation_id))
+        return {
+            "ok": False,
+            "operation_id": str(exc.operation_id or ""),
+            "error": {"code": "indeterminate", "message": str(exc), "action": _tool, "retryable": False},
+        }
+    except shared.ChallengeDetectedError as exc:
+        return {"ok": False, "error": {"code": "CHALLENGE_DETECTED", "message": str(exc)}}
+    except shared.ScopeViolationError as exc:
+        msg = str(exc)
+        if "never exposed" in msg.lower():
+            code = "FORBIDDEN_CDP"
+        elif session.scope != "write_authorized":
+            code = "WRITE_AUTH_REQUIRED"
+        else:
+            code = "WRITE_AUTH_DENIED"
+        return {"ok": False, "error": {"code": code, "message": msg}}
+    except shared.BrowserRuntimeError as exc:
+        msg = str(exc)
+        code = "LEASE_BLOCKED" if "lease" in msg.lower() else "transport"
+        return {"ok": False, "error": {"code": code, "message": msg}}
+    finally:
+        if ephemeral:
+            session.close()
+
     op_id = str(env.get("operation_id") or "") if isinstance(env, dict) else ""
     if op_id:
-        _LAST_OPERATION_ID = op_id
-    if _ACTIVE_SESSION is not None and isinstance(env, dict):
-        err = env.get("error") if isinstance(env.get("error"), dict) else {}
-        status = "ok" if env.get("ok") else (str(err.get("code") or "error"))
-        _ACTIVE_SESSION.audit.append(
-            product="growovo", scope="write_authorized", site=_ACTIVE_SESSION.site,
-            action=_tool, status=status, detail=str(err.get("message") or "")[:300],
-            grant_id=_ACTIVE_SESSION._grant_id(), task_id=_ACTIVE_SESSION.task_id,
-            operation_id=op_id, lease_id=_ACTIVE_SESSION._lease_id(),
-        )
+        _LAST_OPERATION_ID_VAR.set(op_id)
     return env
 
 

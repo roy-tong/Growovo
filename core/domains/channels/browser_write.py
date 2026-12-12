@@ -417,7 +417,12 @@ def execute(channel: str, action: str, data_dir, *, text: str, target: Optional[
         task_id=ref,
         data_dir=data_dir,
     )
-    _session = _write_ctx.__enter__()
+    try:
+        _session = _write_ctx.__enter__()
+    except Exception as exc:
+        action_claims.finish(data_dir, key=claim_key, result="not_dispatched")
+        code = "site_lease_busy" if "lease" in type(exc).__name__.lower() or "lease" in str(exc).lower() else "write_auth_denied"
+        raise ActionBlocked(code, str(exc)) from exc
     if _session is not None:
         result["session_audit_id"] = _session.audit.session_id
         result["grant_id"] = _session._grant_id()
