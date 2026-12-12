@@ -79,6 +79,8 @@ _JS_ROUTE_SPA = r"""
 """
 
 IDENTITY_JS = {"x": _JS_X_IDENTITY, "github": _JS_GH_IDENTITY, "discord": _JS_DC_IDENTITY}
+for _read_script in IDENTITY_JS.values():
+    wb.register_read_script(_read_script)
 
 # 页面刚跳转时账号菜单可能还没挂载；一次读不到不等于未登录。2026-11-28 15:00
 # 那波就是这样：计划 13 条，第 3 条前报 identity_unavailable，其余 11 条被整

@@ -686,7 +686,27 @@ def explain_status(data_dir, run_path=None, *, run_id: str = "",
     coverage = _data_coverage(data_dir, data)
     quota = _quota_remaining(data_dir, data, on)
     supply_gaps = len((data.get("supply_state") or {}).get("gap_reasons") or [])
-    return {
+    task_res = task_result_block(
+        run_id=run_id, canonical_status=status, next_actor=next_actor,
+        next_action=next_action, next_command=next_command, blocked_code=blocked_code,
+        artifacts=artifacts, goal_status=goal_status, data_coverage=coverage,
+        gaps=supply_gaps, quota_remaining=quota)
+    c01_bundle = None
+    try:
+        from core.domains.business.contracts import export_c01_from_task_result
+        arm_info = data.get("arm") if isinstance(data.get("arm"), dict) else {}
+        auth_ref = str(arm_info.get("authorization_ref") or arm_info.get("approved_by") or (f"arm:{run_id}" if data.get("go") else ""))
+        acct_id = str((data.get("guards") or {}).get("account_id") or "")
+        c01_bundle = export_c01_from_task_result(
+            task_res,
+            campaign=run_id,
+            account_refs=[acct_id] if acct_id else (),
+            authorization_ref=auth_ref,
+            workspace_id=str(data_dir),
+        )
+    except Exception:  # noqa: BLE001 - optional when ovo_acceptance is absent
+        c01_bundle = None
+    payload = {
         "schema": "growovo.status-explain/1",
         "run": run_id,
         "canonical_status": status,
@@ -706,11 +726,7 @@ def explain_status(data_dir, run_path=None, *, run_id: str = "",
             recovery_entry=(next_command if status in ("paused", "needs_attention", "cancelled")
                             else None),
             gaps=supply_gaps),
-        "task_result": task_result_block(
-            run_id=run_id, canonical_status=status, next_actor=next_actor,
-            next_action=next_action, next_command=next_command, blocked_code=blocked_code,
-            artifacts=artifacts, goal_status=goal_status, data_coverage=coverage,
-            gaps=supply_gaps, quota_remaining=quota),
+        "task_result": task_res,
         "last_updated_at": _last_updated(data, run.path),
         "has_pending_external_effect": bool(pending),
         "artifact_refs": artifacts,
@@ -729,3 +745,6 @@ def explain_status(data_dir, run_path=None, *, run_id: str = "",
                     "detail": row["detail"], "fix": row["recovery"]}
                    for row in scan["rows"]],
     }
+    if c01_bundle is not None:
+        payload["c01_bundle"] = c01_bundle
+    return payload
