@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.18.0 — 2026-12-12
+
+### Changed
+
+- Browser writes now execute through the shared `BrowserSession` execution path, with owner-attested grants, site leases, persisted audit and propagated `operation_id`.
+- Extracted `mcp_dispatch.py` from `mcp_server.py`; strategy portfolio consumes the shared adaptive strategy protocol.
+
+### Verification
+
+- 3256 tests pass; write grant, browser write, MCP and strategy checks pass.
+
 ## 1.17.0 — 2026-12-12
 
 ### Added

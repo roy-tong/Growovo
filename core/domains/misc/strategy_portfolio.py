@@ -8,12 +8,35 @@ from functools import lru_cache
 from pathlib import Path
 
 from core import experience, growth_host, reply_growth, tactics
-from core.scheduled_scope import digest
+from core.scheduled_scope import digest as _local_digest
 from core.storage import AppendOnlyJSONL, AtomicJSONStore, FileLock
 
 
+def _shared_adaptive_strategy():
+    """Return the canonical ``ovo_acceptance.adaptive_strategy`` module when available."""
+    try:
+        from ovo_acceptance import adaptive_strategy
+        return adaptive_strategy
+    except ImportError:
+        return None
+
+
+def _basis_digest(value) -> str:
+    shared = _shared_adaptive_strategy()
+    if shared is not None and hasattr(shared, "fingerprint"):
+        return str(shared.fingerprint(value))
+    return _local_digest(value)
+
+
+def _shared_decisions() -> tuple:
+    shared = _shared_adaptive_strategy()
+    if shared is not None and hasattr(shared, "DECISIONS"):
+        return tuple(shared.DECISIONS)
+    return ("plan", "wait", "stop")
+
+
 def _store(data, portfolio_id):
-    return AtomicJSONStore(Path(data) / "state" / "strategy-portfolios" / (digest(portfolio_id) + ".json"))
+    return AtomicJSONStore(Path(data) / "state" / "strategy-portfolios" / (_local_digest(portfolio_id) + ".json"))
 
 
 def history(data, portfolio_id):
@@ -180,7 +203,7 @@ def prepare(context, candidates, *, outcomes=None, data=None):
     reviewed = _reviewed_examples(source, source.stat().st_mtime_ns, date.today()) if source.is_file() else []
     request = {"reviewed_experience": [dict(row) for row in reviewed], "context": context, "observations": outcomes or {}, "catalog": cards,
                "usage": observed, "previous": current, "instruction": GUIDANCE}
-    request["basis"] = digest(request)
+    request["basis"] = _basis_digest(request)
     return request
 
 
@@ -195,7 +218,7 @@ def validate(request, proposal):
     if not isinstance(proposal, dict) or proposal.get("basis") != request["basis"]:
         raise ValueError("stale or missing strategy basis; request the current options")
     decision = proposal.get("decision")
-    if decision not in ("plan", "wait", "stop"):
+    if decision not in _shared_decisions():
         raise ValueError("invalid strategy decision")
     phases = proposal.get("phases")
     if not isinstance(phases, list) or bool(phases) != (decision == "plan"):
@@ -242,7 +265,7 @@ def validate(request, proposal):
         row.update(choices=choices, missing_prerequisites=requirements,
                    experiment_ids=[k for k in choices if catalog[k].get("status") == "proposed"])
         result["phases"].append(row)
-    result["decision_id"] = "plan-" + digest(result)[:24]
+    result["decision_id"] = "plan-" + _basis_digest(result)[:24]
     return result
 
 
@@ -259,7 +282,7 @@ def save(data, request, result):
         if last != request["previous"]:
             raise ValueError("strategy revision changed; replan")
         record = dict(result, observations=request["observations"], goal=request["context"].get("goal"),
-                      input_digest=digest([request["context"], request["observations"]]))
+                      input_digest=_basis_digest([request["context"], request["observations"]]))
         store.save({"portfolio_id": portfolio_id, "revisions": [*revisions, record]})
 
 
@@ -279,7 +302,7 @@ def deliberate(context, candidates, *, outcomes=None, data=None, proposal=None, 
         return {"status": "awaiting_host", "request": request, "send_authorized": False}
     previous = request["previous"] or {}
     if (persist and isinstance(proposal, dict) and proposal.get("basis") == previous.get("basis")
-            and previous.get("input_digest") == digest([context, request["observations"]])):
+            and previous.get("input_digest") == _basis_digest([context, request["observations"]])):
         retry = validate(dict(request, basis=previous["basis"]), proposal)
         if retry["decision_id"] == previous["decision_id"]:
             save(data, request, retry)

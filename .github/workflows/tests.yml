@@ -20,7 +20,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install shared ovo-lab runtime
-        run: python -m pip install 'ovo-lab>=1.0.0'
+        run: python -m pip install 'ovo-lab>=1.1.0'
       - name: Offline unit tests
         run: python -m unittest discover tests -v
       - name: Zero-network demo
@@ -33,7 +33,9 @@ jobs:
           python -m pip install build
           python -m build --wheel
           python -m venv /tmp/growovo-smoke
-          /tmp/growovo-smoke/bin/pip install --no-deps dist/*.whl
+          /tmp/growovo-smoke/bin/pip install 'ovo-lab>=1.1.0'
+          /tmp/growovo-smoke/bin/pip install --find-links dist dist/*.whl
+          /tmp/growovo-smoke/bin/pip check
           /tmp/growovo-smoke/bin/python -I scripts/wheel_smoke.py
 
   shared-consumer:

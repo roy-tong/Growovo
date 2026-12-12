@@ -35,8 +35,8 @@ RETRY_TRANSPORT = 3
 #: Only reads may be retried on transport failure. Typing, clicking, sending
 #: and arbitrary page scripts are never replayed automatically.
 READ_TOOLS = frozenset({
-    "list_tabs", "list_browser_tabs", "attach_tab", "tabs", "read", "shot",
-    "wait", "nav", "scroll", "screenshot",
+    "list_tabs", "list_browser_tabs", "attach_tab", "tabs", "read", "read_page",
+    "shot", "wait", "nav", "navigate", "scroll", "screenshot",
 })
 
 
@@ -55,22 +55,70 @@ class IndeterminateWrite(RuntimeError):
 #: owner-attested permit can be obtained before a write grant is installed.
 WRITE_TOOLS = frozenset({
     "publish", "reply", "comment", "post", "send", "message", "dm", "fill",
-    "click", "keys", "submit", "upload", "download", "like", "follow",
-    "repost", "retweet", "vote", "delete",
+    "click", "mouse_click", "keys", "send_keys", "submit", "upload", "download",
+    "like", "follow", "repost", "retweet", "vote", "delete",
 })
+DEFAULT_ALLOWED_WRITE_ACTIONS = (
+    "tabs", "navigate", "wait_for", "scroll", "read", "download", "screenshot",
+    "fill", "click", "keys", "submit", "evaluate", "query", "cdp_call",
+)
+DEFAULT_ALLOWED_CDP_METHODS = (
+    "Input.insertText",
+    "Input.dispatchMouseEvent",
+    "Input.dispatchKeyEvent",
+    "Emulation.setFocusEmulationEnabled",
+)
 _WRITE_GRANT = None
+_ACTIVE_SESSION = None
+_LAST_OPERATION_ID = ""
+
+_MUTATING_JS_MARKERS = (
+    ".click(",
+    "dispatchEvent(new ClipboardEvent",
+    "execCommand(",
+    "form.submit(",
+)
 
 
-def build_write_grant(*, site: str, ttl_seconds: int = 600):
+def _canonical_grant_action(tool: str) -> str:
+    mapping = {
+        "mouse_click": "click",
+        "send_keys": "keys",
+        "cdp": "cdp_call",
+        "publish": "submit",
+        "reply": "submit",
+        "comment": "submit",
+        "post": "submit",
+        "send": "submit",
+        "message": "submit",
+        "dm": "submit",
+        "like": "click",
+        "follow": "click",
+        "repost": "click",
+        "retweet": "click",
+        "vote": "click",
+        "delete": "click",
+        "upload": "fill",
+    }
+    return mapping.get(tool, tool)
+
+
+def build_write_grant(*, site: str, account_ref: str = "", ttl_seconds: int = 600,
+                      allowed_actions=DEFAULT_ALLOWED_WRITE_ACTIONS,
+                      allowed_cdp_methods=DEFAULT_ALLOWED_CDP_METHODS):
     """Build the shared grant for one owner-attested write window."""
     shared = _runtime_browser()
     if shared is None:
         return None
     return shared.AuthorizationGrant.issue(
         grant_id="growovo-write:%s" % site,
-        issuer="growovo", product="growovo", site=site,
-        allowed_actions=("*",),
-        allowed_cdp_methods=("*",), ttl_seconds=ttl_seconds,
+        issuer="growovo",
+        product="growovo",
+        site=site,
+        account_ref=str(account_ref or ""),
+        allowed_actions=tuple(allowed_actions),
+        allowed_cdp_methods=tuple(allowed_cdp_methods),
+        ttl_seconds=ttl_seconds,
     )
 
 
@@ -80,18 +128,60 @@ def set_write_grant(grant) -> None:
 
 
 def clear_write_grant() -> None:
-    global _WRITE_GRANT
+    global _WRITE_GRANT, _ACTIVE_SESSION
     _WRITE_GRANT = None
+    _ACTIVE_SESSION = None
 
 
-def _check_write_grant(tool: str):
+def last_operation_id() -> str:
+    return _LAST_OPERATION_ID
+
+
+def _check_write_grant(tool: str, args=None):
+    params = args if isinstance(args, dict) else {}
+    if tool == "cdp":
+        method = str(params.get("method") or "")
+        cdp_params = params.get("params") if isinstance(params.get("params"), dict) else {}
+        try:
+            import importlib
+            cdp_mod = importlib.import_module("ovo_runtime.cdp")
+            if cdp_mod.is_forbidden_cdp_call(method):
+                return {"code": "FORBIDDEN_CDP",
+                        "message": f"CDP method {method!r} is permanently forbidden"}
+            if cdp_mod.is_read_only_cdp_call(method, cdp_params):
+                return None
+        except ImportError:
+            if method.startswith(("Network.getCookies", "Storage.", "DOMStorage.", "IndexedDB.", "CacheStorage.")):
+                return {"code": "FORBIDDEN_CDP",
+                        "message": f"CDP method {method!r} is permanently forbidden"}
+        if _WRITE_GRANT is None:
+            return {"code": "WRITE_AUTH_REQUIRED",
+                    "message": f"mutating CDP {method!r} requires an active owner-attested write grant"}
+        try:
+            _WRITE_GRANT.verify(product="growovo", action="cdp_call", cdp_method=method)
+        except Exception as exc:
+            return {"code": "WRITE_AUTH_DENIED", "message": str(exc)}
+        return None
+    if tool == "evaluate":
+        code = str(params.get("code") or params.get("script") or "")
+        looks_mutating = bool(params.get("mutating")) or any(m in code for m in _MUTATING_JS_MARKERS)
+        if not looks_mutating:
+            return None
+        if _WRITE_GRANT is None:
+            return {"code": "WRITE_AUTH_REQUIRED",
+                    "message": "mutating evaluate requires an active owner-attested write grant"}
+        try:
+            _WRITE_GRANT.verify(product="growovo", action="evaluate")
+        except Exception as exc:
+            return {"code": "WRITE_AUTH_DENIED", "message": str(exc)}
+        return None
     if tool not in WRITE_TOOLS:
         return None
     if _WRITE_GRANT is None:
         return {"code": "WRITE_AUTH_REQUIRED",
                 "message": "owner-attested write grant is not active"}
     try:
-        _WRITE_GRANT.verify(product="growovo", action=tool)
+        _WRITE_GRANT.verify(product="growovo", action=_canonical_grant_action(tool))
     except Exception as exc:  # GrantError without importing ovo_runtime here
         return {"code": "WRITE_AUTH_DENIED", "message": str(exc)}
     return None
@@ -172,8 +262,9 @@ def _runtime_browser():
 
 
 def session_for(*, scope="read_only", site="x.com", product="growovo",
-                authorization_token="", audit=None, lane_lock=None,
-                timeout=30.0, retries=2, read_scripts=(), ttl_seconds=3600):
+                authorization_token="", authorization_grant=None,
+                account_ref="", audit=None, lane_lock=None, site_lease=None,
+                task_id="", timeout=30.0, retries=2, read_scripts=(), ttl_seconds=3600):
     """Build a scoped ``ovo_runtime.browser.BrowserSession`` over WebBridge."""
     shared = _runtime_browser()
     if shared is None:
@@ -181,49 +272,128 @@ def session_for(*, scope="read_only", site="x.com", product="growovo",
     transport = shared.WebBridgeTransport(
         DAEMON, session=SESSION, timeout=timeout, retries=retries, wire_format="action",
     )
-    token = authorization_token or os.environ.get("MKT_WRITE_AUTHORIZATION", "")
-    grant = None
-    if scope == "write_authorized":
+    grant = authorization_grant
+    if scope == "write_authorized" and grant is None:
+        token = authorization_token or os.environ.get("MKT_WRITE_AUTHORIZATION", "")
         if not str(token or "").strip():
             raise shared.ScopeViolationError("Growovo write session requires an authorization grant")
-        grant = shared.AuthorizationGrant.issue(
-            grant_id="growovo:%s" % token,
-            issuer="growovo",
-            product=product,
-            site=site,
-            allowed_actions=("tabs", "navigate", "wait_for", "scroll", "read",
-                             "download", "screenshot", "fill", "click", "keys",
-                             "submit", "evaluate", "query", "cdp_call"),
-            allowed_script_hashes=tuple(shared.script_sha256(script)
-                                        for script in read_scripts),
-            allowed_cdp_methods=("*",),
-            ttl_seconds=ttl_seconds,
-        )
+        if str(token).strip().startswith("{"):
+            grant = shared.AuthorizationGrant.from_json(str(token).strip())
+        else:
+            grant = shared.AuthorizationGrant.issue(
+                grant_id="growovo:%s" % token,
+                issuer="growovo",
+                product=product,
+                site=site,
+                account_ref=str(account_ref or ""),
+                allowed_actions=DEFAULT_ALLOWED_WRITE_ACTIONS,
+                allowed_script_hashes=tuple(shared.script_sha256(script)
+                                            for script in read_scripts),
+                allowed_cdp_methods=DEFAULT_ALLOWED_CDP_METHODS,
+                ttl_seconds=ttl_seconds,
+            )
     catalog = shared.ReadScriptCatalog(read_scripts) if read_scripts else None
     return shared.BrowserSession(
         transport, product=product, scope=scope, site=site,
-        authorization_grant=grant, read_script_catalog=catalog,
-        audit=audit, lane_lock=lane_lock,
+        authorization_grant=grant, account_ref=str(account_ref or ""),
+        read_script_catalog=catalog, audit=audit, lane_lock=lane_lock,
+        site_lease=site_lease, task_id=str(task_id or ""),
     )
 
 
+def write_window_session(*, site: str, account_ref: str = "", task_id: str = "",
+                         data_dir=None, ttl_seconds: int = 600, lease_ttl_seconds: int = 300):
+    """Context manager unifying BrowserSession + SiteLease + persistent AuditLedger for writes."""
+    from contextlib import contextmanager
+    from pathlib import Path
+
+    @contextmanager
+    def _ctx():
+        global _ACTIVE_SESSION
+        shared = _runtime_browser()
+        grant = build_write_grant(site=site, account_ref=account_ref, ttl_seconds=ttl_seconds)
+        session = None
+        lease = None
+        if shared is not None and grant is not None:
+            audit_path = None
+            if data_dir is not None:
+                audit_path = str(Path(data_dir) / "state" / "browser-audit.jsonl")
+                try:
+                    import importlib
+                    lease_mod = importlib.import_module("ovo_runtime.lease")
+                    mgr = lease_mod.SiteLeaseManager(
+                        str(Path(data_dir) / "state" / "site-leases"),
+                        ttl_seconds=lease_ttl_seconds,
+                        wait_seconds=2.0,
+                    )
+                    lease = mgr.acquire(site, owner="growovo", task_id=str(task_id or "write"))
+                except Exception:
+                    lease = None
+            audit = shared.AuditLedger(path=audit_path)
+            session = session_for(
+                scope="write_authorized",
+                site=site,
+                authorization_grant=grant,
+                account_ref=account_ref,
+                audit=audit,
+                site_lease=lease,
+                task_id=task_id,
+            )
+        set_write_grant(grant)
+        _ACTIVE_SESSION = session
+        try:
+            yield session
+        finally:
+            if session is not None:
+                session.close()
+            elif lease is not None:
+                lease.release()
+            clear_write_grant()
+
+    return _ctx()
+
+
 def call(_tool, _timeout=180, **args):
+    global _LAST_OPERATION_ID
     _normalize(args)
-    denied = _check_write_grant(_tool)
+    denied = _check_write_grant(_tool, args)
     if denied is not None:
+        if _ACTIVE_SESSION is not None:
+            _ACTIVE_SESSION.audit.append(
+                product="growovo", scope="write_authorized", site=_ACTIVE_SESSION.site,
+                action=_tool, status="denied", detail=str(denied.get("message") or denied),
+                grant_id=_ACTIVE_SESSION._grant_id(), task_id=_ACTIVE_SESSION.task_id,
+            )
         return {"ok": False, "error": denied}
     shared = _runtime_browser()
     if shared is None:
-        return _local_call(_tool, _timeout, **args)
-    return shared.post_json_command(DAEMON, SESSION, _tool, args,
-                                    timeout=_timeout, retries=RETRY_TRANSPORT,
-                                    idempotent=_tool in READ_TOOLS)
+        env = _local_call(_tool, _timeout, **args)
+    else:
+        env = shared.post_json_command(DAEMON, SESSION, _tool, args,
+                                       timeout=_timeout, retries=RETRY_TRANSPORT,
+                                       idempotent=_tool in READ_TOOLS)
+    op_id = str(env.get("operation_id") or "") if isinstance(env, dict) else ""
+    if op_id:
+        _LAST_OPERATION_ID = op_id
+    if _ACTIVE_SESSION is not None and isinstance(env, dict):
+        err = env.get("error") if isinstance(env.get("error"), dict) else {}
+        status = "ok" if env.get("ok") else (str(err.get("code") or "error"))
+        _ACTIVE_SESSION.audit.append(
+            product="growovo", scope="write_authorized", site=_ACTIVE_SESSION.site,
+            action=_tool, status=status, detail=str(err.get("message") or "")[:300],
+            grant_id=_ACTIVE_SESSION._grant_id(), task_id=_ACTIVE_SESSION.task_id,
+            operation_id=op_id, lease_id=_ACTIVE_SESSION._lease_id(),
+        )
+    return env
 
 
 def data(_tool, **args):
     env = call(_tool, **args)
     if not env.get("ok"):
-        raise WBError(env.get("error", {"code": "unknown"}))
+        err = env.get("error", {"code": "unknown"})
+        if isinstance(err, dict) and str(err.get("code") or "") == "indeterminate":
+            raise IndeterminateWrite(err, operation_id=str(env.get("operation_id") or ""))
+        raise WBError(err)
     return env.get("data", {})
 
 
