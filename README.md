@@ -19,7 +19,7 @@ Growovo 是一项 AI 原生收入增长与销售开发服务，面向已有可�
 
 ```bash
 # 稳定版（零网络、零账号，30 秒本地离线体验授权门禁、幂等拦截与结果卡）
-<!--OVO:growovo-stable-->pipx install growovo==1.16.0
+<!--OVO:growovo-stable-->pipx install growovo==1.17.0
 mkt demo<!--/OVO:growovo-stable-->
 # 写入 ./data/demo
 ```

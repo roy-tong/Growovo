@@ -93,20 +93,41 @@ def _shared_browser():
 
 
 def session_for(page, *, scope="write_authorized", site="x", product="growovo",
-                authorization_token="", audit=None, lane_lock=None):
+                authorization_token="", audit=None, lane_lock=None,
+                read_scripts=(), ttl_seconds=3600):
     """Wrap one Playwright page in the shared scoped session.
 
-    ``write_authorized`` requires a non-empty token; the shared runtime enforces
-    the scope and hard-stops on botwall/interstitial challenges.
+    ``write_authorized`` requires an explicit :class:`AuthorizationGrant`; a
+    campaign name is turned into a bounded grant for this site. Read-only
+    sessions may execute only the scripts pinned in ``read_scripts``.
     """
     shared = _shared_browser()
     BrowserSession = shared.BrowserSession
     PlaywrightPageTransport = shared.PlaywrightPageTransport
 
     token = authorization_token or os.environ.get("MKT_WRITE_AUTHORIZATION", "")
+    grant = None
+    if scope == "write_authorized":
+        if not str(token or "").strip():
+            raise shared.ScopeViolationError("Growovo write session requires an authorization grant")
+        grant = shared.AuthorizationGrant.issue(
+            grant_id="growovo:%s" % token,
+            issuer="growovo",
+            product=product,
+            site=site,
+            allowed_actions=("tabs", "navigate", "wait_for", "scroll", "read",
+                             "download", "screenshot", "fill", "click", "keys",
+                             "submit", "evaluate", "query", "cdp_call"),
+            allowed_script_hashes=tuple(shared.script_sha256(script)
+                                        for script in read_scripts),
+            allowed_cdp_methods=("*",),
+            ttl_seconds=ttl_seconds,
+        )
+    catalog = shared.ReadScriptCatalog(read_scripts) if read_scripts else None
     return BrowserSession(
         PlaywrightPageTransport(page), product=product, scope=scope, site=site,
-        authorization_token=token, audit=audit, lane_lock=lane_lock,
+        authorization_grant=grant, read_script_catalog=catalog,
+        audit=audit, lane_lock=lane_lock,
     )
 
 

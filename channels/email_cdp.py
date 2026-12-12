@@ -16,13 +16,15 @@ DATA = Path(__file__).resolve().parents[1] / "data"  # 仓库根/data（原 pare
 
 DEFAULT_QUERY = "to:me newer_than:7d -from:me"
 BOUNCE_QUERY = "from:mailer-daemon OR from:postmaster newer_than:7d"
+GMAIL_ROWS_SCRIPT = '() => [...document.querySelectorAll(\'div[role="main"] tr.zA\')].map(r => r.innerText)'
 
 
 def scan(query=DEFAULT_QUERY, *, out=None, log=log):
     out = Path(out or (DATA / "inbox-scan.json"))
     url = "https://mail.google.com/mail/u/0/#search/" + query.replace(" ", "+")
     browser, page = cdp.connect(site="gmail", data_dir=DATA, managed_url=url)
-    session = cdp.session_for(page, scope="read_only", site="mail.google.com")
+    session = cdp.session_for(page, scope="read_only", site="mail.google.com",
+                              read_scripts=(GMAIL_ROWS_SCRIPT,))
     try:
         cdp.guarded_goto(session, url, timeout_ms=45000)
         time.sleep(4)
@@ -31,10 +33,7 @@ def scan(query=DEFAULT_QUERY, *, out=None, log=log):
             return None
         rows, stagnant, last = [], 0, 0
         for _ in range(40):
-            found = cdp.guarded_evaluate(
-                session,
-                '() => [...document.querySelectorAll(\'div[role="main"] tr.zA\')].map(r => r.innerText)',
-            ) or []
+            found = cdp.guarded_evaluate(session, GMAIL_ROWS_SCRIPT) or []
             stagnant = stagnant + 1 if len(found) == last else 0
             last, rows = len(found), found
             if stagnant >= 2:

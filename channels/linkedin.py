@@ -15,6 +15,11 @@ from core.pipeline import standard_pipeline
 from core.throttle import Throttle
 
 DATA = Path(__file__).resolve().parents[1] / "data"  # 仓库根/data（原 parents[2] 误指仓库外层）
+LINKEDIN_SEARCH_SCRIPT = """() => [...document.querySelectorAll('.reusable-search__result-container')].map(r => ({
+  name: r.querySelector('.entity-result__title-text')?.innerText?.trim() || '',
+  title: r.querySelector('.entity-result__primary-subtitle')?.innerText?.trim() || '',
+  link: r.querySelector('a.app-aware-link')?.href || ''
+}))"""
 
 
 def search(keywords, *, limit=10, out=None, log=log):
@@ -22,18 +27,15 @@ def search(keywords, *, limit=10, out=None, log=log):
     from urllib.parse import quote
     url = f"https://www.linkedin.com/search/results/people/?keywords={quote(keywords)}"
     browser, page = cdp.connect(site="linkedin", data_dir=DATA, managed_url=url)
-    session = cdp.session_for(page, scope="read_only", site="linkedin.com")
+    session = cdp.session_for(page, scope="read_only", site="linkedin.com",
+                              read_scripts=(LINKEDIN_SEARCH_SCRIPT,))
     try:
         cdp.guarded_goto(session, url)
         time.sleep(4)
         if "login" in page.url:
             log("LinkedIn 未登录", "ERROR")
             return []
-        rows = cdp.guarded_evaluate(session, """() => [...document.querySelectorAll('.reusable-search__result-container')].map(r => ({
-            name: r.querySelector('.entity-result__title-text')?.innerText?.trim() || '',
-            title: r.querySelector('.entity-result__primary-subtitle')?.innerText?.trim() || '',
-            link: r.querySelector('a.app-aware-link')?.href || ''
-          }))""") or []
+        rows = cdp.guarded_evaluate(session, LINKEDIN_SEARCH_SCRIPT) or []
         rows = [r for r in rows if r["name"]][:limit]
         out = Path(out or (DATA / "linkedin-search.json"))
         out.parent.mkdir(parents=True, exist_ok=True)

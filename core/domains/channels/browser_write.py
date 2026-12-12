@@ -384,6 +384,9 @@ def execute(channel: str, action: str, data_dir, *, text: str, target: Optional[
             actual_transport="browser-attach", identity=identity)
     except ComplianceError as exc:
         raise ActionBlocked(exc.code, str(exc)) from exc
+    from core.bridge import wb as _wb
+    _wb.set_write_grant(_wb.build_write_grant(
+        site={"x": "x.com", "github": "github.com", "discord": "discord.com"}[channel]))
 
     from core import action_claims
     claim_key = action_claims.stable_key(channel, action, target, text, identity["handle"])
@@ -531,6 +534,8 @@ def execute(channel: str, action: str, data_dir, *, text: str, target: Optional[
     except Exception as exc:  # 引擎内部异常：结果未知，记 indeterminate
         result.update(error="%s: %s" % (type(exc).__name__, str(exc)[:300]), dispatch_unknown=True)
     finally:
+        from core.bridge import wb as _wb
+        _wb.clear_write_grant()
         if focus["used"]:
             attach.focus_emulation(tab, False)
 

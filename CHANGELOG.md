@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.17.0 — 2026-12-12
+
+### Added
+
+- Owner-attested WebBridge writes now require a shared `AuthorizationGrant` (`wb.set_write_grant`); write tools are never auto-retried and return `indeterminate` on lost responses.
+- `MKT_MCP_PROFILE=task` host surface (10 high-level tools); full surface remains for debugging.
+- Growth runtime split into focused `grow_v2_*`, `grow_runbook_*`, `grow_cli_*`, `retro_cli`, `content_cli` and `outcome_cli` modules; `mkt.py` reduced to 6.1k lines.
+
+### Changed
+
+- Requires `ovo-lab>=1.0.0`.
+
+### Verification
+
+- 3256 tests pass after the lifecycle import fix; browser write grant, CDP, MCP and family checks pass.
+- Boundary: local execution and synthetic receipts only; real account writes and business outcomes remain separately authorized.
+
 ## 1.16.0 — 2026-12-11
 
 ### Changed

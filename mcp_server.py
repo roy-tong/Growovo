@@ -19,6 +19,7 @@ ZCode 等 MCP 客户端连接）。配法（客户端 mcp 配置）：
   - 凭据只在服务端进程环境变量，不经工具参数往返
 """
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -34,6 +35,30 @@ from core.planlint import PlanNotApproved, enforce_approval, lint_plan  # noqa: 
 
 DATA = workspace.resolve(base=BASE)
 PROTOCOL_VERSION = "2024-11-05"
+
+#: Host-facing task profile (default). Exposes the 10 growth service entry,
+#: execution control and evidence tools. Set ``MKT_MCP_PROFILE=full`` to expose
+#: the full internal debug surface.
+TASK_TOOL_NAMES = frozenset({
+    "mkt_status", "mkt_growth", "mkt_campaign", "mkt_content", "mkt_action",
+    "mkt_run_queue", "mkt_metric_measure", "mkt_result", "mkt_ledger_query",
+    "mkt_inbox",
+})
+DEFAULT_MCP_PROFILE = "task"
+MCP_PROFILE = None
+
+
+def current_profile():
+    if MCP_PROFILE is not None:
+        return str(MCP_PROFILE).strip().lower() or DEFAULT_MCP_PROFILE
+    return os.environ.get("MKT_MCP_PROFILE", DEFAULT_MCP_PROFILE).strip().lower() or DEFAULT_MCP_PROFILE
+
+
+def visible_tools():
+    if current_profile() != "full":
+        return [tool for tool in TOOLS if tool.get("name") in TASK_TOOL_NAMES]
+    return list(TOOLS)
+
 
 TOOLS = [
     {
@@ -1274,15 +1299,19 @@ def handle(msg):
         return {"jsonrpc": "2.0", "id": mid, "result": {
             "protocolVersion": PROTOCOL_VERSION,
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "mkt-server", "version": "0.15.0"},
+            "serverInfo": {"name": "mkt-server", "version": "1.17.0"},
         }}
     if method == "ping":
         return {"jsonrpc": "2.0", "id": mid, "result": {}}
     if method == "tools/list":
-        return {"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}}
+        return {"jsonrpc": "2.0", "id": mid, "result": {"tools": visible_tools()}}
     if method == "tools/call":
         started = time.monotonic()
         tool_name = str((msg.get("params") or {}).get("name") or "unknown")
+        if current_profile() != "full" and tool_name not in {tool.get("name") for tool in visible_tools()}:
+            return {"jsonrpc": "2.0", "id": mid,
+                    "error": {"code": -32601,
+                              "message": "tool %s is not exposed by MKT_MCP_PROFILE=task (set MKT_MCP_PROFILE=full for internal tools)" % tool_name}}
         try:
             from core import telemetry as _telemetry
             attempt_id = _telemetry.new_attempt_id()

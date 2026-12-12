@@ -94,22 +94,26 @@ class NewGrowthMcpTest(unittest.TestCase):
         }
 
     def test_mcp_agent_adoption_runs_local_suite(self):
+        from unittest.mock import patch
         suite = self.root / "suite.json"
         suite.write_text(json.dumps(self.adoption_suite()), encoding="utf-8")
-        response = self.call("mkt_agent_adoption", {
-            "suite": str(suite), "workdir": str(self.root / "work"),
-            "out": str(self.root / "evidence"),
-        })
+        with patch.dict("os.environ", {"MKT_MCP_PROFILE": "full"}):
+            response = self.call("mkt_agent_adoption", {
+                "suite": str(suite), "workdir": str(self.root / "work"),
+                "out": str(self.root / "evidence"),
+            })
         payload = json.loads(response["result"]["content"][0]["text"])
         self.assertEqual("PROCESS_PASS", payload["outcome"])
 
     def test_mcp_agent_adoption_rejects_external_write_suite(self):
+        from unittest.mock import patch
         suite = self.root / "suite.json"
         suite.write_text(json.dumps(self.adoption_suite(external=True)), encoding="utf-8")
-        response = self.call("mkt_agent_adoption", {
-            "suite": str(suite), "workdir": str(self.root / "work"),
-            "out": str(self.root / "evidence"),
-        })
+        with patch.dict("os.environ", {"MKT_MCP_PROFILE": "full"}):
+            response = self.call("mkt_agent_adoption", {
+                "suite": str(suite), "workdir": str(self.root / "work"),
+                "out": str(self.root / "evidence"),
+            })
         self.assertTrue(response.get("isError") or response.get("result", {}).get("isError"))
 
     def test_skill_contains_new_operating_paths(self):

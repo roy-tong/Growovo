@@ -49,7 +49,8 @@ class FakePage:
 
 class CDPSessionTest(unittest.TestCase):
     def test_read_only_session_can_navigate_with_timeout_evaluate_scroll_but_not_fill(self):
-        session = cdp.session_for(FakePage(), scope="read_only", site="x.com")
+        session = cdp.session_for(FakePage(), scope="read_only", site="x.com",
+                                  read_scripts=("() => []",))
         self.assertTrue(cdp.guarded_goto(session, "https://x.com/explore", timeout_ms=15000))
         self.assertEqual([{"title": "demo"}], cdp.guarded_evaluate(session, "() => []"))
         self.assertEqual(4000, cdp.guarded_scroll(session, 4000)["delta_y"])
@@ -57,6 +58,11 @@ class CDPSessionTest(unittest.TestCase):
             cdp.guarded_fill(session, "textarea", "hello")
         with self.assertRaises(Exception):
             cdp.guarded_evaluate(session, "document.click()", mutating=True)
+
+    def test_read_only_session_refuses_unpinned_scripts(self):
+        session = cdp.session_for(FakePage(), scope="read_only", site="x.com")
+        with self.assertRaises(Exception):
+            cdp.guarded_evaluate(session, "() => []")
 
     def test_write_session_requires_authorization(self):
         with self.assertRaises(Exception):
