@@ -153,6 +153,7 @@ def _canonical_grant_action(tool: str) -> str:
         "retweet": "click",
         "vote": "click",
         "delete": "click",
+        "dialog": "click",
         "upload": "fill",
     }
     return mapping.get(tool, tool)
