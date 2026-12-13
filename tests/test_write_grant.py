@@ -168,6 +168,59 @@ class WriteGrantTest(unittest.TestCase):
         finally:
             wb.call = old_call
 
+    def test_x_engine_pinned_scripts_require_grant_for_writes_and_block_unpinned_js(self):
+        shared = wb._runtime_browser()
+        if shared is None:
+            self.skipTest("ovo_runtime is not installed")
+        from core.bridge import x_engine
+
+        # Without a write grant: pinned read snapshot is allowed; write helpers are denied.
+        wb.clear_write_grant()
+        self.assertIsNone(wb._check_write_grant("evaluate", {"code": x_engine.PAGE_SNAPSHOT}))
+        for write_js in (
+            x_engine.OPEN_COMPOSER,
+            x_engine.CLICK_REPLY_BTN,
+            x_engine.CLEAR_BOX,
+            x_engine.CLICK_SEND,
+        ):
+            denied = wb.call("evaluate", tabId=1, code=write_js)
+            self.assertFalse(denied["ok"])
+            self.assertEqual("WRITE_AUTH_REQUIRED", denied["error"]["code"])
+
+        # Inside an owner-attested write session: pinned read & write helpers pass;
+        # arbitrary/unpinned JS still fails closed with WRITE_AUTH_DENIED.
+        dispatched = []
+        with tempfile.TemporaryDirectory() as tmp:
+            with wb.write_window_session(
+                site="x.com",
+                account_ref="@elliwoodtong",
+                task_id="t-x-pinned",
+                data_dir=tmp,
+            ) as session:
+                with mock.patch.object(
+                    session.transport,
+                    "execute",
+                    side_effect=lambda action, params: (
+                        dispatched.append(action) or {"ok": True, "data": {"value": {"ok": True}}}
+                    ),
+                ):
+                    for pinned_js in (
+                        x_engine.PAGE_SNAPSHOT,
+                        x_engine.OPEN_COMPOSER,
+                        x_engine.CLICK_REPLY_BTN,
+                        x_engine.CLICK_SEND,
+                    ):
+                        ok = wb.call("evaluate", tabId=1, code=pinned_js)
+                        self.assertTrue(ok["ok"], f"Expected pinned script to pass: {ok}")
+                    for unpinned_js in (
+                        "fetch('/api/tweet', {method: 'POST'})",
+                        "btn.click()",
+                        "(() => { const s = 'dynamic'; return s; })()",
+                    ):
+                        denied = wb.call("evaluate", tabId=1, code=unpinned_js)
+                        self.assertFalse(denied["ok"])
+                        self.assertEqual("WRITE_AUTH_DENIED", denied["error"]["code"])
+
 
 if __name__ == "__main__":
     unittest.main()

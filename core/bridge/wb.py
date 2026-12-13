@@ -80,6 +80,7 @@ _PINNED_READ_SCRIPTS = {
     "document.visibilityState",
     "location.href",
 }
+_PINNED_WRITE_SCRIPTS: set = set()
 _REVOKED_GRANTS: set = set()
 
 
@@ -91,6 +92,18 @@ def register_read_script(script: str) -> None:
     """Pin an exact read-only page script into Growovo's ReadScriptCatalog."""
     if script:
         _PINNED_READ_SCRIPTS.add(str(script))
+
+
+def register_write_script(script: str) -> None:
+    """Pin an exact static write-helper script for owner-attested write grants.
+
+    Write scripts are NEVER added to ``_PINNED_READ_SCRIPTS`` so they remain
+    denied (``WRITE_AUTH_REQUIRED``) outside an active owner-attested write
+    session, while their static SHA-256 digest is included in grants issued by
+    :func:`build_write_grant`.
+    """
+    if script:
+        _PINNED_WRITE_SCRIPTS.add(str(script))
 
 
 def revoke_grant(grant_id: str) -> None:
@@ -148,11 +161,20 @@ def _canonical_grant_action(tool: str) -> str:
 def build_write_grant(*, site: str, account_ref: str = "", ttl_seconds: int = 600,
                       allowed_actions=DEFAULT_ALLOWED_WRITE_ACTIONS,
                       allowed_cdp_methods=DEFAULT_ALLOWED_CDP_METHODS,
+                      allowed_script_hashes=None,
                       secret: str = ""):
     """Build a signed shared AuthorizationGrant for one owner-attested write window."""
     shared = _runtime_browser()
     if shared is None:
         return None
+    if allowed_script_hashes is None:
+        script_hashes = tuple(sorted({
+            shared.script_sha256(script)
+            for script in (_PINNED_READ_SCRIPTS | _PINNED_WRITE_SCRIPTS)
+            if script
+        }))
+    else:
+        script_hashes = tuple(allowed_script_hashes)
     grant = shared.AuthorizationGrant.issue(
         grant_id="growovo-write:%s:%s" % (site, secrets.token_hex(6)),
         issuer="growovo",
@@ -160,6 +182,7 @@ def build_write_grant(*, site: str, account_ref: str = "", ttl_seconds: int = 60
         site=site,
         account_ref=str(account_ref or "").strip(),
         allowed_actions=tuple(allowed_actions),
+        allowed_script_hashes=script_hashes,
         allowed_cdp_methods=tuple(allowed_cdp_methods),
         ttl_seconds=ttl_seconds,
     )
@@ -392,8 +415,11 @@ def session_for(*, scope="read_only", site="x.com", product="growovo",
                 site=site,
                 account_ref=str(account_ref or "").strip(),
                 allowed_actions=DEFAULT_ALLOWED_WRITE_ACTIONS,
-                allowed_script_hashes=tuple(shared.script_sha256(script)
-                                            for script in read_scripts),
+                allowed_script_hashes=tuple(sorted({
+                    shared.script_sha256(script)
+                    for script in (_PINNED_READ_SCRIPTS | _PINNED_WRITE_SCRIPTS | set(read_scripts or ()))
+                    if script
+                })),
                 allowed_cdp_methods=DEFAULT_ALLOWED_CDP_METHODS,
                 ttl_seconds=ttl_seconds,
             ).sign(secret)
