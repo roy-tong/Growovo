@@ -64,6 +64,12 @@ DEFAULT_ALLOWED_WRITE_ACTIONS = (
     "tabs", "navigate", "wait_for", "scroll", "read", "download", "screenshot",
     "fill", "click", "keys", "submit", "evaluate", "query", "cdp_call",
 )
+#: A write window gets the actions the page-level helpers actually use. CDP is
+#: opt-in; tabs/download/query are not needed for a task-scoped write.
+WRITE_WINDOW_ACTIONS = (
+    "navigate", "wait_for", "scroll", "read", "screenshot",
+    "fill", "click", "keys", "submit", "evaluate",
+)
 DEFAULT_ALLOWED_CDP_METHODS = (
     "Input.insertText",
     "Input.dispatchMouseEvent",
@@ -86,6 +92,23 @@ _REVOKED_GRANTS: set = set()
 
 def _grant_secret() -> str:
     return os.environ.get("MKT_GRANT_SECRET") or _EPHEMERAL_GRANT_SECRET
+
+
+def _accepts(callable_obj, name: str) -> bool:
+    """Feature-detect a shared-runtime keyword across ovo-lab releases."""
+    try:
+        import inspect
+        return name in inspect.signature(callable_obj).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def _grant_verify_kwargs(grant, **kwargs):
+    if not _accepts(grant.verify, "task_id"):
+        kwargs.pop("task_id", None)
+    if not _accepts(grant.verify, "plan_sha256"):
+        kwargs.pop("plan_sha256", None)
+    return kwargs
 
 
 def register_read_script(script: str) -> None:
@@ -159,34 +182,42 @@ def _canonical_grant_action(tool: str) -> str:
     return mapping.get(tool, tool)
 
 
-def build_write_grant(*, site: str, account_ref: str = "", ttl_seconds: int = 600,
-                      allowed_actions=DEFAULT_ALLOWED_WRITE_ACTIONS,
-                      allowed_cdp_methods=DEFAULT_ALLOWED_CDP_METHODS,
+def build_write_grant(*, site: str, account_ref: str = "", task_id: str = "",
+                      plan_sha256: str = "", ttl_seconds: int = 600,
+                      allowed_actions=WRITE_WINDOW_ACTIONS,
+                      allowed_targets=(),
+                      allowed_cdp_methods=(),
                       allowed_script_hashes=None,
+                      scripts=(),
                       secret: str = ""):
-    """Build a signed shared AuthorizationGrant for one owner-attested write window."""
+    """Build a signed, task-scoped AuthorizationGrant for one write window."""
     shared = _runtime_browser()
     if shared is None:
         return None
     if allowed_script_hashes is None:
+        pinned = set(scripts) if scripts else (_PINNED_READ_SCRIPTS | _PINNED_WRITE_SCRIPTS)
         script_hashes = tuple(sorted({
-            shared.script_sha256(script)
-            for script in (_PINNED_READ_SCRIPTS | _PINNED_WRITE_SCRIPTS)
-            if script
+            shared.script_sha256(script) for script in pinned if script
         }))
     else:
         script_hashes = tuple(allowed_script_hashes)
-    grant = shared.AuthorizationGrant.issue(
+    issue_kwargs = dict(
         grant_id="growovo-write:%s:%s" % (site, secrets.token_hex(6)),
         issuer="growovo",
         product="growovo",
         site=site,
         account_ref=str(account_ref or "").strip(),
         allowed_actions=tuple(allowed_actions),
+        allowed_targets=tuple(allowed_targets),
         allowed_script_hashes=script_hashes,
         allowed_cdp_methods=tuple(allowed_cdp_methods),
         ttl_seconds=ttl_seconds,
     )
+    if _accepts(shared.AuthorizationGrant.issue, "task_id"):
+        issue_kwargs["task_id"] = str(task_id or "").strip()
+    if _accepts(shared.AuthorizationGrant.issue, "plan_sha256"):
+        issue_kwargs["plan_sha256"] = str(plan_sha256 or "").strip()
+    grant = shared.AuthorizationGrant.issue(**issue_kwargs)
     return grant.sign(secret or _grant_secret())
 
 
@@ -224,6 +255,17 @@ def _check_write_grant(tool: str, args=None):
         or (getattr(active, "site", "") if active is not None else "")
         or (getattr(grant, "site", "") if grant is not None else "")
     ).strip()
+    target = str(params.get("url") or params.get("target") or "").strip()
+    task_id = str(
+        params.get("task_id")
+        or (getattr(active, "task_id", "") if active is not None else "")
+        or (getattr(grant, "task_id", "") if grant is not None else "")
+    ).strip()
+    plan_sha256 = str(
+        params.get("plan_sha256")
+        or (getattr(active, "plan_sha256", "") if active is not None else "")
+        or (getattr(grant, "plan_sha256", "") if grant is not None else "")
+    ).strip()
 
     if tool == "cdp":
         method = str(params.get("method") or "")
@@ -244,18 +286,22 @@ def _check_write_grant(tool: str, args=None):
             return {"code": "WRITE_AUTH_REQUIRED",
                     "message": f"mutating CDP {method!r} requires an active owner-attested write grant"}
         try:
-            grant.verify(
+            grant.verify(**_grant_verify_kwargs(
+                grant,
                 secret=_grant_secret(),
                 product="growovo",
                 site=site,
                 action="cdp_call",
                 cdp_method=method,
+                target=target,
                 account_ref=account_ref,
+                task_id=task_id,
+                plan_sha256=plan_sha256,
                 trusted_issuers=TRUSTED_GRANT_ISSUERS,
                 require_signature=True,
                 require_account_binding=bool(grant.account_ref),
                 revocation_checker=is_grant_revoked,
-            )
+            ))
         except Exception as exc:
             return {"code": "WRITE_AUTH_DENIED", "message": str(exc)}
         return None
@@ -274,18 +320,22 @@ def _check_write_grant(tool: str, args=None):
             return {"code": "WRITE_AUTH_REQUIRED",
                     "message": "unpinned evaluate requires an active owner-attested write grant"}
         try:
-            grant.verify(
+            grant.verify(**_grant_verify_kwargs(
+                grant,
                 secret=_grant_secret(),
                 product="growovo",
                 site=site,
                 action="evaluate",
                 script=code,
+                target=target,
                 account_ref=account_ref,
+                task_id=task_id,
+                plan_sha256=plan_sha256,
                 trusted_issuers=TRUSTED_GRANT_ISSUERS,
                 require_signature=True,
                 require_account_binding=bool(grant.account_ref),
                 revocation_checker=is_grant_revoked,
-            )
+            ))
         except Exception as exc:
             return {"code": "WRITE_AUTH_DENIED", "message": str(exc)}
         return None
@@ -295,17 +345,21 @@ def _check_write_grant(tool: str, args=None):
         return {"code": "WRITE_AUTH_REQUIRED",
                 "message": "owner-attested write grant is not active"}
     try:
-        grant.verify(
+        grant.verify(**_grant_verify_kwargs(
+            grant,
             secret=_grant_secret(),
             product="growovo",
             site=site,
             action=_canonical_grant_action(tool),
+            target=target,
             account_ref=account_ref,
+            task_id=task_id,
+            plan_sha256=plan_sha256,
             trusted_issuers=TRUSTED_GRANT_ISSUERS,
             require_signature=True,
             require_account_binding=bool(grant.account_ref),
             revocation_checker=is_grant_revoked,
-        )
+        ))
     except Exception as exc:
         return {"code": "WRITE_AUTH_DENIED", "message": str(exc)}
     return None
@@ -392,7 +446,8 @@ def session_for(*, scope="read_only", site="x.com", product="growovo",
                 require_signature=None, require_account_binding=None,
                 trusted_issuers=TRUSTED_GRANT_ISSUERS,
                 revocation_checker=None,
-                task_id="", timeout=30.0, retries=2, read_scripts=(), ttl_seconds=3600):
+                task_id="", plan_sha256="", timeout=30.0, retries=2,
+                read_scripts=(), ttl_seconds=3600):
     """Build a scoped ``ovo_runtime.browser.BrowserSession`` over WebBridge."""
     shared = _runtime_browser()
     if shared is None:
@@ -409,13 +464,13 @@ def session_for(*, scope="read_only", site="x.com", product="growovo",
         if str(token).strip().startswith("{"):
             grant = shared.AuthorizationGrant.from_json(str(token).strip())
         else:
-            grant = shared.AuthorizationGrant.issue(
+            issue_kwargs = dict(
                 grant_id="growovo:%s" % token,
                 issuer="growovo",
                 product=product,
                 site=site,
                 account_ref=str(account_ref or "").strip(),
-                allowed_actions=DEFAULT_ALLOWED_WRITE_ACTIONS,
+                allowed_actions=WRITE_WINDOW_ACTIONS,
                 allowed_script_hashes=tuple(sorted({
                     shared.script_sha256(script)
                     for script in (_PINNED_READ_SCRIPTS | _PINNED_WRITE_SCRIPTS | set(read_scripts or ()))
@@ -423,13 +478,18 @@ def session_for(*, scope="read_only", site="x.com", product="growovo",
                 })),
                 allowed_cdp_methods=DEFAULT_ALLOWED_CDP_METHODS,
                 ttl_seconds=ttl_seconds,
-            ).sign(secret)
+            )
+            if _accepts(shared.AuthorizationGrant.issue, "task_id"):
+                issue_kwargs["task_id"] = str(task_id or "").strip()
+            if _accepts(shared.AuthorizationGrant.issue, "plan_sha256"):
+                issue_kwargs["plan_sha256"] = str(plan_sha256 or "").strip()
+            grant = shared.AuthorizationGrant.issue(**issue_kwargs).sign(secret)
     catalog = _read_script_catalog(read_scripts)
     eff_require_sig = (scope == "write_authorized") if require_signature is None else bool(require_signature)
     eff_require_acct = (scope == "write_authorized") if require_account_binding is None else bool(require_account_binding)
     eff_revocation = revocation_checker if revocation_checker is not None else is_grant_revoked
-    return shared.BrowserSession(
-        transport, product=product, scope=scope, site=site,
+    session_kwargs = dict(
+        product=product, scope=scope, site=site,
         authorization_grant=grant, grant_secret=secret,
         account_ref=str(account_ref or "").strip(),
         trusted_issuers=tuple(trusted_issuers or ()),
@@ -442,10 +502,16 @@ def session_for(*, scope="read_only", site="x.com", product="growovo",
         auto_renew_lease=bool(auto_renew_lease),
         task_id=str(task_id or ""),
     )
+    if _accepts(shared.BrowserSession.__init__, "plan_sha256"):
+        session_kwargs["plan_sha256"] = str(plan_sha256 or "")
+    return shared.BrowserSession(transport, **session_kwargs)
 
 
 def write_window_session(*, site: str, account_ref: str = "", task_id: str = "",
-                         data_dir=None, ttl_seconds: int = 600, lease_ttl_seconds: int = 300,
+                         plan_sha256: str = "", allowed_actions=WRITE_WINDOW_ACTIONS,
+                         allowed_targets=(), allowed_cdp_methods=(),
+                         scripts=(), data_dir=None, ttl_seconds: int = 600,
+                         lease_ttl_seconds: int = 300,
                          lease_wait_seconds: float = 2.0, grant_secret: str = ""):
     """Context manager unifying BrowserSession + fail-closed SiteLease + persistent AuditLedger."""
     from contextlib import contextmanager
@@ -467,6 +533,12 @@ def write_window_session(*, site: str, account_ref: str = "", task_id: str = "",
         grant = build_write_grant(
             site=site,
             account_ref=acct,
+            task_id=task_id,
+            plan_sha256=plan_sha256,
+            allowed_actions=allowed_actions,
+            allowed_targets=allowed_targets,
+            allowed_cdp_methods=allowed_cdp_methods,
+            scripts=scripts,
             ttl_seconds=ttl_seconds,
             secret=secret,
         )
@@ -502,6 +574,7 @@ def write_window_session(*, site: str, account_ref: str = "", task_id: str = "",
                 trusted_issuers=TRUSTED_GRANT_ISSUERS,
                 revocation_checker=is_grant_revoked,
                 task_id=task_id,
+                plan_sha256=plan_sha256,
             )
         except Exception:
             lease.release()

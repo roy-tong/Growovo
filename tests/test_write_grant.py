@@ -30,6 +30,30 @@ class WriteGrantTest(unittest.TestCase):
         self.assertIsNone(wb._check_write_grant("fill"))
         self.assertIsNone(wb._check_write_grant("evaluate", {"code": "document.visibilityState"}))
 
+    def test_write_grant_binds_task_plan_and_target(self):
+        plan = "sha256:" + "a" * 64
+        grant = wb.build_write_grant(
+            site="x.com", account_ref="@elliwoodtong", task_id="TASK-1",
+            plan_sha256=plan,
+            allowed_targets=("https://x.com/elliwoodtong/status/1",),
+        )
+        if grant is None:
+            self.skipTest("ovo_runtime is not installed")
+        wb.set_write_grant(grant)
+        self.assertIsNone(wb._check_write_grant("fill", {
+            "task_id": "TASK-1", "plan_sha256": plan,
+            "url": "https://x.com/elliwoodtong/status/1"}))
+        denied_task = wb._check_write_grant("fill", {
+            "task_id": "TASK-2", "plan_sha256": plan})
+        self.assertEqual("WRITE_AUTH_DENIED", denied_task["code"])
+        denied_plan = wb._check_write_grant("fill", {
+            "task_id": "TASK-1", "plan_sha256": "sha256:" + "b" * 64})
+        self.assertEqual("WRITE_AUTH_DENIED", denied_plan["code"])
+        denied_target = wb._check_write_grant("fill", {
+            "task_id": "TASK-1", "plan_sha256": plan,
+            "url": "https://x.com/elliwoodtong/status/2"})
+        self.assertEqual("WRITE_AUTH_DENIED", denied_target["code"])
+
     def test_unpinned_evaluate_including_fetch_xhr_request_submit_is_denied(self):
         wb.clear_write_grant()
         for sneaky_js in (

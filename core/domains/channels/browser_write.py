@@ -411,10 +411,21 @@ def execute(channel: str, action: str, data_dir, *, text: str, target: Optional[
                               "authorization": permit, "focus_emulation": focus}
     written = ""
     action_claims.phase(data_dir, key=claim_key, phase="dispatching")
+    plan_sha256 = "sha256:" + hashlib.sha256(json.dumps({
+        "channel": channel,
+        "action": action,
+        "target": target,
+        "text": text,
+        "ref": ref,
+        "account": identity.get("handle") or "",
+    }, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+    allowed_targets = (target,) if str(target).startswith(("http://", "https://")) else ()
     _write_ctx = _wb.write_window_session(
         site=site_name,
         account_ref=identity.get("handle") or "",
         task_id=ref,
+        plan_sha256=plan_sha256,
+        allowed_targets=allowed_targets,
         data_dir=data_dir,
     )
     try:
