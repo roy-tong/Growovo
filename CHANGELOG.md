@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.18.2 — 2026-12-13
+
+### Fixed
+
+- Owner-attested browser write grants now bind `task_id`, `plan_sha256`, site, account, allowed targets and the minimal write-window actions. A full-URL target is exact; CDP methods are opt-in instead of part of the default grant.
+- Legacy ovo-lab runtimes without `task_id` / `plan_sha256` are feature-detected, so Growovo still runs against 1.1.5; the release floor is now `ovo-lab>=1.1.6` so the task/plan binding is enforced where it exists.
+
+### Verification
+
+- 3264 tests pass; write-grant and shared-runtime authorization regressions cover task/plan/target mismatches.
+
 ## 1.18.1 — 2026-12-13
 
 ### Fixed
