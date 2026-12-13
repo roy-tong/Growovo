@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.18.1 — 2026-12-13
+
+### Fixed
+
+- Declare `ovo-lab>=1.1.1`, the first shared release with the C-01 adapters used by the business domain; CI and release workflows use the same floor.
+
+### Verification
+
+- 3262 tests pass.
+
 ## 1.18.0 — 2026-12-12
 
 ### Changed
