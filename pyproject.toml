@@ -23,10 +23,10 @@ classifiers = [
 # playwright is imported lazily and only needed for the CDP channel; the
 # offline CLI (status/demo/doctor/workflow/…) runs without it. ovo-lab carries
 # the shared scoped browser runtime used by CDP/WebBridge channels.
-dependencies = ["playwright>=1.40", "ovo-lab>=1.1.0"]
+dependencies = ["playwright>=1.40", "ovo-lab>=1.1.1"]
 
 [project.optional-dependencies]
-telemetry = ["ovo-lab>=1.1.0"]
+telemetry = ["ovo-lab>=1.1.1"]
 
 [project.scripts]
 mkt = "mkt:main"
