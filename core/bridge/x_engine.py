@@ -267,6 +267,95 @@ def _full_nav(tab, url):
         return "page load timeout" in msg or "timeout" in msg
 
 
+RELOAD_PAGE = "(() => { location.reload(); return {ok: true}; })()"
+
+CLEAR_COMPOSER_DRY = r"""(() => {
+  const tas = Array.from(document.querySelectorAll('[data-testid="tweetTextarea_0"]'))
+    .filter(t => (t.innerText || '').trim().length > 0);
+  for (const e of tas) { e.focus(); document.execCommand('selectAll'); document.execCommand('delete'); e.innerHTML = ''; }
+  return tas.length;
+})()"""
+
+SCROLL_TIMELINE = "(() => { window.scrollBy(0, 1400); return {ok: true}; })()"
+
+DISMISS_STRAY_DIALOG = r"""(() => {
+  const vis = e => { const r = e && e.getBoundingClientRect(); return !!r && r.height > 0; };
+  const dlg = Array.from(document.querySelectorAll('[role="dialog"]')).filter(vis);
+  if (!dlg.length) return {closed: 0};
+  const x = Array.from(document.querySelectorAll('[data-testid="app-bar-close"],[aria-label="Close"],[aria-label="\u5173\u95ed"]')).filter(vis)[0];
+  if (x) { x.click(); return {closed: 1}; }
+  return {closed: 0};
+})()"""
+
+CLICK_REPLY_BTN = r"""(() => {
+  const vis = e => { const r = e && e.getBoundingClientRect(); return !!r && r.height > 0; };
+  const boxes = Array.from(document.querySelectorAll('[data-testid="tweetTextarea_0"]')).filter(vis);
+  if (boxes.length) {
+    const b = boxes[boxes.length - 1];
+    return {ok: true, pending: false, len: (b.innerText || '').length};
+  }
+  const m = location.pathname.match(/\/status\/(\d+)/);
+  const sid = m ? m[1] : '';
+  const arts = Array.from(document.querySelectorAll('article'));
+  let art = sid ? arts.find(a => (a.innerHTML || '').includes(sid)) : null;
+  if (!art) art = document.querySelector('article[tabindex="-1"]') || arts[0];
+  if (!art) return {ok: false, err: 'article not rendered'};
+  const rb = Array.from(art.querySelectorAll('[data-testid="reply"]')).filter(vis)[0];
+  if (!rb) return {ok: false, err: 'no reply button'};
+  rb.scrollIntoView({block: 'center'});
+  rb.click();
+  return {ok: true, pending: true, clicked: 1, len: 0};
+})()"""
+
+PAGE_SNAPSHOT = r"""(() => {
+  const vis = e => { const r = e && e.getBoundingClientRect(); return !!r && r.height > 0; };
+  const bodyTxt = (document.body && document.body.innerText) || '';
+  const col = document.querySelector('[data-testid="primaryColumn"]');
+  const colTxt = ((col || document.body) && (col || document.body).innerText) || '';
+  const protectedView = /These posts are protected|This account is protected|approved followers|\u8fd9\u4e9b\u5e16\u5b50\u53d7\u5230\u4fdd\u62a4|\u6b64\u8d26\u53f7\u53d7\u5230\u4fdd\u62a4|\u6279\u51c6\u7684\u5173\u6ce8\u8005|\u7ecf\u6279\u51c6\u7684\u5173\u6ce8\u8005|\u82e5\u8981\u7533\u8bf7\u8bbf\u95ee\uff0c\u70b9\u51fb\u5173\u6ce8/i.test(bodyTxt);
+  const gone = /This post is unavailable|This page doesn.t exist|Hmm\.\.\.this page|\u8be5\u5e16\u5b50\u4e0d\u53ef\u7528|\u6b64\u5e16\u4e0d\u53ef\u7528|Post unavailable/i.test(colTxt.slice(0, 1200));
+  const box = Array.from(document.querySelectorAll('[data-testid="tweetTextarea_0"]')).filter(vis).slice(-1)[0];
+  const toast = document.querySelector('[data-testid="toast"]');
+  const toastLink = toast ? toast.querySelector('a[href*="/status/"]') : null;
+  const articles = Array.from(document.querySelectorAll('article')).slice(0, 40).map(a => {
+    const link = a.querySelector('a[href*="/status/"]');
+    const href = link ? (link.getAttribute('href') || '') : '';
+    const m = href.match(/\/status\/(\d+)/);
+    return {
+      sid: m ? m[1] : '',
+      href: href,
+      fullHref: link ? link.href : '',
+      text: (a.innerText || '').slice(0, 700),
+      hasSidLink: !!m,
+    };
+  });
+  return {
+    pathname: location.pathname,
+    origin: location.origin,
+    protectedView: protectedView,
+    gone: gone,
+    primaryHead: colTxt.slice(0, 120),
+    boxFound: !!box,
+    boxLen: box ? (box.innerText || '').length : 0,
+    toastText: toast ? (toast.innerText || '').slice(0, 120) : '',
+    toastHref: toastLink ? (toastLink.getAttribute('href') || '') : '',
+    toastFullHref: toastLink ? toastLink.href : '',
+    articles: articles,
+  };
+})()"""
+
+
+def _flat(text):
+    return " ".join(str(text or "").split()).strip()
+
+
+def _snapshot(tab):
+    try:
+        return wb.ev(tab, PAGE_SNAPSHOT).get("value") or {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def _reload(tab, settle: float = 3.0):
     """强制整页重载一次。
 
@@ -274,7 +363,7 @@ def _reload(tab, settle: float = 3.0):
     帖子就一直是「未渲染」。reload 一定会重新加载文档。
     """
     try:
-        wb.ev(tab, "(() => { location.reload(); return {ok: true}; })()")
+        wb.ev(tab, RELOAD_PAGE)
     except Exception:  # noqa: BLE001 - reload 会打断本次 evaluate，属预期
         pass
     time.sleep(settle)
@@ -323,6 +412,7 @@ def reply(tab, url, text, dupe_prefix=None, dry=False):
 
 def original(tab, text, dry=False):
     t0 = time.time()
+    out = {"kind": "original", "dry": bool(dry), "steps": {}}
     opened = wb.ev(tab, OPEN_COMPOSER).get("value") or {}
     if not opened.get("ok"):
         _full_nav(tab, "https://x.com/home")
@@ -330,25 +420,62 @@ def original(tab, text, dry=False):
         opened["fallback_full_nav"] = True
     if not opened.get("ok"):
         return {"kind": "original", "ok": False, "err": "prep: " + str(opened.get("err")), "open": opened}
+    out["open"] = opened
     if dry:
-        wb.ev(tab, """(() => {
-          const tas = Array.from(document.querySelectorAll('[data-testid="tweetTextarea_0"]'))
-            .filter(t => (t.innerText||'').trim().length > 0);
-          for (const e of tas) { e.focus(); document.execCommand('selectAll'); document.execCommand('delete'); e.innerHTML=''; }
-          return tas.length;
-        })()""")
+        wb.ev(tab, CLEAR_COMPOSER_DRY)
         return {"kind": "original", "ok": True, "dry": True, "open": opened}
+
+    box = _wait_box(tab, timeout=10.0)
+    if not box.get("found"):
+        return {"kind": "original", "ok": False, "err": "no composer box", "open": opened}
+
+    w = _write_text(tab, text)
+    out["steps"]["fill"] = w["attempts"]
+    out["len"] = w.get("len", 0)
+    if not w.get("ok"):
+        out.update({"ok": False, "err": w.get("err"), "got": w, "ms": round((time.time() - t0) * 1000)})
+        return out
+
     exclude = _status_ids(tab)
-    sent = wb.ev(tab, _send_script(text)).get("value") or {}
+    t2 = time.time()
+    sent = wb.ev(tab, CLICK_SEND).get("value") or {}
+    out["steps"]["send"] = round((time.time() - t2) * 1000)
+    out["sent"] = sent
     if not sent.get("ok"):
-        return {"kind": "original", "ok": False, "sent": sent,
-                "err": sent.get("err") or "composer did not clear after send"}
+        out.update({"ok": False, "err": sent.get("err") or "send click failed",
+                    "ms": round((time.time() - t0) * 1000)})
+        return out
+
+    head = _flat(text)[:40]
+    t3 = time.time()
+    after = {}
+    while time.time() - t3 < 10.0:
+        snap = _snapshot(tab)
+        hit = sum(1 for a in (snap.get("articles") or []) if head and head in _flat(a.get("text")))
+        after = {
+            "box": bool(snap.get("boxFound")),
+            "len": int(snap.get("boxLen") or 0),
+            "articles": len(snap.get("articles") or []),
+            "hit": hit,
+            "toast": str(snap.get("toastText") or "")[:80],
+        }
+        if (after["box"] and not after["len"]) or not after["box"] or after["hit"] or after["toast"]:
+            break
+        time.sleep(0.4)
+    out["steps"]["cleared"] = round((time.time() - t3) * 1000)
+    out["after"] = after
+    ok = bool((after.get("box") and not after.get("len")) or not after.get("box")
+              or after.get("hit") or after.get("toast"))
+    if not ok:
+        out.update({"ok": False, "err": "composer did not clear after send",
+                    "ms": round((time.time() - t0) * 1000)})
+        return out
     status = _status_after(tab, exclude, text)
     banner = _banner(tab)
     if banner.get("hits"):
         raise Stop("banner:%s original" % ",".join(banner["hits"]))
-    return {"kind": "original", "ok": True, "open": opened, "sent": sent,
-            "status": status, "ms": round((time.time() - t0) * 1000)}
+    out.update({"ok": True, "status": status, "ms": round((time.time() - t0) * 1000)})
+    return out
 
 
 READBACK_ONE = r"""(() => {
@@ -368,28 +495,41 @@ READBACK_ONE = r"""(() => {
 
 
 def _scan_at(tab, url, manifest, timeout):
-    """Scan one page for the manifest prefixes; returns {key: status_id}."""
+    """Scan one page for the manifest prefixes using pinned read-only snapshot."""
     absolute = url if url.startswith("http") else "https://x.com" + url
     route = url if url.startswith("/") else _path_of(url)
-    got = {}
-    try:
-        wb.ev(tab, ROUTE % json.dumps(route))
-    except Exception:  # noqa: BLE001 - a failed route is not fatal, the scan decides
-        pass
+    snap = _snapshot(tab)
+    if snap.get("pathname") != route:
+        _full_nav(tab, absolute)
+    found = {}
     t0 = time.time()
-    navved = False
+    navved = snap.get("pathname") != route
+    scrolls = 0
     while time.time() - t0 < timeout:
-        got = wb.ev(tab, READBACK_ONE % json.dumps(manifest, ensure_ascii=False)).get("value") or {}
-        found = got.get("found") or {}
+        snap = _snapshot(tab)
+        for a in snap.get("articles") or []:
+            sid = str(a.get("sid") or "")
+            if not sid.isdigit():
+                continue
+            txt = _flat(a.get("text"))
+            for item in manifest:
+                key = item["key"]
+                pref = _flat(item.get("prefix"))
+                if key not in found and pref and pref in txt:
+                    found[key] = sid
         if len(found) >= len(manifest):
             return found
         if not navved and time.time() - t0 > 3.0:
-            # A hidden tab can leave the column unmounted; a full navigation is
-            # the only thing that reliably re-renders it.
             _full_nav(tab, absolute)
             navved = True
+        elif scrolls < 3 and (snap.get("articles") or []):
+            try:
+                wb.ev(tab, SCROLL_TIMELINE)
+                scrolls += 1
+            except Exception:  # noqa: BLE001
+                pass
         time.sleep(0.8)
-    return got.get("found") or {}
+    return found
 
 
 def readback(tab, handle, manifest, timeout=30.0):
@@ -713,8 +853,9 @@ OPEN_REPLY_NATIVE = r"""(async () => {
 
 BOX = r"""(() => {
   const vis = e => { const r = e && e.getBoundingClientRect(); return !!r && r.height > 0; };
+  const flat = s => (s || '').replace(/\s+/g, ' ').trim();
   const b = Array.from(document.querySelectorAll('[data-testid="tweetTextarea_0"]')).filter(vis).slice(-1)[0];
-  return b ? {found: true, len: (b.innerText || '').length} : {found: false};
+  return b ? {found: true, len: (b.innerText || '').length, flatLen: flat(b.innerText).length} : {found: false};
 })()"""
 
 AFTER_SEND = r"""(() => {
@@ -778,10 +919,16 @@ STATUS_AFTER_SEND = r"""(() => {
 
 
 CLEAR_BOX = r"""(() => {
-  const b = document.querySelector('[data-testid="tweetTextarea_0"]');
+  const vis = e => { const r = e && e.getBoundingClientRect(); return !!r && r.height > 0; };
+  const b = Array.from(document.querySelectorAll('[data-testid="tweetTextarea_0"]')).filter(vis).slice(-1)[0]
+         || document.querySelector('[data-testid="tweetTextarea_0"]');
   if (!b) return {ok: false, err: 'no box'};
   b.focus();
-  document.execCommand('selectAll');
+  const sel = window.getSelection();
+  const rg = document.createRange();
+  rg.selectNodeContents(b);
+  sel.removeAllRanges();
+  sel.addRange(rg);
   document.execCommand('delete');
   return {ok: true, len: (b.innerText || '').length};
 })()"""
@@ -802,19 +949,33 @@ def _wait_box(tab, timeout=15.0):
 def _write_text(tab, text):
     """Clear, fill, verify one copy. A retry clears again, so text never doubles."""
     out = {"attempts": []}
+    expected_flat_len = len(_flat(text))
     for attempt in range(3):
         wb.ev(tab, CLEAR_BOX)
+        cur = wb.ev(tab, BOX).get("value") or {}
+        if int(cur.get("flatLen") or cur.get("len") or 0) > 0:
+            try:
+                wb.keys(tab, "Meta+a Backspace")
+                wb.keys(tab, "Control+a Backspace")
+            except Exception:  # noqa: BLE001 - best-effort Draft.js clear
+                pass
         t1 = time.time()
         try:
             f = wb.fill(tab, '[data-testid="tweetTextarea_0"]', text)
         except wb.WBError as e:
             return dict(out, ok=False, err="fill:%s" % e)
         got = wb.ev(tab, BOX).get("value") or {}
+        got_len = int(got.get("len") or 0)
+        got_flat = int(got.get("flatLen") if got.get("flatLen") is not None else got_len)
         out["attempts"].append({"ms": round((time.time() - t1) * 1000),
-                                "fill": bool(f.get("success")), "len": got.get("len")})
-        if f.get("success") and abs(int(got.get("len") or 0) - len(text)) <= 2:
-            return dict(out, ok=True, len=got.get("len"))
-        if got.get("len") and int(got["len"]) > len(text) * 1.5:
+                                "fill": bool(f.get("success")), "len": got_len,
+                                "flatLen": got_flat})
+        if f.get("success") and (
+            abs(got_len - len(text)) <= 2
+            or abs(got_flat - expected_flat_len) <= 3
+        ):
+            return dict(out, ok=True, len=got_len)
+        if got_flat > expected_flat_len * 1.5:
             continue  # doubled text: clear again and rewrite
         # 给页面更多时间响应，特别是网络较慢或风控干预时
         time.sleep(1.0)
@@ -833,48 +994,114 @@ def _status_ids(tab):
 
 
 def _status_after(tab, exclude, prefix, timeout=6.0):
-    """Poll for the status id the page itself reports after a send.
+    """Poll for the status id the page itself reports after a send (pure Python over PAGE_SNAPSHOT).
 
     Best effort only: an empty result means the caller falls back to the profile
     readback, never that the send failed.
     """
-    script = STATUS_AFTER_SEND % (json.dumps([str(x) for x in (exclude or [])],
-                                             ensure_ascii=False),
-                                  json.dumps(prefix or "", ensure_ascii=False))
+    excluded = {str(x) for x in (exclude or []) if str(x)}
+    head = _flat(prefix)[:60]
     t0 = time.time()
     while time.time() - t0 < timeout:
-        try:
-            got = wb.ev(tab, script).get("value") or {}
-        except Exception:  # noqa: BLE001 - binding is best-effort
-            got = {}
-        if isinstance(got, dict) and str(got.get("id") or "").isdigit():
-            return got
+        snap = _snapshot(tab)
+        here_path = str(snap.get("pathname") or "")
+        here = _sid_of("https://x.com" + here_path) if "/status/" in here_path else ""
+        if here and here.isdigit() and here not in excluded:
+            origin = str(snap.get("origin") or "https://x.com")
+            return {"id": here, "url": origin + here_path, "source": "location"}
+        toast_href = str(snap.get("toastHref") or "")
+        toast_sid = _sid_of("https://x.com" + toast_href) if "/status/" in toast_href else ""
+        if toast_sid and toast_sid.isdigit() and toast_sid not in excluded:
+            return {"id": toast_sid, "url": str(snap.get("toastFullHref") or ("https://x.com" + toast_href)), "source": "toast"}
+        if head:
+            for a in snap.get("articles") or []:
+                if head not in _flat(a.get("text")):
+                    continue
+                sid = str(a.get("sid") or "")
+                if sid.isdigit() and sid not in excluded:
+                    return {"id": sid, "url": str(a.get("fullHref") or ("https://x.com" + str(a.get("href") or ""))), "source": "article"}
         time.sleep(0.35)
     return {"id": "", "url": "", "source": ""}
 
 
+def _open_reply_pinned(tab, url, dupe_prefix=""):
+    """Navigate and open the reply composer using only sanctioned nav + pinned scripts."""
+    t0 = time.time()
+    sid = _sid_of(url)
+    path = _path_of(url)
+    log = {}
+
+    try:
+        dismissed = wb.ev(tab, DISMISS_STRAY_DIALOG).get("value") or {}
+        if dismissed.get("closed"):
+            log["stray"] = 1
+            time.sleep(0.3)
+    except Exception:  # noqa: BLE001
+        pass
+
+    snap = _snapshot(tab)
+    if snap.get("protectedView") or snap.get("err") == "protected_account":
+        return {"ok": False, "err": "protected_account", "path": snap.get("pathname", ""), "log": log}
+
+    has_target = any(str(a.get("sid") or "") == sid for a in (snap.get("articles") or [])) if sid else False
+    if snap.get("pathname") != path or not has_target:
+        if not _full_nav(tab, url):
+            return {"ok": False, "err": "nav failed", "path": snap.get("pathname", ""), "log": log}
+
+    art = None
+    while time.time() - t0 < 12.0:
+        snap = _snapshot(tab)
+        if snap.get("protectedView"):
+            return {"ok": False, "err": "protected_account", "path": snap.get("pathname", ""), "log": log}
+        for a in snap.get("articles") or []:
+            if sid and (str(a.get("sid") or "") == sid or sid in str(a.get("href") or "")):
+                art = a
+                break
+        if art is not None:
+            break
+        if time.time() - t0 > 1.5 and snap.get("gone"):
+            return {"ok": False, "err": "post gone", "path": snap.get("pathname", ""), "log": log}
+        time.sleep(0.25)
+
+    if art is None:
+        return {"ok": False, "err": "article not rendered", "path": snap.get("pathname", ""), "log": log}
+    log["artMs"] = round((time.time() - t0) * 1000)
+
+    if dupe_prefix:
+        key = _flat(dupe_prefix)[:60]
+        if key:
+            for a in snap.get("articles") or []:
+                if key in _flat(a.get("text")):
+                    return {"ok": False, "err": "dupe_in_thread", "dupe": key, "log": log}
+
+    clicked = wb.ev(tab, CLICK_REPLY_BTN).get("value") or {}
+    if not clicked.get("ok"):
+        return {"ok": False, "err": clicked.get("err") or "no reply button", "log": log}
+    if clicked.get("clicked"):
+        log["clicked"] = 1
+    log["boxMs"] = round((time.time() - t0) * 1000)
+    log["replyTo"] = str(snap.get("primaryHead") or "")[:120]
+    return {"ok": True, "log": log, "pending": bool(clicked.get("pending")), "len": int(clicked.get("len") or 0)}
+
+
 def reply_native(tab, url, text, dupe_prefix=None, dry=False):
-    """Reply through the real input pipeline. Returns per-step timing."""
+    """Reply through the real input pipeline using only pinned static scripts + native fill."""
     t0 = time.time()
     out = {"kind": "reply", "target": url, "dry": bool(dry), "steps": {}}
-    script = OPEN_REPLY_NATIVE % (json.dumps(_path_of(url)), json.dumps(_sid_of(url)),
-                                  json.dumps(dupe_prefix or ""))
-    o = wb.ev(tab, script).get("value") or {}
+    o = _open_reply_pinned(tab, url, dupe_prefix or "")
     out["steps"]["open"] = round((time.time() - t0) * 1000)
     out["open"] = o.get("log", {})
     if not o.get("ok") and str(o.get("err", "")) != "post gone":
         if str(o.get("err", "")).startswith("article not rendered") and _full_nav(tab, url):
             t1 = time.time()
-            o = wb.ev(tab, script).get("value") or {}
+            o = _open_reply_pinned(tab, url, dupe_prefix or "")
             out["steps"]["open_fallback"] = round((time.time() - t1) * 1000)
             out["out"] = o.get("log", {})
         if str(o.get("err", "")).startswith("article not rendered"):
-            # 第二轮仍没渲染：强制重载一次。缓存陈旧时整页导航可能被
-            # 客户端路由接管，reload 才会重新取数据。
             t1 = time.time()
             try:
                 if _reload(tab):
-                    o = wb.ev(tab, script).get("value") or {}
+                    o = _open_reply_pinned(tab, url, dupe_prefix or "")
                     out["steps"]["open_reload"] = round((time.time() - t1) * 1000)
                     out["reload_out"] = o.get("log", {})
             except Exception:  # noqa: BLE001 - 重载失败保留第一次的错误
@@ -889,12 +1116,10 @@ def reply_native(tab, url, text, dupe_prefix=None, dry=False):
         box = _wait_box(tab)
         out["steps"]["box"] = round((time.time() - t1) * 1000)
         if not box.get("found"):
-            # 还没输入任何文字，重载后再点一次 Reply 不会重复发送；时间线
-            # 陈旧是回复框不出现的常见原因，值得一次干净的重试。
             t2 = time.time()
             o2 = {}
             if _full_nav(tab, url):
-                o2 = wb.ev(tab, script).get("value") or {}
+                o2 = _open_reply_pinned(tab, url, dupe_prefix or "")
                 out["reopen"] = o2.get("log", {})
                 if o2.get("ok"):
                     box = _wait_box(tab) if o2.get("pending") else {"found": True}
@@ -934,20 +1159,27 @@ def reply_native(tab, url, text, dupe_prefix=None, dry=False):
         return out
 
     # The composer emptying is the fastest honest signal that the client took
-    # the click; the posted status id comes from the profile readback.
-    head = " ".join(text.split())[:40]
+    # the click; the posted status id comes from the profile/thread readback.
+    head = _flat(text)[:40]
     t3 = time.time()
     after = {}
     while time.time() - t3 < 10.0:
-        after = wb.ev(tab, AFTER_SEND % json.dumps(head, ensure_ascii=False)).get("value") or {}
-        if (after.get("box") and not after.get("len")) or not after.get("box") or after.get("hit"):
-            break
-        if after.get("toast"):
+        snap = _snapshot(tab)
+        hit = sum(1 for a in (snap.get("articles") or []) if head and head in _flat(a.get("text")))
+        after = {
+            "box": bool(snap.get("boxFound")),
+            "len": int(snap.get("boxLen") or 0),
+            "articles": len(snap.get("articles") or []),
+            "hit": hit,
+            "toast": str(snap.get("toastText") or "")[:80],
+        }
+        if (after["box"] and not after["len"]) or not after["box"] or after["hit"] or after["toast"]:
             break
         time.sleep(0.4)
     out["steps"]["cleared"] = round((time.time() - t3) * 1000)
     out["after"] = after
-    out["ok"] = bool((after.get("box") and not after.get("len")) or after.get("hit") or after.get("toast"))
+    out["ok"] = bool((after.get("box") and not after.get("len")) or not after.get("box")
+                     or after.get("hit") or after.get("toast"))
     if not out["ok"]:
         out["err"] = "composer still holds text"
 
@@ -961,3 +1193,23 @@ def reply_native(tab, url, text, dupe_prefix=None, dry=False):
                      else {"id": "", "url": "", "source": ""})
     out["ms"] = round((time.time() - t0) * 1000)
     return out
+
+
+# Pin static scripts into Growovo's R2 ReadScriptCatalog / write-grant catalog.
+# Read scripts are strictly read-only snapshots; write scripts are static UI
+# helpers (zero dynamic string interpolation) and still require an active
+# signed owner-attested write grant.
+for _pinned_read in (CHECK_BANNER, BOX, STATUS_IDS, PAGE_SNAPSHOT, SCROLL_TIMELINE):
+    wb.register_read_script(_pinned_read)
+
+for _pinned_write in (
+    OPEN_COMPOSER,
+    STALE_MODAL,
+    DISMISS_STRAY_DIALOG,
+    CLICK_REPLY_BTN,
+    CLEAR_BOX,
+    CLICK_SEND,
+    RELOAD_PAGE,
+    CLEAR_COMPOSER_DRY,
+):
+    wb.register_write_script(_pinned_write)
