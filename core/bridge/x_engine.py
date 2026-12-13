@@ -280,6 +280,8 @@ SCROLL_TIMELINE = "(() => { window.scrollBy(0, 1400); return {ok: true}; })()"
 
 DISMISS_STRAY_DIALOG = r"""(() => {
   const vis = e => { const r = e && e.getBoundingClientRect(); return !!r && r.height > 0; };
+  const confirm = document.querySelector('[data-testid="confirmationSheetConfirm"]');
+  if (confirm && vis(confirm)) { confirm.click(); return {closed: 1, discarded: 1}; }
   const dlg = Array.from(document.querySelectorAll('[role="dialog"]')).filter(vis);
   if (!dlg.length) return {closed: 0};
   const x = Array.from(document.querySelectorAll('[data-testid="app-bar-close"],[aria-label="Close"],[aria-label="\u5173\u95ed"]')).filter(vis)[0];
@@ -855,7 +857,7 @@ BOX = r"""(() => {
   const vis = e => { const r = e && e.getBoundingClientRect(); return !!r && r.height > 0; };
   const flat = s => (s || '').replace(/\s+/g, ' ').trim();
   const b = Array.from(document.querySelectorAll('[data-testid="tweetTextarea_0"]')).filter(vis).slice(-1)[0];
-  return b ? {found: true, len: (b.innerText || '').length, flatLen: flat(b.innerText).length} : {found: false};
+  return b ? {found: true, inDialog: !!b.closest('[role="dialog"]'), len: (b.innerText || '').length, flatLen: flat(b.innerText).length} : {found: false};
 })()"""
 
 AFTER_SEND = r"""(() => {
@@ -960,8 +962,13 @@ def _write_text(tab, text):
             except Exception:  # noqa: BLE001 - best-effort Draft.js clear
                 pass
         t1 = time.time()
+        selector = (
+            '[role="dialog"] [data-testid="tweetTextarea_0"]'
+            if cur.get("inDialog")
+            else '[data-testid="tweetTextarea_0"]'
+        )
         try:
-            f = wb.fill(tab, '[data-testid="tweetTextarea_0"]', text)
+            f = wb.fill(tab, selector, text)
         except wb.WBError as e:
             return dict(out, ok=False, err="fill:%s" % e)
         got = wb.ev(tab, BOX).get("value") or {}
