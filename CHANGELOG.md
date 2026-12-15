@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.19.1 — 2026-12-15
+
+### Fixed
+
+- **FIX-08 Relationship Memory Transactions, Deduplication, and Scoped Question States** (`core/domains/growth/relationship_memory.py`): wrapped load-mutate-append-save in cross-process `fcntl.flock` + thread `RLock` transactions; enforced `interaction_id` / `event_id` deduplication before incrementing interaction counts; replaced blanket platform-wide question closure with explicit `reply_to_id` / `question_id` / `issue_id` / `conversation_id` / `external_ref` matching and distinct `message_sent` / `answered` / `resolved` states plus `resolve_question()`.
+
+### Verification
+
+- Full Growovo unit test suite passes including FIX-08 concurrency, deduplication, and scoped question state regressions.
+
 ## 1.19.0 — 2026-12-15
 
 ### Added

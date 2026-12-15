@@ -1,10 +1,22 @@
 """Persistent cross-store Relationship Memory for Growovo (GRW-01)."""
 from __future__ import annotations
 
-import copy, datetime as dt, hashlib, json, re
+import copy, datetime as dt, hashlib, json, os, re, threading
+from contextlib import contextmanager
 from email.utils import parseaddr
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows fallback
+    fcntl = None  # type: ignore
+
+_STORE_LOCKS_GUARD = threading.Lock()
+_STORE_LOCKS: Dict[str, threading.RLock] = {}
+
+QUESTION_STATES = ("open", "message_sent", "answered", "resolved")
+RESOLUTION_STATES = ("message_sent", "answered", "resolved")
 
 from core import conversion, followups, gates, growth_engagement, growth_lifecycle, growth_runtime
 from core.contacts import Contacts
@@ -153,14 +165,59 @@ class RelationshipMemoryStore:
         self.data_dir = Path(data_dir)
         self.memory_path = self.data_dir / "state" / "relationship-memory.json"
         self.events_path = self.data_dir / "state" / "relationship-events.jsonl"
+        self.lock_path = self.data_dir / "state" / "relationship-memory.lock"
         self.events_log = AppendOnlyJSONL(self.events_path)
+
+    @contextmanager
+    def _transaction(self):
+        """Serialize load -> mutate -> append -> save across threads and processes (FIX-08)."""
+        key = str(self.memory_path.resolve())
+        with _STORE_LOCKS_GUARD:
+            tlock = _STORE_LOCKS.setdefault(key, threading.RLock())
+        with tlock:
+            self.lock_path.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(str(self.lock_path), os.O_CREAT | os.O_RDWR, 0o644)
+            try:
+                if fcntl is not None:
+                    fcntl.flock(fd, fcntl.LOCK_EX)
+                yield
+            finally:
+                if fcntl is not None:
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+                os.close(fd)
+
+    def _seen_event_ids(self, state: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+        seen = state.setdefault("seen_event_ids", {})
+        if not isinstance(seen, dict):
+            seen = {}
+            state["seen_event_ids"] = seen
+        if not seen and self.events_path.is_file():
+            for line in self.events_path.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
+                try:
+                    ev = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                eid = str(ev.get("event_id") or "").strip()
+                if eid:
+                    seen[eid] = ev
+        return seen
 
     def load(self) -> Dict[str, Any]:
         if not self.memory_path.is_file():
-            return {"schema": SCHEMA, "updated_at": "", "last_sync_at": "", "synced_services": [], "entities": {}, "identity_index": {}}
+            return {
+                "schema": SCHEMA, "updated_at": "", "last_sync_at": "",
+                "synced_services": [], "entities": {}, "identity_index": {},
+                "seen_event_ids": {},
+            }
         payload = json.loads(self.memory_path.read_text(encoding="utf-8"))
         if payload.get("schema") != SCHEMA:
             raise ValueError(f"Relationship Memory schema 不匹配: {payload.get('schema')}")
+        payload.setdefault("seen_event_ids", {})
         return payload
 
     def _save(self, state: Dict[str, Any]) -> None:
@@ -234,6 +291,10 @@ class RelationshipMemoryStore:
             entity["relationship_stage"] = candidate
 
     def sync_from_stores(self, service_id: Optional[str] = None, *, now: Optional[str] = None) -> Dict[str, Any]:
+        with self._transaction():
+            return self._sync_from_stores_locked(service_id=service_id, now=now)
+
+    def _sync_from_stores_locked(self, service_id: Optional[str] = None, *, now: Optional[str] = None) -> Dict[str, Any]:
         now_iso, state = _iso(_now(now)), self.load()
         sup_tokens = _suppression_tokens(gates.load_suppressions(self.data_dir))
         services = self._discover_services(service_id)
@@ -343,70 +404,235 @@ class RelationshipMemoryStore:
                 "entities_added": stats["added"], "entities_updated": stats["updated"], "merged_identities": stats["merged"],
                 "suppressed_entities": suppressed_count, "sources_scanned": scanned}
 
+    @staticmethod
+    def _question_matches_outbound(
+        question: Dict[str, Any],
+        *,
+        reply_to_id: str,
+        question_id: str,
+        issue_id: str,
+        conversation_id: str,
+        external_ref: str,
+    ) -> bool:
+        """Match an outbound reply to a specific open question (never blanket-close by platform)."""
+        qid = str(question.get("id") or "").strip()
+        q_int = str(question.get("interaction_id") or "").strip()
+        q_bare = qid[4:] if qid.startswith("evt:") else qid
+        if reply_to_id and reply_to_id in {qid, q_int, q_bare}:
+            return True
+        if question_id and question_id in {qid, q_bare}:
+            return True
+        if issue_id and str(question.get("issue_id") or "").strip() == issue_id:
+            return True
+        if conversation_id and str(question.get("conversation_id") or "").strip() == conversation_id:
+            return True
+        if external_ref and str(question.get("external_ref") or "").strip() == external_ref:
+            return True
+        return False
+
     def record_interaction(
         self, entity_id: str, *, platform: str, direction: str, summary: str, sentiment: str = "neutral",
         feedback_tags: Optional[Iterable[str]] = None, external_ref: Optional[str] = None,
         occurred_at: Optional[str] = None, service_id: Optional[str] = None,
+        interaction_id: Optional[str] = None, conversation_id: Optional[str] = None,
+        reply_to_id: Optional[str] = None, issue_id: Optional[str] = None,
+        question_id: Optional[str] = None, resolution_state: Optional[str] = None,
     ) -> Dict[str, Any]:
         raw_id, norm_plat, clean = str(entity_id or "").strip(), _norm_platform(platform), str(summary or "").strip()
         if not raw_id or norm_plat == "unknown" or not clean or direction not in DIRECTIONS or sentiment not in SENTIMENTS:
             raise ValueError("entity_id/platform/summary 必填且 direction/sentiment 必须合法")
+        res_state = str(resolution_state or ("answered" if direction == "outbound" else "")).strip().lower()
+        if res_state and res_state not in RESOLUTION_STATES:
+            raise ValueError(f"resolution_state 必须属于 {RESOLUTION_STATES}，收到 {resolution_state!r}")
         tags = sorted({str(t).strip().lower() for t in (feedback_tags or []) if str(t or "").strip()})
-        ts, now_iso, state = (_iso(_now(occurred_at)) if occurred_at else _iso()), _iso(), self.load()
-        entities, index = state["entities"], state["identity_index"]
-        resolved = raw_id if raw_id in entities else index.get(raw_id) or next(
-            (index[k] for k, _, _ in _identities_from_token(raw_id, norm_plat) if k in index and index[k] in entities), None)
-        if not resolved:
-            ids = _identities_from_token(raw_id, norm_plat)
-            ent = _new_entity(raw_id, _primary_identity(ids) if ids else f"{norm_plat}:{raw_id}", now_iso)
-            for key, plat, val in ids:
-                index[key] = raw_id
-                if plat != "contact_id":
-                    ent["platforms"].setdefault(plat, val)
-            ent["aliases"] = _merge_unique(ent["aliases"], [k for k, _, _ in ids])
-            entities[raw_id], resolved = ent, raw_id
-        else:
-            ent = entities[resolved]
-        if service_id:
-            ent["service_ids"] = _merge_unique(ent["service_ids"], [service_id])
-        ent["sources"] = _merge_unique(ent["sources"], ["interaction"])
-        ent["interaction_count"] = int(ent.get("interaction_count") or 0) + 1
-        ent["last_touch"] = {"at": ts, "platform": norm_plat, "direction": direction,
-                             "summary": clean, "sentiment": sentiment, "external_ref": str(external_ref or "")}
-        digest = hashlib.sha256(f"{resolved}\0{ts}\0{norm_plat}\0{clean}".encode("utf-8")).hexdigest()[:16]
-        event = {"schema": EVENT_SCHEMA, "event_id": f"rel-evt-{digest}", "entity_id": resolved, "platform": norm_plat,
-                 "direction": direction, "summary": clean, "sentiment": sentiment, "feedback_tags": tags,
-                 "external_ref": str(external_ref or ""), "occurred_at": ts, "recorded_at": now_iso}
-        self.events_log.append(event)
+        ext_ref = str(external_ref or "").strip()
+        conv_id = str(conversation_id or "").strip()
+        rep_to = str(reply_to_id or "").strip()
+        iss_id = str(issue_id or "").strip()
+        q_target = str(question_id or "").strip()
+        ts, now_iso = (_iso(_now(occurred_at)) if occurred_at else _iso()), _iso()
 
-        if set(tags) & set(OPT_OUT_TAGS):
-            ent["suppressed"], ent["relationship_stage"] = True, "do_not_contact"
-            ent["suppression_reasons"] = _merge_unique(ent["suppression_reasons"], ["opt_out"])
-        elif direction == "inbound" and _is_question_text(clean, tags):
-            ent["open_questions"].append({"id": f"evt:{event['event_id']}", "platform": norm_plat, "summary": clean,
-                                          "opened_at": ts, "external_ref": str(external_ref or ""), "status": "open"})
-        elif direction == "outbound":
-            for q in ent["open_questions"]:
-                if q.get("status") == "open" and (q.get("platform") == norm_plat or (external_ref and q.get("external_ref") == external_ref)):
-                    q["status"], q["answered_at"] = "answered", ts
-        if tags or sentiment != "neutral":
-            for tag in (tags or (["praise"] if sentiment == "positive" else ["pain"])):
-                ent["feedback_signals"].append({"id": f"sig-{digest}-{tag}", "tag": tag, "sentiment": sentiment, "summary": clean,
-                                                "platform": norm_plat, "occurred_at": ts, "external_ref": str(external_ref or "")})
-        if not ent.get("suppressed"):
-            if set(tags) & set(ACTIVATION_TAGS):
-                ent["lifecycle_stage"] = "activation"
-                self._update_stage(ent, "active")
-            elif "churn_risk" in tags or "churned" in tags:
-                ent["lifecycle_health"] = st = "churned" if "churned" in tags else "churn_risk"
-                self._update_stage(ent, st)
-            elif "paid" in tags or "customer" in tags:
-                self._update_stage(ent, "customer")
-            elif direction in ("inbound", "outbound"):
-                self._update_stage(ent, "engaged" if direction == "inbound" else "contacted")
-        ent["updated_at"] = state["updated_at"] = now_iso
-        self._save(state)
-        return {"schema": SCHEMA, "entity": copy.deepcopy(ent), "event": event}
+        with self._transaction():
+            state = self.load()
+            entities, index = state["entities"], state["identity_index"]
+            seen_events = self._seen_event_ids(state)
+
+            resolved = raw_id if raw_id in entities else index.get(raw_id) or next(
+                (index[k] for k, _, _ in _identities_from_token(raw_id, norm_plat) if k in index and index[k] in entities), None)
+
+            # Compute canonical event_id BEFORE mutating counts/state (FIX-08 idempotency)
+            stable_entity = resolved or raw_id
+            explicit_iid = str(interaction_id or "").strip()
+            if explicit_iid:
+                event_id = explicit_iid if explicit_iid.startswith("rel-evt-") else f"rel-evt-{explicit_iid}"
+                digest = hashlib.sha256(event_id.encode("utf-8")).hexdigest()[:16]
+            else:
+                digest = hashlib.sha256(
+                    f"{stable_entity}\0{ts}\0{norm_plat}\0{direction}\0{clean}\0{ext_ref}\0{conv_id}\0{iss_id}\0{rep_to}".encode("utf-8")
+                ).hexdigest()[:16]
+                event_id = f"rel-evt-{digest}"
+
+            if event_id in seen_events:
+                existing_ev = copy.deepcopy(seen_events[event_id])
+                existing_ent = copy.deepcopy(entities.get(existing_ev.get("entity_id") or stable_entity) or {})
+                return {"schema": SCHEMA, "entity": existing_ent, "event": existing_ev, "duplicate": True}
+
+            if not resolved:
+                ids = _identities_from_token(raw_id, norm_plat)
+                ent = _new_entity(raw_id, _primary_identity(ids) if ids else f"{norm_plat}:{raw_id}", now_iso)
+                for key, plat, val in ids:
+                    index[key] = raw_id
+                    if plat != "contact_id":
+                        ent["platforms"].setdefault(plat, val)
+                ent["aliases"] = _merge_unique(ent["aliases"], [k for k, _, _ in ids])
+                entities[raw_id], resolved = ent, raw_id
+            else:
+                ent = entities[resolved]
+            if service_id:
+                ent["service_ids"] = _merge_unique(ent["service_ids"], [service_id])
+            if conv_id:
+                ent["conversation_ids"] = _merge_unique(ent.get("conversation_ids") or [], [conv_id])
+            ent["sources"] = _merge_unique(ent["sources"], ["interaction"])
+            ent["interaction_count"] = int(ent.get("interaction_count") or 0) + 1
+            ent["last_touch"] = {
+                "at": ts, "platform": norm_plat, "direction": direction,
+                "summary": clean, "sentiment": sentiment, "external_ref": ext_ref,
+                "conversation_id": conv_id, "issue_id": iss_id, "reply_to_id": rep_to,
+            }
+            event = {
+                "schema": EVENT_SCHEMA,
+                "event_id": event_id,
+                "interaction_id": explicit_iid or event_id,
+                "entity_id": resolved,
+                "platform": norm_plat,
+                "direction": direction,
+                "delivery_status": "message_sent" if direction == "outbound" else "received",
+                "summary": clean,
+                "sentiment": sentiment,
+                "feedback_tags": tags,
+                "external_ref": ext_ref,
+                "conversation_id": conv_id,
+                "reply_to_id": rep_to,
+                "issue_id": iss_id,
+                "occurred_at": ts,
+                "recorded_at": now_iso,
+            }
+            self.events_log.append(event)
+            seen_events[event_id] = event
+
+            if set(tags) & set(OPT_OUT_TAGS):
+                ent["suppressed"], ent["relationship_stage"] = True, "do_not_contact"
+                ent["suppression_reasons"] = _merge_unique(ent["suppression_reasons"], ["opt_out"])
+            elif direction == "inbound" and _is_question_text(clean, tags):
+                ent["open_questions"].append({
+                    "id": q_target or f"evt:{event_id}",
+                    "interaction_id": event_id,
+                    "platform": norm_plat,
+                    "summary": clean,
+                    "opened_at": ts,
+                    "external_ref": ext_ref,
+                    "conversation_id": conv_id,
+                    "issue_id": iss_id,
+                    "status": "open",
+                    "message_sent": False,
+                    "answered_at": "",
+                    "resolved_at": "",
+                })
+            elif direction == "outbound":
+                # FIX-08: Only update questions explicitly linked by reply_to_id / question_id / issue_id / conversation_id / external_ref.
+                has_explicit_link = bool(rep_to or q_target or iss_id or conv_id or ext_ref)
+                if has_explicit_link:
+                    for q in ent["open_questions"]:
+                        if q.get("status") not in ("open", "message_sent", "answered"):
+                            continue
+                        if not self._question_matches_outbound(
+                            q,
+                            reply_to_id=rep_to,
+                            question_id=q_target,
+                            issue_id=iss_id,
+                            conversation_id=conv_id,
+                            external_ref=ext_ref,
+                        ):
+                            continue
+                        q["message_sent"] = True
+                        q["last_outbound_event_id"] = event_id
+                        if res_state == "resolved":
+                            q["status"] = "resolved"
+                            q.setdefault("answered_at", ts)
+                            if not q.get("answered_at"):
+                                q["answered_at"] = ts
+                            q["resolved_at"] = ts
+                        elif res_state == "answered" and q.get("status") in ("open", "message_sent"):
+                            q["status"] = "answered"
+                            q["answered_at"] = ts
+                        elif res_state == "message_sent" and q.get("status") == "open":
+                            q["status"] = "message_sent"
+
+            if tags or sentiment != "neutral":
+                for tag in (tags or (["praise"] if sentiment == "positive" else ["pain"])):
+                    ent["feedback_signals"].append({
+                        "id": f"sig-{digest}-{tag}", "tag": tag, "sentiment": sentiment, "summary": clean,
+                        "platform": norm_plat, "occurred_at": ts, "external_ref": ext_ref,
+                        "issue_id": iss_id, "conversation_id": conv_id,
+                    })
+            if not ent.get("suppressed"):
+                if set(tags) & set(ACTIVATION_TAGS):
+                    ent["lifecycle_stage"] = "activation"
+                    self._update_stage(ent, "active")
+                elif "churn_risk" in tags or "churned" in tags:
+                    ent["lifecycle_health"] = st = "churned" if "churned" in tags else "churn_risk"
+                    self._update_stage(ent, st)
+                elif "paid" in tags or "customer" in tags:
+                    self._update_stage(ent, "customer")
+                elif direction in ("inbound", "outbound"):
+                    self._update_stage(ent, "engaged" if direction == "inbound" else "contacted")
+            ent["updated_at"] = state["updated_at"] = now_iso
+            self._save(state)
+            return {"schema": SCHEMA, "entity": copy.deepcopy(ent), "event": event, "duplicate": False}
+
+    def resolve_question(
+        self,
+        entity_id: str,
+        *,
+        question_id: Optional[str] = None,
+        issue_id: Optional[str] = None,
+        resolved_by: str = "",
+        note: str = "",
+        resolved_at: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Explicitly transition a specific open/answered question to ``resolved``."""
+        qid = str(question_id or "").strip()
+        iss = str(issue_id or "").strip()
+        if not qid and not iss:
+            raise ValueError("resolve_question requires question_id or issue_id")
+        ts, now_iso = (_iso(_now(resolved_at)) if resolved_at else _iso()), _iso()
+        with self._transaction():
+            state = self.load()
+            entities, index = state["entities"], state["identity_index"]
+            raw_id = str(entity_id or "").strip()
+            resolved = raw_id if raw_id in entities else index.get(raw_id)
+            if not resolved or resolved not in entities:
+                raise KeyError(f"entity not found: {entity_id!r}")
+            ent = entities[resolved]
+            matched = 0
+            for q in ent.get("open_questions") or []:
+                q_key = str(q.get("id") or "").strip()
+                q_bare = q_key[4:] if q_key.startswith("evt:") else q_key
+                if (qid and qid in {q_key, q_bare, str(q.get("interaction_id") or "").strip()}) or (
+                    iss and str(q.get("issue_id") or "").strip() == iss
+                ):
+                    q["status"] = "resolved"
+                    q["resolved_at"] = ts
+                    if resolved_by:
+                        q["resolved_by"] = str(resolved_by).strip()
+                    if note:
+                        q["resolution_note"] = str(note).strip()
+                    matched += 1
+            if matched == 0:
+                raise KeyError(f"no matching question found for question_id={qid!r} issue_id={iss!r}")
+            ent["updated_at"] = state["updated_at"] = now_iso
+            self._save(state)
+            return {"schema": SCHEMA, "entity": copy.deepcopy(ent), "resolved_count": matched}
 
     def _preferred_channel(self, entity: Dict[str, Any]) -> Tuple[str, str]:
         platforms = entity.get("platforms") or {}
