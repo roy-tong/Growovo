@@ -7,11 +7,11 @@
 
 <p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
 
-开源 AI 收入增长与销售开发服务。研究目标市场，执行一小批获客与跟进，交付合格商机或实际到会的会议。
+开源 AI 增长运营服务。基于同一套受控增长运行时（授权、配额、抑制、关系记忆与证据账本），面向六类增长服务场景承接日常研究、触达、社区跟进与结果核验。
 
-*边界：交付合格商机与真实到会，不以发送量、名单数量或内容数量作为成功标准。*
+*边界：按场景交付真实采用、问题解决、有效转化、留存或合格商机，不以发送量、名单数量或内容数量作为成功标准。*
 
-Growovo 是一项 AI 原生收入增长与销售开发服务，面向已有可销售产品、缺少完整销售开发团队的 B2B 软件与科技企业。给出产品事实、目标市场、渠道授权和预算，Growovo 研究合格机会、执行触达与跟进，并分别记录发送、回复、首用、合格商机和实际到会。
+Growovo 是面向软件产品、开源项目与科技团队的 AI 原生增长运营服务。给出产品事实、增长目标、渠道授权和预算，Growovo 在统一增长运行时上按需组合开发者增长、社区运营、内容增长、B2B 销售开发、生命周期增长与分发智能六类场景，把发送、回复、首用、问题解决、激活留存与合格商机分别记录在独立证据层上。
 
 [OVO Lab 统一官网](https://roy-tong.github.io/ovo/) · [受控执行示例](https://roy-tong.github.io/Growovo/examples/controlled-run.html) · [当前能力](docs/feature-status.md) · [English README](README.en.md)
 
@@ -19,7 +19,7 @@ Growovo 是一项 AI 原生收入增长与销售开发服务，面向已有可�
 
 ```bash
 # 稳定版（零网络、零账号，30 秒本地离线体验授权门禁、幂等拦截与结果卡）
-<!--OVO:growovo-stable-->pipx install growovo==1.18.2
+<!--OVO:growovo-stable-->pipx install growovo==1.19.0
 mkt demo<!--/OVO:growovo-stable-->
 # 写入 ./data/demo
 ```
@@ -45,15 +45,20 @@ AI 正在让生产和创造变得充裕，但需求、注意力和信任依然�
 - **承担运营执行。** 在授权范围内执行内容、社区、渠道和增长运营，而不只是给建议。
 - **从结果中学习。** 根据真实市场反馈持续优化策略和资源投入。
 
-### 三种增长服务
+### 六类增长服务场景
 
-| 服务 | 你要提供什么 | Growovo 负责什么 |
+Growovo 用同一套底层增长运行时（`growth_service`、`action_gateway`、跨渠道关系记忆与证据账本）支撑六类增长服务场景，每个场景都有独立的主结果指标、反指标与归因窗口（可通过 `python3 mkt.py growth scenario list` 查看）：
+
+| 场景 | 核心结果指标 | Growovo 负责什么 |
 | --- | --- | --- |
-| **Managed Growth** | 已有产品、运营目标和渠道授权 | 持续市场监听、合格机会、授权动作、回复跟进和运营复盘 |
-| **First Users** | 产品链接、目标人群和必要授权 | 寻找真实需求、推进首次使用、处理上手问题并记录激活证据 |
-| **Distribution Intelligence** | 网站、开源项目或 Agent 应用 | SEO/GEO 检查、Agent 发现与安装测试、首次成功和后续复测 |
+| **Developer Growth（开发者与开源增长）** | `first_success` / `real_adoption` / `repeat_usage` / `star_fork_pr` | 技术问题回应、快速上手引导、开源目录收录与开发者首用推进 |
+| **Community Operations（社区与用户运营）** | `issue_resolved` / `meaningful_reply` / `community_relationship_retained` | GitHub / Discord / X 入站答疑、工单跟进、反馈汇总与社区关系维护 |
+| **Content Growth（内容与信号增长）** | `qualified_reach` / `qualified_visit` / `target_user_conversion` | 证据支撑的技术内容发布、多渠道改写分发与目标用户转化追踪 |
+| **B2B Sales Development（B2B 销售开发）** | `qualified_lead` / `opportunity` / `attended_meeting` | 目标账号研究、授权多轮触达跟进、资格核验与到会会议交付 |
+| **Lifecycle Growth（生命周期增长）** | `activation` / `retention` / `reactivation` | 首用阻塞排查、流失风险介入、留存跟进与沉默用户召回 |
+| **Distribution Intelligence（分发智能）** | `channel_discovered` / `distribution_efficiency` / `install_to_first_success` | SEO/GEO 与 Agent 可发现性审计、安装到首用实测与渠道效率归因 |
 
-优先从 **Managed Growth** 开始：先证明它确实减少了你的重复劳动，再验证增长效果。First Users 是目标导向服务，不承诺固定用户数量。
+所有场景共享同一条底线：原始发送量、发帖数和无资格曝光只记作反指标，不构成增长成功。
 
 ## 第一次感受到：有人真的在替我处理业务
 

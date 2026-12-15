@@ -243,8 +243,16 @@ def dispatch_tool(srv, name, args):
         from core import growth_cli
         if args["action"] in {"capability-upsert", "github-webhook-serve", "operator-serve"}:
             return _err("该动作只能在具名操作者的本地 CLI 中执行；MCP 不得自行登记能力或启动长驻服务")
-        namespace = SimpleNamespace(**dict(args, growth_action=args["action"]))
-        if args["action"] == "report":
+        raw_action = str(args["action"] or "")
+        payload_args = dict(args)
+        if raw_action.startswith("memory-") and raw_action[7:] in {"sync", "record", "tasks", "summary", "export-feedback"}:
+            payload_args["memory_action"] = raw_action[7:]
+            raw_action = "memory"
+        elif raw_action.startswith("scenario-") and raw_action[9:] in {"list", "show", "recommend", "evaluate"}:
+            payload_args["scenario_action"] = raw_action[9:]
+            raw_action = "scenario"
+        namespace = SimpleNamespace(**dict(payload_args, growth_action=raw_action))
+        if raw_action == "report":
             namespace.format = "json"
         if args.get("action_id"):
             namespace.action = args["action_id"]

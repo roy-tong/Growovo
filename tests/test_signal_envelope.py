@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 #!/usr/bin/env python3
 """信号证据包与变更预演（G-NEXT-3 / GN3-01～14）验收。
 
@@ -380,7 +381,7 @@ class SignalEnvelopeTest(unittest.TestCase):
         add_args = argparse.Namespace(
             signal_action="add", source_family="reply",
             source_ref="https://x.example/1",
-            observed_at="2026-11-15T00:00:00Z", subject="a@b.com",
+            observed_at=(datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"), subject="a@b.com",
             identity_basis="verified_email", use=["personalization"],
             consent="c1", raw_file="", raw_text="hi", raw_hash="",
             claim=[], max_age_days=30, run="", by="", note="",
