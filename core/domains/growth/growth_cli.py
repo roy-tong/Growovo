@@ -338,6 +338,10 @@ def register(parser):
     a.add_argument("service_id")
     a.add_argument("--limit", type=int, default=50)
 
+    from core.domains.growth import relationship_memory, service_scenarios
+    relationship_memory.register_cli(sub)
+    service_scenarios.register_cli(sub)
+
 
 def _read(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
@@ -738,6 +742,13 @@ def handle(args, data_dir):
                            data_dir, args.service_id, limit=args.limit)})
             else:
                 raise ValueError("未知 cycle 动作")
+        elif args.growth_action == "memory":
+            from core.domains.growth import relationship_memory
+            out_path = args.out if getattr(args, "memory_action", "") == "export-feedback" else ""
+            _emit(relationship_memory.handle_cli(args, data_dir), out_path)
+        elif args.growth_action == "scenario":
+            from core.domains.growth import service_scenarios
+            _emit(service_scenarios.handle_cli(args, data_dir))
         else:
             raise ValueError(f"未知 growth 动作 {args.growth_action}")
         return 0

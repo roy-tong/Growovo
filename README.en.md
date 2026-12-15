@@ -7,11 +7,11 @@
 
 <p align="center"><a href="README.md">简体中文</a> · <strong>English</strong></p>
 
-Open-source AI revenue growth and B2B sales development service. Research the target market, run a small acquisition and follow-up batch, and deliver qualified opportunities or attended meetings.
+Open-source AI growth operations service. Built on one shared, controlled growth runtime (authorization, quotas, suppression, relationship memory, and evidence ledgers), serving six distinct growth service scenarios from developer adoption and community operations to B2B sales development.
 
-*Scope: qualified opportunities and attended meetings, not send volume or list size.*
+*Scope: verified adoption, resolved user issues, qualified conversions, retention, or qualified opportunities — never raw send volume, list size, or post count.*
 
-Growovo is an AI-native revenue growth and B2B sales development service for software and technology teams that have a sellable product but no full sales-development function. Provide product facts, a target market, authorized channels and a budget. Growovo researches qualified opportunities, runs outreach and follow-up, and keeps sends, replies, first use, qualified opportunities and attended meetings on separate evidence layers.
+Growovo is an AI-native growth operations service for software products, open-source projects, and technology teams. Provide product facts, growth objectives, authorized channels, and a budget. On top of one shared growth runtime, Growovo runs Developer Growth, Community Operations, Content Growth, B2B Sales Development, Lifecycle Growth, and Distribution Intelligence — keeping sends, replies, first success, resolved issues, retention, and qualified opportunities on separate evidence layers.
 
 [OVO Lab unified website](https://roy-tong.github.io/ovo/en.html) · [Controlled-run example](https://roy-tong.github.io/Growovo/examples/controlled-run.en.html) · [Current capabilities](docs/feature-status.md) · [中文 README](README.md)
 
@@ -45,15 +45,20 @@ A successfully executed marketing action is not a marketing result. Growovo is n
 - **Operate the Growth.** Execute authorized content, community, channel and growth operations — not just advise.
 - **Learn from the Results.** Keep optimizing strategy and resource allocation from real market feedback.
 
-### Three growth services
+### Six growth service scenarios
 
-| Service | You provide | Growovo works toward |
+Growovo runs six first-class growth service scenarios on top of its shared growth runtime (`growth_service`, `action_gateway`, cross-channel relationship memory, and evidence ledgers). Each scenario defines primary outcomes, anti-metrics, risk tiers, and attribution windows (`python3 mkt.py growth scenario list`):
+
+| Scenario | Primary outcomes | What Growovo handles |
 | --- | --- | --- |
-| **Managed Growth** | A live product, operating goals and channel authorization | Continuous market observation, qualified opportunities, authorized actions, follow-ups and operating reviews |
-| **First Users** | A product link, target users and necessary permissions | Real demand discovery, first-use progression, onboarding help and activation evidence |
-| **Distribution Intelligence** | A website, open-source project or agent application | SEO/GEO checks, agent discovery and installation tests, first value and repeat measurement |
+| **Developer Growth** | `first_success`, `real_adoption`, `repeat_usage`, `star_fork_pr` | Technical problem engagement, quickstart onboarding, open-source directory PRs, and repeat developer adoption |
+| **Community Operations** | `issue_resolved`, `meaningful_reply`, `community_relationship_retained` | Inbound GitHub / Discord / X triage, substantive maintainer replies, feedback synthesis, and contributor retention |
+| **Content Growth** | `qualified_reach`, `qualified_visit`, `target_user_conversion` | Evidence-backed technical publishing, channel-native repurposing, and qualified visitor-to-user conversion |
+| **B2B Sales Development** | `qualified_lead`, `opportunity`, `attended_meeting` | Account trigger research, authorized outreach cadence, qualification, and attended meeting verification |
+| **Lifecycle Growth** | `activation`, `retention`, `reactivation` | Onboarding blocker fixes, churn-risk interventions, cohort retention check-ins, and dormant user reactivation |
+| **Distribution Intelligence** | `channel_discovered`, `distribution_efficiency`, `install_to_first_success` | SEO/GEO and agent discoverability audits, install-to-first-success testing, and channel efficiency attribution |
 
-Start with **Managed Growth**: first prove that it removes repetitive work, then evaluate growth outcomes. First Users is a goal-oriented service, not a promise of a fixed number of users.
+Across all six scenarios, raw send count, raw post volume, and unqualified impressions remain explicit anti-metrics — never proof of growth.
 
 ## The first win: the business moves without your constant supervision
 
