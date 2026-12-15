@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.19.0 — 2026-12-15
+
+### Added
+
+- **GRW-01 Relationship Memory** (`core/domains/growth/relationship_memory.py`, `mkt growth memory`): unifies contacts, conversations, follow-ups, deals, and lifecycle health into cross-platform entity memory with event-driven next operational tasks (strict DNC/suppression enforcement) and Askovo feedback export.
+- **GRW-02 Six Growth Service Scenarios** (`core/domains/growth/service_scenarios.py`, `mkt growth scenario`): layers Developer Growth, Community Operations, Content Growth, B2B Sales Development, Lifecycle Growth, and Distribution Intelligence on top of the shared growth runtime with distinct outcome criteria and anti-metrics.
+
+### Verification
+
+- Growth, MCP profile (10 default tools), relationship memory, and service scenario regression suites pass.
+
 ## 1.18.2 — 2026-12-13
 
 ### Fixed
