@@ -8,6 +8,7 @@ Discord 用户面板、GitHub user-login 标记）。
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import datetime as _dt
 import time
 from typing import Any, Dict, List, Optional
@@ -26,10 +27,18 @@ SITES = {
 
 _JS_X_IDENTITY = r"""
 (() => {
-  const b = document.querySelector('[data-testid="SideNav_AccountSwitcher_Button"]');
+  const b = document.querySelector('[data-testid="SideNav_AccountSwitcher_Button"]')
+         || document.querySelector('button[aria-label="Account menu"]')
+         || document.querySelector('button[aria-label="账号菜单"]');
   const text = b ? (b.innerText || '') : '';
   const m = text.match(/@([A-Za-z0-9_]{1,15})/);
   if (m) return {ok: true, screen_name: m[1], logged_out: false, why: 'menu'};
+  const p = document.querySelector('[data-testid="AppTabBar_Profile_Link"]')
+         || document.querySelector('a[aria-label="Profile"][href^="/"]')
+         || document.querySelector('a[aria-label="个人资料"][href^="/"]');
+  const href = p ? (p.getAttribute('href') || '') : '';
+  const pm = href.match(/^\/([A-Za-z0-9_]{1,15})$/);
+  if (pm) return {ok: true, screen_name: pm[1], logged_out: false, why: 'profile_link'};
   // 未登录的显式证据：登录按钮 / 登录入口。没有这些标记时只是菜单还没挂载，
   // 两种情况的处置不同（见 observe_identity）。
   const out = document.querySelector('[data-testid="loginButton"]')
@@ -195,7 +204,7 @@ class BrowserAttach:
         return int(tab["tabId"])
 
     def _site_tabs(self, site: str) -> List[Dict[str, Any]]:
-        """该站点的所有标签页，按站点前缀优先级排序（x.com 先于 twitter.com）。"""
+        """该站点的所有标签页，优先选非前台、非借用的受管后台标签页。"""
         prefixes = SITES.get(site, ())
 
         def rank(row):
@@ -206,7 +215,10 @@ class BrowserAttach:
             return len(prefixes)
 
         rows = [row for row in self.list_tabs() if rank(row) < len(prefixes)]
-        return sorted(rows, key=rank)
+        return sorted(
+            rows,
+            key=lambda row: (bool(row.get("active")), bool(row.get("borrowed")), rank(row)),
+        )
 
     def probe_visibility(self, tab: int) -> str:
         """读标签页 document.visibilityState；读不到返回空串（调用方按不可见处理）。"""
@@ -231,11 +243,37 @@ class BrowserAttach:
             return {"ok": True}
         return {"ok": False, "error": str(env.get("error") or "cdp refused")}
 
-    def _borrow_site_tab(self, site: str) -> Optional[int]:
+    @contextmanager
+    def background_focus(self, tab: int, *, require_visible: bool = False):
+        """在后台标签页临时开启 CDP 焦点模拟，不切前台、退出时自动关闭。"""
+        visibility = self.probe_visibility(tab)
+        state = {"used": False, "before": visibility, "after": visibility}
+        if visibility != "visible":
+            attempt = self.focus_emulation(tab, True)
+            recovered = self.probe_visibility(tab) if attempt.get("ok") else ""
+            state["after"] = recovered
+            if attempt.get("ok"):
+                state["used"] = True
+            if require_visible and not (attempt.get("ok") and recovered == "visible"):
+                if attempt.get("ok"):
+                    self.focus_emulation(tab, False)
+                    state["used"] = False
+                raise BridgeError(
+                    "tab_hidden",
+                    "标签页 visibilityState=%r（后台或屏幕锁定），焦点模拟不可用" % visibility,
+                )
+        try:
+            yield state
+        finally:
+            if state["used"]:
+                self.focus_emulation(tab, False)
+
+    def _borrow_site_tab(self, site: str, *, avoid_active: bool = False) -> Optional[int]:
         """会话里没有该站点时，借用用户已打开的同站标签页。
 
         浏览器重启或标签页被关掉后，会话的标签页列表会空，但用户浏览器里
         可能仍开着同站页面。attach_tab 只是把已有页借进会话，不新建、不切前台。
+        当 avoid_active=True 时，绝不借用用户当前正在看的前台活跃标签页。
         """
         prefixes = SITES.get(site, ())
         try:
@@ -246,6 +284,8 @@ class BrowserAttach:
             return None
         rows = [row for row in ((payload.get("data") or {}).get("tabs") or [])
                 if any(str(row.get("url") or "").startswith(p) for p in prefixes)]
+        if avoid_active:
+            rows = [row for row in rows if not bool(row.get("active"))]
         rows.sort(key=lambda row: bool(row.get("active")))
         for row in rows:
             tab_id = row.get("tabId")
@@ -275,19 +315,23 @@ class BrowserAttach:
         href = str(((env.get("data") or {}).get("value")) or "")
         return any(href.startswith(prefix) for prefix in SITES.get(site, ()))
 
-    def alive_site_tabs(self, site: str, prefer_visible: bool = False) -> List[int]:
-        """该站点所有存活标签页，按可见性优先排序。
+    def alive_site_tabs(self, site: str, prefer_visible: bool = False,
+                        *, avoid_active: bool = False) -> List[int]:
+        """该站点所有存活标签页；默认后台优先，不抢用户正在看的前台页。
 
         预检要逐个尝试登录态，而不是拿第一个页面就判定不可用；登录页和
         已登录页同时存在时，必须继续尝试后面的标签页。
         """
+        skip_active = bool(avoid_active and not prefer_visible)
         alive: List[int] = []
         for row in self._site_tabs(site):
+            if skip_active and bool(row.get("active")):
+                continue
             tab = int(row["tabId"])
             if self._tab_alive(tab, site):
                 alive.append(tab)
         if not alive:
-            borrowed = self._borrow_site_tab(site)
+            borrowed = self._borrow_site_tab(site, avoid_active=skip_active)
             return [borrowed] if borrowed is not None else []
         if prefer_visible:
             visible = [tab for tab in alive if self.probe_visibility(tab) == "visible"]
@@ -295,24 +339,26 @@ class BrowserAttach:
                 return visible
         return alive
 
-    def attach_site(self, site: str, prefer_visible: bool = False) -> int:
-        """接管该站点已有标签页；prefer_visible 时优先选前台可见标签页。
+    def attach_site(self, site: str, prefer_visible: bool = False,
+                    *, avoid_active: bool = False) -> int:
+        """接管该站点已有标签页；默认后台优先，不抢用户正在看的前台标签。
 
-        X 时间线和发帖框只在可见标签页渲染；后台或锁屏时 visibilityState 为
-        hidden，优先选可见页能把“有标签页但页面空”的情况区分开。
         只复用探活通过的标签；会话里没有存活页时先尝试借用用户已打开的同站
-        页，仍没有才报 tab_not_found。
+        页（avoid_active=True 时跳过前台活跃页），仍没有才报 tab_not_found。
         """
-        alive = self.alive_site_tabs(site, prefer_visible=prefer_visible)
+        alive = self.alive_site_tabs(
+            site, prefer_visible=prefer_visible, avoid_active=avoid_active)
         if alive:
             return alive[0]
         raise BridgeError("tab_not_found", "浏览器里没有可用的 %s 标签页" % site)
 
     def ensure_tab(self, site: str, url: str, group_title: Optional[str] = None,
-                   prefer_visible: bool = False, allow_new: bool = False) -> int:
+                   prefer_visible: bool = False, allow_new: bool = False,
+                   *, avoid_active: bool = False) -> int:
         """默认只复用同站标签页；找不到即拒绝，新开页必须由调用方显式允许。"""
         try:
-            return self.attach_site(site, prefer_visible=prefer_visible)
+            return self.attach_site(
+                site, prefer_visible=prefer_visible, avoid_active=avoid_active)
         except BridgeError as exc:
             if exc.code != "tab_not_found":
                 raise
@@ -320,7 +366,9 @@ class BrowserAttach:
             raise BridgeError(
                 "tab_not_found",
                 "浏览器里没有已打开的 %s 标签页；请先在当前浏览器打开该站点（默认不新开标签页）" % site)
-        wb.nav(None, url, new_tab=True, group_title=group_title)
+        nav_res = wb.nav(None, url, new_tab=True, group_title=group_title)
+        if isinstance(nav_res, dict) and str(nav_res.get("tabId") or "").isdigit():
+            return int(nav_res["tabId"])
         deadline = 8
         for _ in range(deadline * 4):
             tab = self.find_tab(SITES[site][0])
@@ -330,7 +378,8 @@ class BrowserAttach:
         raise BridgeError("tab_open_timeout", "新建 %s 标签页后 8 秒内未出现在标签列表" % site)
 
     def ensure_managed_tab(self, data_dir, site: str, url: str, group_title: str,
-                           prefer_visible: bool = False) -> int:
+                           prefer_visible: bool = False,
+                           *, avoid_active: bool = True) -> int:
         from core.managed_tabs import ManagedTabs
 
         tabs = ManagedTabs(data_dir)
@@ -340,14 +389,17 @@ class BrowserAttach:
             if self._tab_alive(tab_id, site):
                 return tab_id
             tabs.forget(self.session, site, tab_id)
+        skip_active = bool(avoid_active and not prefer_visible)
         try:
-            tab_id = self.attach_site(site, prefer_visible=prefer_visible)
+            tab_id = self.attach_site(
+                site, prefer_visible=prefer_visible, avoid_active=skip_active)
         except BridgeError as exc:
             if exc.code != "tab_not_found":
                 raise
             tab_id = self.ensure_tab(
                 site, url, group_title=group_title,
-                prefer_visible=prefer_visible, allow_new=True)
+                prefer_visible=prefer_visible, allow_new=True,
+                avoid_active=skip_active)
         tabs.remember(self.session, site, tab_id, group_title, url)
         return tab_id
 
@@ -411,3 +463,16 @@ class BrowserAttach:
             "browser_context": "webbridge-session:%s" % self.session,
             "observed_at": _now(),
         }
+
+
+@contextmanager
+def background_focus_ctx(attach: Any, tab: int, *, require_visible: bool = False):
+    """Safely enter ``attach.background_focus(tab)`` when supported; no-op for bare mocks."""
+    fn = getattr(attach, "background_focus", None)
+    if callable(fn):
+        ctx = fn(tab, require_visible=require_visible)
+        if hasattr(ctx, "__enter__") and hasattr(ctx, "__exit__"):
+            with ctx as state:
+                yield state
+            return
+    yield {"used": False, "before": "", "after": ""}

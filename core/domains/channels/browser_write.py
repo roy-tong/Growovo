@@ -25,122 +25,20 @@ from core.platform_compliance import (
 )
 from core.safety import is_paused
 
-STOP_WORDS = {
-    "x": ("captcha", "verification", "automation", "rate limit", "429", "suspended",
-          "verify your identity", "unusual activity"),
-    "github": ("403", "429", "abuse", "rate limit", "422"),
-    "discord": ("captcha", "rate limit", "429", "verification", "slowmode"),
-}
-
-# TARGET_BLOCKED（目标级永久失败）定义在 ledger：记进账本后由 ledger.no_retry
-# 与计划阶段统一拦截，避免同一目标反复重试。
-TARGET_FAIL_WORDS = {
-    "x": ("article not rendered", "not rendered", "post gone", "post unavailable",
-          "this post is unavailable", "tweet unavailable"),
-}
-# 渠道级退避条件：窗口内不同目标连续失败到该数量，才判定平台在拒绝整批写。
-# 平台级信号：一旦出现在页面信号字段里，说明平台在拒绝整个渠道（限流、封控），
-# 不需要别的目标佐证，立刻停渠道。其余风控词（verification、automation、
-# unusual activity、slowmode）可以是这一条目标自己的问题，要多个不同目标都
-# 命中才升级成渠道停止，见 execute() 的 stop-word 分支。
-PLATFORM_SIGNALS = {
-    "x": ("429", "rate limit", "captcha", "suspended", "verify your identity"),
-    # 403 在开放目标上出现过，就是账号层被拒（无权评论 / 被风控），不是目标问题；
-    # 锁定或关闭的目标已经在前面按目标级隔离，走不到这里。
-    "github": ("429", "rate limit", "abuse", "403"),
-    "discord": ("429", "rate limit", "captcha"),
-}
-
-CHANNEL_STOP_DISTINCT = 3
-FAIL_WINDOW_SEC = 900
-
-
-class ActionBlocked(RuntimeError):
-    """门禁拒绝：不是技术故障，重试也不会变。"""
-
-    def __init__(self, code: str, message: str):
-        super().__init__("%s: %s" % (code, message))
-        self.code = code
-
-
-class StopChannel(RuntimeError):
-    """平台风控信号：停该渠道，不重试、不绕行。
-
-    `reset_at` 是平台自己说的时间（"try again in 15 minutes"、"retry after 900"），
-    能读出来就带上：恢复该听平台的，而不是事后手改一个冷却常量。
-    """
-
-    def __init__(self, channel: str, reason: str, reset_at: str = ""):
-        super().__init__("%s 停手：%s" % (channel, reason))
-        self.channel = channel
-        self.reason = reason
-        self.reset_at = reset_at
-
-
-_RESET_PATTERNS = (
-    (re.compile(r"(?:try again|retry|please wait|wait)\D{0,20}?(\d+)\s*(?:seconds?|secs?|s)\b",
-                re.I), 1),
-    (re.compile(r"(?:try again|retry|please wait|wait)\D{0,20}?(\d+)\s*(?:minutes?|mins?|m)\b",
-                re.I), 60),
-    (re.compile(r"(?:try again|retry|please wait|wait)\D{0,20}?(\d+)\s*(?:hours?|hrs?|h)\b",
-                re.I), 3600),
-    (re.compile(r"retry[-_ ]after\W{0,4}(\d+)\b", re.I), 1),
+from .browser_write_signals import (
+    ActionBlocked,
+    CHANNEL_STOP_DISTINCT,
+    FAIL_WINDOW_SEC,
+    PLATFORM_SIGNALS,
+    PRE_DISPATCH_RETRYABLE_ERRORS,
+    STOP_WORDS,
+    StopChannel,
+    TARGET_FAIL_WORDS,
+    _hit_stop_word,
+    _now,
+    reset_hint,
+    write_session,
 )
-
-
-def reset_hint(text: str, *, now: Optional[_dt.datetime] = None) -> str:
-    """从页面/接口信号里读出平台给的恢复时间；读不出就返回空串。
-
-    只认「多久之后可以再来」这种明确表述。X 的日限额页只写"try again later"，
-    没有数字，那就返回空——猜一个时间等于把常量换个地方藏。
-    """
-    low = str(text or "")
-    for pattern, unit in _RESET_PATTERNS:
-        match = pattern.search(low)
-        if not match:
-            continue
-        try:
-            seconds = int(match.group(1)) * unit
-        except (TypeError, ValueError):
-            continue
-        if seconds <= 0 or seconds > 7 * 24 * 3600:
-            continue
-        moment = (now or _dt.datetime.now().astimezone()) + _dt.timedelta(seconds=seconds)
-        return moment.isoformat(timespec="seconds")
-    return ""
-
-
-def _now() -> str:
-    return _dt.datetime.now().astimezone().isoformat(timespec="seconds")
-
-
-def _hit_stop_word(channel: str, text: str) -> str:
-    low = str(text or "").lower()
-    for word in STOP_WORDS.get(channel, ()):
-        if word in low:
-            return word
-    try:
-        from core.bridge import wb as _wb
-        shared = _wb._runtime_browser()
-        if shared is not None:
-            marker = shared.detect_botwall(low)
-            if marker:
-                return str(marker)
-    except Exception:  # noqa: BLE001
-        pass
-    return ""
-
-
-def write_session(*, site: str, authorization_token: str, audit=None):
-    """Build a shared ``SCOPE_WRITE_AUTHORIZED`` WebBridge session for authorized writes."""
-    from core.bridge import wb as _wb
-
-    return _wb.session_for(
-        scope="write_authorized",
-        site=site,
-        authorization_token=authorization_token,
-        audit=audit,
-    )
 
 
 # 风控词只许在「页面信号」字段里找。引擎结果同时带回读到的正文（`content`、
@@ -294,7 +192,7 @@ def _send_attempted(channel: str, engine: Dict[str, Any]) -> bool:
 
 def execute(channel: str, action: str, data_dir, *, text: str, target: Optional[str] = None,
             go: bool = False, campaign: str = "", actor: str = "",
-            log=print) -> Dict[str, Any]:
+            media=None, title: str = "", log=print) -> Dict[str, Any]:
     """跑一条 browser-attach 写；返回含 ok / result / evidence 的结果字典。
 
     actor 是这条动作针对的外部对象（GitHub 作者、X handle、Discord 用户名），
@@ -303,14 +201,25 @@ def execute(channel: str, action: str, data_dir, *, text: str, target: Optional[
     channel = str(channel).lower()
     action = str(action).lower()
     text = str(text or "").strip()
+    title = str(title or "").strip()
+    media_list = ([str(media)] if isinstance(media, (str, Path))
+                  else [str(m) for m in (media or ()) if str(m).strip()])
     if (channel, action) not in {
-            ("x", "reply"), ("x", "publish"), ("github", "reply"),
+            ("x", "reply"), ("x", "publish"), ("x", "engage"), ("x", "quote"), ("x", "article"),
+            ("github", "reply"),
             ("discord", "publish"), ("discord", "reply")}:
         raise ActionBlocked("unsupported", "browser-attach 不支持 %s/%s" % (channel, action))
-    if not text:
+    if action != "engage" and not text:
         raise ActionBlocked("text_empty", "正文为空，拒绝发送")
-    if action == "reply" and not target:
-        raise ActionBlocked("target_required", "回复必须给出目标")
+    if action == "article" and not title:
+        raise ActionBlocked("title_required", "X Article 发布必须给出非空标题（title）")
+    if action in ("reply", "engage", "quote") and not target:
+        raise ActionBlocked("target_required", "回复、引用或互动必须给出目标")
+    if media_list and channel == "x":
+        try:
+            media_list = x_engine.validate_media_paths(media_list)
+        except ValueError as exc:
+            raise ActionBlocked("media_invalid", str(exc)) from exc
     if is_paused(data_dir):
         raise ActionBlocked("paused", "全局暂停中（mkt pause --off 恢复）——写操作拒跑")
     if target and _suppressed(data_dir, target):
@@ -319,22 +228,22 @@ def execute(channel: str, action: str, data_dir, *, text: str, target: Optional[
     ledger = _ledger(data_dir)
     ref = "ba:%s:%s:%s" % (channel, action, uuid.uuid4().hex[:10])
     done_states = ("committed",)
-    content_key = hashlib.sha1(text[:200].encode("utf-8")).hexdigest()[:12] \
-        if action == "publish" else ""
-    if action == "reply" and target and ledger.already(channel=channel, target=str(target),
+    content_key = hashlib.sha1((title + "\n" + text)[:200].encode("utf-8")).hexdigest()[:12] \
+        if action in ("publish", "article") else ""
+    if action in ("reply", "quote") and target and ledger.already(channel=channel, target=str(target),
                                                        ok=done_states):
         return {"ok": True, "skipped": True, "reason": "already_done", "target": target, "ref": ref}
-    if action == "reply" and target and ledger.already(
+    if action in ("reply", "quote") and target and ledger.already(
             channel=channel, target=str(target), ok=("unavailable_or_unrenderable",)):
         return {"ok": False, "skipped": True, "result": "target_rejected",
                 "target": target, "ref": ref, "reason": "target_isolated"}
-    if action == "reply" and target and ledger.already(channel=channel, target=str(target),
+    if action in ("reply", "quote") and target and ledger.already(channel=channel, target=str(target),
                                                        ok=TARGET_BLOCKED):
         # 目标级永久失败：换正文、换波次都不会成功，别再打同一个目标。
         return {"ok": True, "skipped": True, "reason": "target_isolated",
                 "target": target, "ref": ref, "result": "target_rejected",
                 "error": "不重试名单拦截（indeterminate/no-dm/bounced/suppressed）: " + str(target)}
-    if action == "publish":
+    if action in ("publish", "article"):
         for row in ledger.results(channel=channel, action=action):
             if row.get("result") not in done_states:
                 continue
@@ -342,11 +251,24 @@ def execute(channel: str, action: str, data_dir, *, text: str, target: Optional[
                 return {"ok": True, "skipped": True, "reason": "already_done_content",
                         "target": target, "content_key": content_key, "ref": ref}
     if not go:
+        preview_extra: Dict[str, Any] = {}
+        if channel == "x" and action == "article":
+            from core.domains.channels import x_article
+            lint = x_article.lint_article(
+                title, text,
+                cover_image=(media_list[0] if media_list else ""),
+                inline_images=media_list[1:],
+            )
+            preview_extra["lint"] = lint
+            if not lint["ok"]:
+                raise ActionBlocked("article_lint_failed",
+                                    "X Article 预检未通过：%s" % json.dumps(lint["errors"], ensure_ascii=False))
         ledger.append(channel=channel, transport="browser-attach", action=action,
                       campaign=campaign, target=target or "", result="dry-run", ref=ref,
                       detail="dry-run preview; no external write")
         return {"ok": True, "dry": True, "channel": channel, "action": action,
-                "target": target, "text_len": len(text), "ref": ref}
+                "target": target, "text_len": len(text), "media_count": len(media_list),
+                "ref": ref, **preview_extra}
 
     attach = BrowserAttach()
     tab = attach.ensure_managed_tab(
@@ -354,7 +276,7 @@ def execute(channel: str, action: str, data_dir, *, text: str, target: Optional[
         {"x": "https://x.com/home", "github": "https://github.com/notifications",
          "discord": "https://discord.com/channels/@me"}[channel],
         group_title="OVO engagement cycle",
-        prefer_visible=(channel == "x"))
+        prefer_visible=False)
     focus = {"used": False, "before": "", "after": ""}
     if channel == "x":
         visibility = attach.probe_visibility(tab)
@@ -420,12 +342,30 @@ def execute(channel: str, action: str, data_dir, *, text: str, target: Optional[
         "account": identity.get("handle") or "",
     }, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
     allowed_targets = (target,) if str(target).startswith(("http://", "https://")) else ()
+    needs_x_cdp = (channel == "x" and action in ("reply", "publish", "quote", "article"))
+    write_actions = (
+        _wb.WRITE_WINDOW_ACTIONS + ("cdp_call",)
+        if (channel == "discord" or needs_x_cdp)
+        else _wb.WRITE_WINDOW_ACTIONS
+    )
+    if channel == "discord":
+        write_cdp_methods = ("Input.insertText",)
+    elif needs_x_cdp:
+        write_cdp_methods = (
+            ("Input.insertText", "DOM.setFileInputFiles")
+            if media_list
+            else ("Input.insertText",)
+        )
+    else:
+        write_cdp_methods = ()
     _write_ctx = _wb.write_window_session(
         site=site_name,
         account_ref=identity.get("handle") or "",
         task_id=ref,
         plan_sha256=plan_sha256,
+        allowed_actions=write_actions,
         allowed_targets=allowed_targets,
+        allowed_cdp_methods=write_cdp_methods,
         data_dir=data_dir,
     )
     try:
@@ -439,7 +379,8 @@ def execute(channel: str, action: str, data_dir, *, text: str, target: Optional[
         result["grant_id"] = _session._grant_id()
     try:
         if channel == "x" and action == "reply":
-            out = x_engine.reply_native(tab, str(target), text)
+            out = (x_engine.reply_native(tab, str(target), text, media=media_list)
+                   if media_list else x_engine.reply_native(tab, str(target), text))
             result["engine"] = out
             if out.get("ok"):
                 status = out.get("status") or {}
@@ -467,7 +408,8 @@ def execute(channel: str, action: str, data_dir, *, text: str, target: Optional[
                     result["readback_ref"] = written
                     result["ok"] = bool(written)
         elif channel == "x" and action == "publish":
-            out = x_engine.original(tab, text)
+            out = (x_engine.original(tab, text, media=media_list)
+                   if media_list else x_engine.original(tab, text))
             result["engine"] = out
             if out.get("ok"):
                 status = out.get("status") or {}
@@ -485,6 +427,61 @@ def execute(channel: str, action: str, data_dir, *, text: str, target: Optional[
                     result["status_binding"] = "readback" if written else ""
                     result["readback_ref"] = written
                     result["ok"] = bool(written)
+        elif channel == "x" and action == "quote":
+            out = (x_engine.quote_native(tab, str(target), text, media=media_list)
+                   if media_list else x_engine.quote_native(tab, str(target), text))
+            result["engine"] = out
+            if out.get("ok"):
+                status = out.get("status") or {}
+                sid = str(status.get("id") or "")
+                if sid.isdigit():
+                    written = sid
+                    result["status_binding"] = str(status.get("source") or "")
+                    result["readback_ref"] = sid
+                    result["ok"] = True
+                else:
+                    key = "k%d" % (abs(hash(text[:40])) % 10 ** 8)
+                    got = x_engine.readback(tab, identity["handle"],
+                                            [{"key": key, "prefix": text[:40]}]) or {}
+                    written = str(got.get(key) or "")
+                    result["status_binding"] = "readback" if written else ""
+                    result["readback_ref"] = written
+                    result["ok"] = bool(written)
+        elif channel == "x" and action == "article":
+            from core.domains.channels import x_article
+            out = x_article.publish_article_native(
+                tab, title, text,
+                cover_image=(media_list[0] if media_list else ""),
+                inline_images=media_list[1:],
+            )
+            result["engine"] = out
+            if out.get("ok"):
+                status = out.get("status") or {}
+                sid = str(status.get("id") or "")
+                if sid.isdigit():
+                    written = sid
+                    result["status_binding"] = str(status.get("source") or "article_publish")
+                    result["readback_ref"] = sid
+                    result["ok"] = True
+        elif channel == "x" and action == "engage":
+            raw_target = str(target or "").strip()
+            if raw_target.startswith("follow:"):
+                out = x_engine.follow_native(tab, raw_target[len("follow:"):])
+            elif raw_target.startswith("like:"):
+                out = x_engine.like_native(tab, raw_target[len("like:"):])
+            elif raw_target.startswith("@"):
+                out = x_engine.follow_native(tab, raw_target)
+            elif raw_target.startswith(("https://x.com/", "https://twitter.com/")):
+                out = x_engine.like_native(tab, raw_target)
+            else:
+                raise ActionBlocked(
+                    "target_invalid",
+                    "X engage 目标需为 follow:@handle、like:<tweet_url>、@handle 或推文 URL：%r" % raw_target)
+            result["engine"] = out
+            result["ok"] = bool(out.get("ok"))
+            result["readback_ref"] = str(out.get("url") or out.get("target") or "")
+            if result["ok"]:
+                result["receipt"] = {"target": str(out.get("target") or raw_target), "kind": str(out.get("kind") or "engage")}
         elif channel == "github":
             repo, num = _parse_gh_target(str(target))
             body = _write_body(data_dir, "github", text)
@@ -684,8 +681,20 @@ def execute(channel: str, action: str, data_dir, *, text: str, target: Optional[
                   identity_handle=identity["handle"], actor=actor,
                   detail=str(detail)[:1200], content_key=content_key,
                   mode="owner_attested_session")
-    action_claims.finish(data_dir, key=claim_key, result=state)
+    claim_state = state
+    err_code = str(engine.get("err") or "").strip().lower()
+    if (
+        state == "failed"
+        and not result.get("dispatch_unknown")
+        and not written
+        and not _send_attempted(channel, engine)
+        and err_code in PRE_DISPATCH_RETRYABLE_ERRORS
+    ):
+        claim_state = "not_dispatched"
+        result["pre_dispatch_retryable"] = True
+    action_claims.finish(data_dir, key=claim_key, result=claim_state)
     result["claim_key"] = claim_key
+    result["claim_state"] = claim_state
     result["ledger_result"] = state
     result["result"] = "success" if state == "committed" else state
     log("[%s/%s] %s%s" % (channel, action, state,

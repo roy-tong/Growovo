@@ -5,6 +5,7 @@ import argparse
 import io
 import json
 import tempfile
+import threading
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -279,6 +280,108 @@ class RelationshipMemoryTest(unittest.TestCase):
         self.assertEqual(SCHEMA, summary_payload["schema"])
         self.assertEqual(ASKOVO_FEEDBACK_SCHEMA, export_payload["schema"])
         self.assertEqual(1, export_payload["summary"]["by_category"]["usability"])
+
+    def test_fix08_event_dedup_concurrent_writes_and_scoped_question_states(self):
+        # 1. Event deduplication: repeating the same interaction MUST NOT increment count or append duplicate event
+        first = self.store.record_interaction(
+            "dev-dan", platform="github", direction="inbound",
+            summary="Install failed on Python 3.9",
+            interaction_id="gh-comment-1001", issue_id="issue-101",
+            conversation_id="org/repo#101", occurred_at="2026-12-15T08:00:00Z",
+        )
+        self.assertFalse(first["duplicate"])
+        self.assertEqual(1, first["entity"]["interaction_count"])
+
+        dup = self.store.record_interaction(
+            "dev-dan", platform="github", direction="inbound",
+            summary="Install failed on Python 3.9",
+            interaction_id="gh-comment-1001", issue_id="issue-101",
+            conversation_id="org/repo#101", occurred_at="2026-12-15T08:00:00Z",
+        )
+        self.assertTrue(dup["duplicate"])
+        self.assertEqual(1, dup["entity"]["interaction_count"])
+
+        # 2. Scoped question closure + 3-state separation (message_sent vs answered vs resolved)
+        # Same user opens 2 more issues on the SAME platform (github)
+        q2 = self.store.record_interaction(
+            "dev-dan", platform="github", direction="inbound",
+            summary="CLI throws KeyError on empty config?",
+            interaction_id="gh-comment-1002", issue_id="issue-102",
+            conversation_id="org/repo#102", occurred_at="2026-12-15T08:05:00Z",
+        )
+        q3 = self.store.record_interaction(
+            "dev-dan", platform="github", direction="inbound",
+            summary="Can you add YAML export support?",
+            interaction_id="gh-comment-1003", issue_id="issue-103",
+            conversation_id="org/repo#103", occurred_at="2026-12-15T08:10:00Z",
+        )
+        self.assertEqual(3, len(q3["entity"]["open_questions"]))
+
+        # Unlinked generic outbound message on github MUST NOT close ANY of the 3 open questions
+        generic_out = self.store.record_interaction(
+            "dev-dan", platform="github", direction="outbound",
+            summary="Thanks for trying the release!",
+            interaction_id="gh-out-generic", occurred_at="2026-12-15T08:15:00Z",
+        )
+        self.assertEqual("message_sent", generic_out["event"]["delivery_status"])
+        self.assertEqual(
+            ["open", "open", "open"],
+            [q["status"] for q in generic_out["entity"]["open_questions"]],
+        )
+
+        # Outbound reply scoped specifically to issue-101 -> ONLY issue-101 becomes answered; 102 & 103 stay open!
+        scoped_reply = self.store.record_interaction(
+            "dev-dan", platform="github", direction="outbound",
+            summary="Fixed Python 3.9 wheel in v1.19.1",
+            interaction_id="gh-out-101", issue_id="issue-101",
+            reply_to_id=first["event"]["event_id"], occurred_at="2026-12-15T08:20:00Z",
+        )
+        by_issue = {q["issue_id"]: q for q in scoped_reply["entity"]["open_questions"]}
+        self.assertEqual("answered", by_issue["issue-101"]["status"])
+        self.assertEqual("open", by_issue["issue-102"]["status"])
+        self.assertEqual("open", by_issue["issue-103"]["status"])
+
+        # Outbound with resolution_state="message_sent" on issue-102 does NOT mark it answered
+        sent_only = self.store.record_interaction(
+            "dev-dan", platform="github", direction="outbound",
+            summary="Investigating KeyError, will update soon",
+            interaction_id="gh-out-102-ack", issue_id="issue-102",
+            resolution_state="message_sent", occurred_at="2026-12-15T08:25:00Z",
+        )
+        by_issue2 = {q["issue_id"]: q for q in sent_only["entity"]["open_questions"]}
+        self.assertEqual("message_sent", by_issue2["issue-102"]["status"])
+        self.assertTrue(by_issue2["issue-102"]["message_sent"])
+
+        # Explicit resolve_question moves issue-101 from answered -> resolved
+        resolved = self.store.resolve_question("dev-dan", issue_id="issue-101", resolved_by="dev-dan")
+        self.assertEqual(1, resolved["resolved_count"])
+        by_issue3 = {q["issue_id"]: q for q in resolved["entity"]["open_questions"]}
+        self.assertEqual("resolved", by_issue3["issue-101"]["status"])
+        self.assertTrue(by_issue3["issue-101"]["resolved_at"])
+
+        # 3. Concurrent updates across threads MUST NOT lose updates
+        errors = []
+
+        def worker(idx: int):
+            try:
+                self.store.record_interaction(
+                    "concurrent-user", platform="x", direction="inbound",
+                    summary=f"Concurrent note #{idx}",
+                    interaction_id=f"conc-evt-{idx}",
+                    occurred_at=f"2026-12-15T09:{idx:02d}:00Z",
+                )
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(12)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=10.0)
+
+        self.assertEqual([], errors)
+        final_state = self.store.load()
+        self.assertEqual(12, final_state["entities"]["concurrent-user"]["interaction_count"])
 
 
 if __name__ == "__main__":

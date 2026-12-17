@@ -20,7 +20,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from core import cdp
+from core import cdp, webbridge_page
 from core.evidence import Evidence, log
 from core.ledger import Ledger
 from core.pipeline import standard_pipeline
@@ -33,7 +33,14 @@ HN_INBOX_SCRIPT = """() => [...document.querySelectorAll('.athing')].slice(0, 30
   link: r.querySelector('a[href*="item"]')?.href || '',
   meta: r.querySelector('.onstory')?.innerText || ''
 }))"""
+webbridge_page.register_channel_read_scripts((HN_INBOX_SCRIPT,))
 UA = {"User-Agent": "mkt-automation-hn"}
+
+
+def _connect(url, *, data_dir=None, legacy_cdp=False):
+    if webbridge_page.legacy_cdp_requested(legacy_cdp):
+        return cdp.connect(site="hn", data_dir=data_dir or DATA, managed_url=url), "cdp"
+    return webbridge_page.connect(site="hn", data_dir=data_dir or DATA, managed_url=url), "browser-attach"
 
 TITLE_MAX = 80  # HN 官方指引：标题不超过 80 字符（showhn-pack 提交检查同款）
 
@@ -98,12 +105,12 @@ def search(query, *, limit=10, out=None, log=log):
     return rows
 
 
-def inbox(*, log=log):
-    """读收件侧：CDP 打开 /replies（登录态下=对我评论的回复）。
+def inbox(*, log=log, legacy_cdp=False, data_dir=None):
+    """读收件侧：默认 WebBridge 后台页打开 /replies（登录态下=对我评论的回复）。
 
     HN 无通知 API；提交后的守帖动作（首小时回评论，Show HN 文化要求）从这里巡检。
     """
-    browser, page = cdp.connect(site="hn", data_dir=DATA, managed_url=f"{HN}/replies")
+    (browser, page), _transport = _connect(f"{HN}/replies", data_dir=data_dir, legacy_cdp=legacy_cdp)
     try:
         session = cdp.session_for(page, scope="read_only", site="news.ycombinator.com",
                                   read_scripts=(HN_INBOX_SCRIPT,))
@@ -123,11 +130,11 @@ def inbox(*, log=log):
 # ---------------------------------------------------------------- 写原语（统一写路径）
 
 def publish(title, url=None, text=None, *, go=False, adhoc=False, campaign=None,
-            ledger=None, log=log, data_dir=None):
+            ledger=None, log=log, data_dir=None, legacy_cdp=False):
     """提交（Show HN / 链接帖 / 文本帖）—— news.ycombinator.com/submit 表单。
 
     走统一管道：Gate（标题 ≤80/占位符/禁字符）→ 节流 → 回读比对 → 截图 →
-    dry-run 停点 → 提交 → 确认跳转 item 页。日 ≤1 由 throttle 硬约束。
+    dry-run 停点 → 提交 → 确认跳转 item 页。日 ≤1 由 throttle 硬约束；默认 WebBridge 后台执行。
     """
     _validate_submission(title, url, text)
     data = Path(data_dir or DATA)
@@ -135,66 +142,70 @@ def publish(title, url=None, text=None, *, go=False, adhoc=False, campaign=None,
     pipe = standard_pipeline(data, ledger, adhoc=adhoc)
     ev = Evidence(data / "shots" / (campaign or "adhoc"))
     target = f"hn:submit:{(url or 'text')[:60]}"
-    browser, page = cdp.connect(site="hn", data_dir=data, managed_url=f"{HN}/submit")
+    (browser, page), transport_name = _connect(f"{HN}/submit", data_dir=data, legacy_cdp=legacy_cdp)
     session = cdp.session_for(
         page, scope="write_authorized" if go else "read_only",
         site="news.ycombinator.com",
         authorization_token=(campaign or "hn-publish-live") if go else "",
     )
     try:
-        def _compose(item):
-            cdp.guarded_goto(session, f"{HN}/submit")
-            time.sleep(2)
-            if "login" in page.url:
-                raise RuntimeError("HN 未登录（先在浏览器手动登录一次）")
-            page.locator("input[name=title]").first.wait_for(
-                state="visible", timeout=10000)
+        with webbridge_page.write_session_ctx(
+            page, site="news.ycombinator.com", task_id=f"hn-publish:{campaign or 'adhoc'}",
+            go=go, data_dir=data, target=f"{HN}/submit",
+        ):
+            def _compose(item):
+                cdp.guarded_goto(session, f"{HN}/submit")
+                time.sleep(2)
+                if "login" in page.url:
+                    raise RuntimeError("HN 未登录（先在浏览器手动登录一次）")
+                page.locator("input[name=title]").first.wait_for(
+                    state="visible", timeout=10000)
 
-        def _fill(item):
-            cdp.type_slow(page.locator("input[name=title]").first, title)
-            if url:
-                cdp.type_slow(page.locator("input[name=url]").first, url)
-            if text:
-                cdp.type_slow(page.locator("textarea[name=text]").first, text)
+            def _fill(item):
+                cdp.type_slow(page.locator("input[name=title]").first, title)
+                if url:
+                    cdp.type_slow(page.locator("input[name=url]").first, url)
+                if text:
+                    cdp.type_slow(page.locator("textarea[name=text]").first, text)
 
-        def _readback(item):
-            got = page.locator("input[name=title]").first.input_value()
-            if text:
-                got += "\n" + page.locator("textarea[name=text]").first.input_value()
-            return got  # url 为 input[type=url]，填错会被 HN 表单自身拒绝，不重复回读
+            def _readback(item):
+                got = page.locator("input[name=title]").first.input_value()
+                if text:
+                    got += "\n" + page.locator("textarea[name=text]").first.input_value()
+                return got  # url 为 input[type=url]，填错会被 HN 表单自身拒绝，不重复回读
 
-        def _send(item):
-            cdp.guarded_click(
-                session,
-                "form[action='submit'] input[type=submit], form[action='/submit'] input[type=submit]",
-                first=True,
-            )
+            def _send(item):
+                cdp.guarded_click(
+                    session,
+                    "form[action='submit'] input[type=submit], form[action='/submit'] input[type=submit]",
+                    first=True,
+                )
 
-        def _confirm(item, timeout=25):
-            time.sleep(5)
-            return "item?id=" in page.url  # 提交成功跳转新条目页
+            def _confirm(item, timeout=25):
+                time.sleep(5)
+                return "item?id=" in page.url  # 提交成功跳转新条目页
 
-        def _shot(item):
-            p = ev.shot_path(f"hn-submit-{int(time.time())}.png")
-            cdp.guarded_screenshot(session, p)
-            return p
+            def _shot(item):
+                p = ev.shot_path(f"hn-submit-{int(time.time())}.png")
+                cdp.guarded_screenshot(session, p)
+                return p
 
-        return pipe.run_one(
-            {"id": target}, channel="hn", action="publish",
-            campaign=campaign or "", transport="cdp",
-            expect=(title + "\n" + text) if text else title,
-            target=target, compose=_compose, fill=_fill, readback=_readback,
-            send=_send, confirm=_confirm, shot=_shot, dry_run=not go)
+            return pipe.run_one(
+                {"id": target}, channel="hn", action="publish",
+                campaign=campaign or "", transport=transport_name,
+                expect=(title + "\n" + text) if text else title,
+                target=target, compose=_compose, fill=_fill, readback=_readback,
+                send=_send, confirm=_confirm, shot=_shot, dry_run=not go)
     finally:
         cdp.release_page(page)
 
 
 def reply(item, text, *, go=False, adhoc=False, campaign=None, ledger=None, log=log,
-          data_dir=None):
+          data_dir=None, legacy_cdp=False):
     """在条目下评论 —— item 为 news.ycombinator.com/item?id=N URL 或 item:N。
 
     首要用途：Show HN 提交后的首条作者评论（HN 文化：作者须说明背景+欢迎批评，
-    提交后 1 小时内）；其次是守帖期对实质质疑的逐条回应。
+    提交后 1 小时内）；其次是守帖期对实质质疑的逐条回应；默认 WebBridge 后台执行。
     """
     item = str(item)
     if item.startswith("item:"):
@@ -205,50 +216,54 @@ def reply(item, text, *, go=False, adhoc=False, campaign=None, ledger=None, log=
     ledger = ledger or Ledger(data / "ledger.jsonl")
     pipe = standard_pipeline(data, ledger, adhoc=adhoc)
     ev = Evidence(data / "shots" / (campaign or "adhoc"))
-    browser, page = cdp.connect(site="hn", data_dir=data, managed_url=item)
+    (browser, page), transport_name = _connect(item, data_dir=data, legacy_cdp=legacy_cdp)
     session = cdp.session_for(
         page, scope="write_authorized" if go else "read_only",
         site="news.ycombinator.com",
         authorization_token=(campaign or "hn-reply-live") if go else "",
     )
     try:
-        def _compose(i):
-            cdp.guarded_goto(session, item)
-            time.sleep(2)
-            if "login" in page.url:
-                raise RuntimeError("HN 未登录（先在浏览器手动登录一次）")
-            ta = page.locator("form[action='/comment'] textarea, "
-                              "textarea[name=text]").first
-            ta.wait_for(state="visible", timeout=10000)
+        with webbridge_page.write_session_ctx(
+            page, site="news.ycombinator.com", task_id=f"hn-reply:{campaign or 'adhoc'}",
+            go=go, data_dir=data, target=item,
+        ):
+            def _compose(i):
+                cdp.guarded_goto(session, item)
+                time.sleep(2)
+                if "login" in page.url:
+                    raise RuntimeError("HN 未登录（先在浏览器手动登录一次）")
+                ta = page.locator("form[action='/comment'] textarea, "
+                                  "textarea[name=text]").first
+                ta.wait_for(state="visible", timeout=10000)
 
-        def _fill(i):
-            cdp.type_slow(page.locator("form[action='/comment'] textarea, "
-                                       "textarea[name=text]").first, text)
+            def _fill(i):
+                cdp.type_slow(page.locator("form[action='/comment'] textarea, "
+                                           "textarea[name=text]").first, text)
 
-        def _readback(i):
-            return cdp.read_back(page.locator("form[action='/comment'] textarea, "
-                                              "textarea[name=text]").first)
+            def _readback(i):
+                return cdp.read_back(page.locator("form[action='/comment'] textarea, "
+                                                  "textarea[name=text]").first)
 
-        def _send(i):
-            cdp.guarded_click(
-                session,
-                "form[action='/comment'] input[type=submit], form[action='/comment'] button",
-                first=True,
-            )
+            def _send(i):
+                cdp.guarded_click(
+                    session,
+                    "form[action='/comment'] input[type=submit], form[action='/comment'] button",
+                    first=True,
+                )
 
-        def _confirm(i, timeout=20):
-            time.sleep(4)
-            return page.locator(f"text={text[:40]}").count() > 0  # 评论区出现本条
+            def _confirm(i, timeout=20):
+                time.sleep(4)
+                return page.locator(f"text={text[:40]}").count() > 0  # 评论区出现本条
 
-        def _shot(i):
-            p = ev.shot_path(f"hn-reply-{int(time.time())}.png")
-            cdp.guarded_screenshot(session, p)
-            return p
+            def _shot(i):
+                p = ev.shot_path(f"hn-reply-{int(time.time())}.png")
+                cdp.guarded_screenshot(session, p)
+                return p
 
-        return pipe.run_one(
-            {"id": item}, channel="hn", action="reply",
-            campaign=campaign or "", transport="cdp", expect=text,
-            target=item, compose=_compose, fill=_fill, readback=_readback,
-            send=_send, confirm=_confirm, shot=_shot, dry_run=not go)
+            return pipe.run_one(
+                {"id": item}, channel="hn", action="reply",
+                campaign=campaign or "", transport=transport_name, expect=text,
+                target=item, compose=_compose, fill=_fill, readback=_readback,
+                send=_send, confirm=_confirm, shot=_shot, dry_run=not go)
     finally:
         cdp.release_page(page)

@@ -741,7 +741,7 @@ class TestHNChannel(TmpDir):
         from channels import REGISTRY
         info = REGISTRY["hn"]
         self.assertEqual(info["status"], "UNVERIFIED")
-        self.assertEqual(info["transports"], {"cdp", "api"})
+        self.assertEqual(info["transports"], {"browser-attach", "cdp", "api"})
         self.assertTrue(info["actions"] <= {"publish", "reply", "message",
                                             "engage", "search", "inbox"})
         self.assertNotIn("engage", info["actions"])           # 投票操纵红线：不实现

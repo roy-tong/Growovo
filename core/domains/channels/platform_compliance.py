@@ -17,7 +17,7 @@ AUTHORIZATION_NAME = "platform-authorization.json"
 AUTHORIZATION_SCHEMA = "growovo.platform-authorization/1"
 
 #: 需要「自主执行许可」的写动作（读动作不在内）。
-WRITE_ACTIONS = frozenset({"publish", "reply", "message", "engage"})
+WRITE_ACTIONS = frozenset({"publish", "reply", "message", "engage", "quote", "article"})
 
 #: 只有官方 API 通道可以自主执行；浏览器自动化不是可授权路线。
 ALLOWED_ROUTE = "official_api"
@@ -164,7 +164,7 @@ def owner_attested_path(data_dir, platform: str) -> Path:
 
 
 OWNER_ATTESTED_ACTIONS = {
-    "x": frozenset({"publish", "reply", "message", "engage"}),
+    "x": frozenset({"publish", "reply", "message", "engage", "quote", "article"}),
     "github": frozenset({"reply"}),
     "discord": frozenset({"publish", "reply"}),
 }

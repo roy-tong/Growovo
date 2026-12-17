@@ -84,13 +84,20 @@ def register(sub, ns):
     sp.set_defaults(fn=cmd_billing)
 
     sp = sub.add_parser("x", help="X 渠道（默认 browser-attach；legacy CDP 显式开启）")
-    sp.add_argument("action", choices=["publish", "reply", "message", "engage", "search", "inbox", "stats", "interactions"])
+    sp.add_argument("action", choices=["publish", "reply", "quote", "article", "radar", "message", "engage", "search", "inbox", "stats", "interactions"])
     sp.add_argument("extra", nargs="*", help="透传 vendor 参数（如搜索词、@handle、tweet url）")
     sp.add_argument("--file", help="publish 内容文件（默认 thread.json）")
     sp.add_argument("--thread", action="store_true")
     sp.add_argument("--handle", default="", help="stats：要读数的账号")
-    sp.add_argument("--tweet-url", help="reply：目标推文 URL")
-    sp.add_argument("--text", help="reply：回复正文")
+    sp.add_argument("--tweet-url", help="reply/quote：目标推文 URL")
+    sp.add_argument("--text", help="reply/quote/publish：正文")
+    sp.add_argument("--title", default="", help="article：长文标题")
+    sp.add_argument("--body-file", default="", help="article：Markdown 正文文件")
+    sp.add_argument("--media", action="append", default=[], help="本地图片/视频路径，可重复（最多 4 图或 1 视频；article 首张为封面）")
+    sp.add_argument("--watchlist", default="", help="radar：KOL 双层监控名单 JSON")
+    sp.add_argument("--candidates", default="", help="radar：候选 X 帖子 JSON")
+    sp.add_argument("--filter-policy", default="", help="radar：可选精准过滤策略 JSON")
+    sp.add_argument("--limit", type=int, default=20, help="radar：返回最多 N 条高价值机会")
     sp.add_argument("--record", action="store_true", help="stats：人工对数后落 outcome 计数")
     sp.add_argument("--legacy-cdp", action="store_true",
                     help="显式使用调试浏览器 9222/--cdp-url（旧 vendor 通道；默认走 WebBridge 受管标签）")
@@ -105,7 +112,7 @@ def register(sub, ns):
                    help="实跑无 plan 管辖时的显式放行（账本记 adhoc=true）")
     sp.set_defaults(fn=cmd_x)
 
-    sp = sub.add_parser("email", help="Email 渠道（SMTP 写 + CDP 读，PORTED）")
+    sp = sub.add_parser("email", help="Email 渠道（SMTP 写 + WebBridge/CDP 读，PORTED）")
     sp.add_argument("action", choices=["send", "publish", "reply", "message", "inbox", "bounces"])
     sp.add_argument("--queue", help="队列文件（data/queues/<campaign>.json）")
     sp.add_argument("--only", help="只处理指定 id/target")
@@ -115,9 +122,11 @@ def register(sub, ns):
                        help="实跑无 plan 管辖时的显式放行（账本记 adhoc=true）")
     sp.add_argument("--resume-batch", dest="resume_batch", action="store_true",
                     help="人工核实上一批的未知回执/审计缺口后，清除批次阻塞标记继续")
+    sp.add_argument("--legacy-cdp", dest="legacy_cdp", action="store_true",
+                    help="显式使用调试浏览器 9222（默认 inbox/bounces 走 WebBridge 后台页）")
     sp.set_defaults(fn=cmd_email)
 
-    sp = sub.add_parser("reddit", help="Reddit 渠道（UNVERIFIED）")
+    sp = sub.add_parser("reddit", help="Reddit 渠道（默认 WebBridge 后台页，UNVERIFIED）")
     sp.add_argument("action", choices=["search", "reply", "publish"])
     sp.add_argument("--query"); sp.add_argument("--limit", type=int, default=10)
     sp.add_argument("--url", help="reply 目标帖 URL")
@@ -127,9 +136,11 @@ def register(sub, ns):
     add_execution_arguments(sp); sp.add_argument("--campaign")
     sp.add_argument("--adhoc", action="store_true",
                        help="实跑无 plan 管辖时的显式放行（账本记 adhoc=true）")
+    sp.add_argument("--legacy-cdp", dest="legacy_cdp", action="store_true",
+                    help="显式使用调试浏览器 9222（默认走 WebBridge 后台受管标签）")
     sp.set_defaults(fn=cmd_reddit)
 
-    sp = sub.add_parser("linkedin", help="LinkedIn 渠道（UNVERIFIED，半自动）")
+    sp = sub.add_parser("linkedin", help="LinkedIn 渠道（默认 WebBridge 后台页，UNVERIFIED）")
     sp.add_argument("action", choices=["search", "message"])
     sp.add_argument("--keywords")
     sp.add_argument("--limit", type=int, default=10)
@@ -138,11 +149,16 @@ def register(sub, ns):
     add_execution_arguments(sp); sp.add_argument("--campaign")
     sp.add_argument("--adhoc", action="store_true",
                        help="实跑无 plan 管辖时的显式放行（账本记 adhoc=true）")
+    sp.add_argument("--legacy-cdp", dest="legacy_cdp", action="store_true",
+                    help="显式使用调试浏览器 9222（默认走 WebBridge 后台受管标签）")
     sp.set_defaults(fn=cmd_linkedin)
 
     sp = sub.add_parser("github", help="GitHub 渠道（api 通道；读=PROVEN，写=UNVERIFIED）")
-    sp.add_argument("action", choices=["audit", "search", "inbox", "reply"])
-    sp.add_argument("--repo", help="owner/repo（audit/inbox/reply 目标，reply 配 --number）")
+    sp.add_argument("action", choices=["audit", "search", "inbox", "reply", "awesome-check", "awesome-status"])
+    sp.add_argument("--repo", help="owner/repo（audit/inbox/reply/awesome-check 目标）")
+    sp.add_argument("--product-repo", default="", help="awesome-check：要收录的产品仓库 owner/repo")
+    sp.add_argument("--product-stars", type=int, default=None, help="awesome-check：产品当前 Star 数")
+    sp.add_argument("--pr", action="append", default=[], help="awesome-status：待巡检的 PR 链接或 owner/repo#N，可重复")
     sp.add_argument("--query"); sp.add_argument("--limit", type=int, default=10)
     sp.add_argument("--number", type=int, help="reply 目标 issue/PR 编号")
     sp.add_argument("--text"); sp.add_argument("--text-file")
@@ -362,7 +378,7 @@ def register(sub, ns):
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(fn=cmd_playbook)
 
-    sp = sub.add_parser("hn", help="HN 渠道（CDP 写 + Algolia 读，UNVERIFIED）")
+    sp = sub.add_parser("hn", help="HN 渠道（默认 WebBridge 后台页 + Algolia 读，UNVERIFIED）")
     sp.add_argument("action", choices=["search", "publish", "reply", "inbox"])
     sp.add_argument("--query"); sp.add_argument("--limit", type=int, default=10)
     sp.add_argument("--title", help="publish 标题（≤80 字符；Show HN 前缀自有项目专用）")
@@ -372,6 +388,8 @@ def register(sub, ns):
     add_execution_arguments(sp); sp.add_argument("--campaign")
     sp.add_argument("--adhoc", action="store_true",
                        help="实跑无 plan 管辖时的显式放行（账本记 adhoc=true）")
+    sp.add_argument("--legacy-cdp", dest="legacy_cdp", action="store_true",
+                    help="显式使用调试浏览器 9222（默认走 WebBridge 后台受管标签）")
     sp.set_defaults(fn=cmd_hn)
 
     sp = sub.add_parser("douyin", help="抖音渠道（官方 douyin-open-cli，扫码授权，写原语 UNVERIFIED）")

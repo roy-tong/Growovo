@@ -84,7 +84,7 @@ class LinkedInBusinessExecutionTests(unittest.TestCase):
         pipe = mock.Mock()
         pipe.run_one.side_effect = lambda _item, **kwargs: kwargs["send"]({}) or {"result": "committed"}
         with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch("channels.linkedin.cdp.connect", return_value=(mock.Mock(), page)), \
+                mock.patch("channels.linkedin.webbridge_page.connect", return_value=(mock.Mock(), page)), \
                 mock.patch("channels.linkedin.cdp.release_page"), \
                 mock.patch("channels.linkedin.standard_pipeline", return_value=pipe), \
                 mock.patch("channels.linkedin.Throttle.daily_allows", return_value=True), \

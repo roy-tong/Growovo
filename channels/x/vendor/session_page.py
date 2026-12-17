@@ -21,7 +21,40 @@ def automation_page(context, url_prefixes=None):
     raise RuntimeError("managed_tab_required: reuse a WebMonitor managed tab; Playwright new_page is disabled")
 
 
+def emulate_background_focus(page, enabled=True):
+    """Enable/disable CDP focus emulation without bringing the tab to front."""
+    try:
+        cdp_session = getattr(page, "_ovo_focus_cdp", None)
+        if cdp_session is None and enabled:
+            ctx = getattr(page, "context", None)
+            if ctx is not None and hasattr(ctx, "new_cdp_session"):
+                cdp_session = ctx.new_cdp_session(page)
+                setattr(page, "_ovo_focus_cdp", cdp_session)
+        if cdp_session is not None:
+            cdp_session.send("Emulation.setFocusEmulationEnabled", {"enabled": bool(enabled)})
+            if not enabled:
+                try:
+                    cdp_session.detach()
+                except Exception:
+                    pass
+                try:
+                    delattr(page, "_ovo_focus_cdp")
+                except Exception:
+                    pass
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def release_page(page):
+    if hasattr(page, "release_background_focus"):
+        try:
+            page.release_background_focus()
+        except Exception:
+            pass
+    elif getattr(page, "_ovo_focus_cdp", None) is not None:
+        emulate_background_focus(page, False)
     return None
 
 

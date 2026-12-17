@@ -555,9 +555,10 @@ def enrich_account(handle: str, *, cdp_url: Optional[str] = None,
                                    sleep_seconds=sleep_seconds, log=log)
     from channels.x import read_stats
     attach, tab = x_read_bridge.open_x(data_root, f"https://x.com/{handle}")
-    x_read_bridge.navigate(tab, f"https://x.com/{handle}")
-    x_read_bridge.assert_ready(attach, tab)
-    text = x_read_bridge.read_page_text(attach, tab)
+    with x_read_bridge.background_focus(attach, tab):
+        x_read_bridge.navigate(tab, f"https://x.com/{handle}")
+        x_read_bridge.assert_ready(attach, tab)
+        text = x_read_bridge.read_page_text(attach, tab)
     followers = read_stats.parse_followers(text)
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     bio = ""
@@ -580,12 +581,8 @@ def _enrich_account_cdp(handle: str, *, cdp_url: Optional[str],
     browser, page = cdp.connect(cdp_url)
     cdp.assert_x_ready(page)
     try:
-        # 后台标签页会被渲染节流：不提到前台时粉丝数/简介读成空，KOC 判定
-        # 因此失效（2026-11-15 实测：7,541 粉的账号被读成 None）。
-        try:
-            page.bring_to_front()
-        except Exception:  # noqa: BLE001
-            pass
+        # 后台标签页会被渲染节流：使用 CDP 焦点模拟解除节流，不把窗口提到前台。
+        cdp.emulate_background_focus(page, True)
         ok = cdp.safe_goto(page, f"https://x.com/{handle}", log=log)
         if not ok:
             return {"handle": handle, "note": "主页打不开"}

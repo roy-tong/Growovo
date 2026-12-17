@@ -60,7 +60,7 @@ class EnsureManagedTabTest(unittest.TestCase):
         self.assertEqual(33, got)
         ensure_tab.assert_called_once_with(
             "x", "https://x.com/home", group_title="OVO service",
-            prefer_visible=False, allow_new=True)
+            prefer_visible=False, allow_new=True, avoid_active=True)
         self.assertEqual(33, ManagedTabs(self.tmp.name).get("svc", "x")["tabId"])
 
 
@@ -134,7 +134,7 @@ class BrowserWriteManagedTabTest(unittest.TestCase):
         self.assertEqual("committed", got["ledger_result"])
         fake.ensure_managed_tab.assert_called_once_with(
             tmp, "x", "https://x.com/home", group_title="OVO engagement cycle",
-            prefer_visible=True)
+            prefer_visible=False)
         fake.ensure_tab.assert_not_called()
 
 

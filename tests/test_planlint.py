@@ -132,12 +132,14 @@ class TestTransports(unittest.TestCase):
         # ACTIVE 链只保留当前可执行的通道（esp-api/semi-auto-ui 为 RESERVE）
         self.assertEqual(transports.active_chain("email", "message"),
                          ["protocol", "browser-cdp"])
-        self.assertEqual(transports.primary("email", "inbox"), "browser-cdp")
+        self.assertEqual(transports.primary("email", "inbox"), "browser-attach")
+        self.assertIn("browser-cdp", transports.chain("email", "inbox"))
         self.assertEqual(transports.primary("x", "publish"), "browser-attach")
         # 首选复用操作者已登录标签页；CDP 保留为降级备件
         self.assertIn("browser-cdp", transports.chain("x", "publish"))
         self.assertEqual(transports.primary("desktop", "publish"), "os-input")
-        self.assertEqual(transports.primary("linkedin", "message"), "browser-cdp")
+        self.assertEqual(transports.primary("linkedin", "message"), "browser-attach")
+        self.assertIn("browser-cdp", transports.chain("linkedin", "message"))
         self.assertEqual(transports.chain("nosuch", "publish"), [])
 
     def test_registry_entries_exist(self):

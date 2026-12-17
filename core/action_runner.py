@@ -29,7 +29,7 @@ from .safety import is_paused
 from .workspace import resolve
 from . import telemetry as ovo_telemetry
 
-WRITE_ACTIONS = {"publish", "reply", "message", "engage"}
+WRITE_ACTIONS = {"publish", "reply", "message", "engage", "quote", "article"}
 READ_ACTIONS = {"search", "inbox", "audit"}
 
 
@@ -43,7 +43,8 @@ def _registry():
 
 
 def precheck(channel, action, data_dir, campaign, go, allow_unverified, target=None,
-             routine=False, account="", platform_user_id=None, login_probe=None):
+             routine=False, account="", platform_user_id=None, login_probe=None,
+             transport=""):
     """Run shared write gates; return the approval mode for a real write.
 
     routine=False uses the original approval call verbatim.  routine=True only
@@ -95,7 +96,8 @@ def precheck(channel, action, data_dir, campaign, go, allow_unverified, target=N
     except Exception as exc:
         # 统一成 ActionError，让 CLI/MCP 的拒跑路径一致；原因保留原文。
         raise ActionError(f"人审门禁: {exc}") from exc
-    gate_browser_login(channel, reg[channel], login_probe=login_probe)
+    if transport != "browser-attach":
+        gate_browser_login(channel, reg[channel], login_probe=login_probe)
     return approval_mode
 
 
@@ -209,12 +211,17 @@ def _x_last_record(ledger, campaign, action, fallback):
 
 
 def _dispatch_browser_attach(*, channel, action, data_dir, campaign, go,
-                             target, text, actor="", log=print):
+                             target, text, actor="", media=None, title="", log=print):
     """把 browser-attach 适配成统一账本回执；传输层已经记账，这里不重复 append。"""
     from .browser_write import execute
 
+    extra_kw = {}
+    if media:
+        extra_kw["media"] = media
+    if title:
+        extra_kw["title"] = title
     rec = dict(execute(channel, action, data_dir, text=text, target=target,
-                       go=go, campaign=campaign, actor=actor, log=log))
+                       go=go, campaign=campaign, actor=actor, log=log, **extra_kw))
     if rec.get("skipped"):
         state = "skipped"
     elif not go or rec.get("dry"):
@@ -240,13 +247,19 @@ def _dispatch_browser_attach(*, channel, action, data_dir, campaign, go,
     return rec
 
 
+_BROWSER_WRITE_ACTIONS = frozenset({
+    ("x", "reply"), ("x", "publish"), ("x", "engage"), ("x", "quote"), ("x", "article"),
+    ("github", "reply"), ("discord", "publish"), ("discord", "reply"),
+})
+
+
 def _dispatch_action_inner(*, channel, action, data_dir=None, campaign="", go=False,
                            allow_unverified=False, target=None, text=None, title=None, url=None,
                            subreddit=None, number=None, extra=None, log=print,
                            routine=False, account="", platform_user_id=None,
                            transport="", actor="", github_token=None,
                            thread_id=None, gmail_token=None, subject="", in_reply_to="",
-                           legacy_cdp=False, lease_guard=None):
+                           legacy_cdp=False, lease_guard=None, media=None):
     """执行单条写动作，返回账本记录 dict。"""
     data = Path(data_dir or resolve())
     channel = (channel or "").strip().lower()
@@ -268,12 +281,13 @@ def _dispatch_action_inner(*, channel, action, data_dir=None, campaign="", go=Fa
         log(f"[action] {channel}/{action} dry-run（加 --go 才实跑）")
     if lease_guard is not None:
         lease_guard.ensure()
-    if transport == "browser-attach":
+    if transport == "browser-attach" and (channel, action) in _BROWSER_WRITE_ACTIONS:
         if routine:
             raise ActionError("browser-attach 使用 owner-attested 独立授权，不与 routine policy 混用")
         return _dispatch_browser_attach(
             channel=channel, action=action, data_dir=data, campaign=campaign,
-            go=go, target=target, text=text, actor=actor, log=log)
+            go=go, target=target, text=text, actor=actor, media=media,
+            title=str(title or ""), log=log)
 
     # G-01b：真实发送前校验实际账号身份（队列/单动作/MCP 共用此路径）。
     # 必须先于审批：require_identity 的授权在审批里需要 *观测到的* user_id，
@@ -292,10 +306,12 @@ def _dispatch_action_inner(*, channel, action, data_dir=None, campaign="", go=Fa
     if routine is True:
         approval_mode = precheck(
             channel, action, data, campaign, go, allow_unverified, target=target,
-            routine=True, account=account, platform_user_id=platform_user_id)
+            routine=True, account=account, platform_user_id=platform_user_id,
+            transport=transport)
     else:
         approval_mode = precheck(
-            channel, action, data, campaign, go, allow_unverified, target=target)
+            channel, action, data, campaign, go, allow_unverified, target=target,
+            transport=transport)
 
     # 预检可能耗时；真正写之前再确认一次租约仍属于本执行者。
     if lease_guard is not None:
@@ -323,12 +339,14 @@ def _dispatch_action_inner(*, channel, action, data_dir=None, campaign="", go=Fa
         if action == "publish":
             t = title or (text or "")[:80]
             rec = hn.publish(t, url=url, text=text, go=go, campaign=campaign,
-                             ledger=ledger, data_dir=data, log=log)
+                             ledger=ledger, data_dir=data, log=log,
+                             legacy_cdp=bool(legacy_cdp))
         else:
             if not target or not text:
                 raise ActionError("hn reply 需要 target（item:N/URL）与 text")
             rec = hn.reply(target, text, go=go, campaign=campaign,
-                           ledger=ledger, data_dir=data, log=log)
+                           ledger=ledger, data_dir=data, log=log,
+                           legacy_cdp=bool(legacy_cdp))
         return _record(rec)
 
     if channel == "github":
@@ -364,12 +382,14 @@ def _dispatch_action_inner(*, channel, action, data_dir=None, campaign="", go=Fa
                 raise ActionError("reddit publish 需要 subreddit/target、title、text")
             return _record(reddit.publish(
                 sub, title, text, go=go, campaign=campaign,
-                ledger=ledger, data_dir=data, log=log))
+                ledger=ledger, data_dir=data, log=log,
+                legacy_cdp=bool(legacy_cdp)))
         if not (target and text):
             raise ActionError("reddit reply 需要 target（帖子 URL）与 text")
         return _record(reddit.reply(
             target, text, go=go, campaign=campaign,
-            ledger=ledger, data_dir=data, log=log))
+            ledger=ledger, data_dir=data, log=log,
+            legacy_cdp=bool(legacy_cdp)))
 
     if channel == "linkedin":
         from channels import linkedin
@@ -377,7 +397,8 @@ def _dispatch_action_inner(*, channel, action, data_dir=None, campaign="", go=Fa
             raise ActionError("linkedin message 需要 target（profile URL）与 text")
         return _record(linkedin.message(
             target, text, go=go, campaign=campaign,
-            ledger=ledger, data_dir=data, log=log))
+            ledger=ledger, data_dir=data, log=log,
+            legacy_cdp=bool(legacy_cdp)))
 
     if channel == "x":
         from channels.x.adapter import run as xrun

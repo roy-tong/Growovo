@@ -118,10 +118,11 @@ def register(sub, ns):
     sp = sub.add_parser("action", help="单条写动作（与队列同一套门禁/审批/账本）")
     sp.add_argument("channel",
                     choices=["x", "reddit", "linkedin", "github", "hn", "discord", "douyin"])
-    sp.add_argument("action", choices=["publish", "reply", "message", "engage"])
-    sp.add_argument("--target", help="reply/message 的目标（URL / issue:o/r#N）")
+    sp.add_argument("action", choices=["publish", "reply", "quote", "article", "message", "engage"])
+    sp.add_argument("--target", help="reply/quote/message 的目标（URL / issue:o/r#N）")
     sp.add_argument("--text"); sp.add_argument("--text-file")
     sp.add_argument("--title"); sp.add_argument("--url")
+    sp.add_argument("--media", action="append", default=[], help="本地图片/视频路径，可重复")
     sp.add_argument("--subreddit"); sp.add_argument("--number", type=int)
     sp.add_argument("--campaign")
     sp.add_argument("--account", default="", help="执行账号；routine policy 按此精确匹配")
@@ -575,6 +576,20 @@ def register(sub, ns):
                    help="本波排程前重新收集入站回复")
     a.add_argument("--no-inbox", dest="auto_inbox", action="store_false",
                    help="本波不重新收集；已准备的 inbox 行仍优先")
+    a = cysub.add_parser("pace-run", help="使用 AIMD 自适应节奏执行队列（支持 45-48/h 巡航与 429 自动降档）")
+    a.add_argument("--queue", required=True, help="队列 JSON 文件")
+    a.add_argument("--channel", default="x", help="执行渠道，默认 x")
+    a.add_argument("--profile", default="owner_attested_x_48",
+                   choices=["owner_attested_x_48", "conservative"],
+                   help="AIMD 节奏档位")
+    a.add_argument("--account", default="", help="账号标识")
+    a.add_argument("--max-items", type=int, default=480, help="本次最多提交条数")
+    a.add_argument("--session", default="", help="WebBridge 会话名")
+    add_execution_arguments(a)
+    a = cysub.add_parser("pace-status", help="查看 AIMD 自适应节奏当前档位与冷却状态（只读）")
+    a.add_argument("--channel", default="x")
+    a.add_argument("--profile", default="owner_attested_x_48",
+                   choices=["owner_attested_x_48", "conservative"])
     for _sub in cysub.choices.values():
         _sub.add_argument("--json", action="store_true", help="兼容参数：输出本就是 JSON")
     sp.set_defaults(fn=cmd_cycle)
@@ -622,6 +637,10 @@ def register(sub, ns):
     a.add_argument("--account-type", required=True, choices=["person", "company"])
     a.add_argument("--contact-handle", default="", help="公司账号的具体联系人")
     a.add_argument("--note", default="")
+    a = susub.add_parser("filter", help="按精准定位与黑名单规则提纯候选/队列（只读，--out 落净队列）")
+    a.add_argument("--file", required=True, help="候选或队列 JSON 文件")
+    a.add_argument("--policy", default="", help="过滤策略 JSON；默认读 data/policies/target-filter.json")
+    a.add_argument("--out", default="", help="可选：把保留条目写入目标 JSON 文件")
     a = susub.add_parser("wave", help="按每波额度生成某一波的工作清单（不写正文、不改状态）")
     a.add_argument("--wave", dest="wave_no", type=int, default=1, help="波次序号，仅作标记")
     a.add_argument("--out", default="", help="清单路径；默认 data/state/wave-supply.json")

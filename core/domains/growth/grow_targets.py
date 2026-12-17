@@ -196,26 +196,27 @@ def _discover_bridge(queries: List[str], *, limit: int, max_age_hours: float,
         encoded = query.replace(" ", "%20").replace('"', "%22")
         search_url = f"https://x.com/search?q={encoded}&src=typed_query&f=live"
         attach, tab = x_read_bridge.open_x(data_dir, search_url)
-        x_read_bridge.navigate(tab, search_url)
-        x_read_bridge.assert_ready(attach, tab)
-        page_text = x_read_bridge.read_page_text(attach, tab, max_chars=2000)
-        if search_budget.is_rate_limited_text(page_text):
-            search_budget.cooldown(data_dir)
-            log("[targets] 页面被限流，写入冷却并停止本轮搜索")
-            break
-        search_budget.consume(data_dir)
-        for page_index in range(max(1, int(pages))):
-            rows = x_read_bridge.read_articles(attach, tab)
-            for row in rows:
-                if not row.get("url"):
-                    continue
-                row["engagement"] = parse_engagement(row.get("labels") or [])
-                row["age_hours"] = age_hours(row.get("created_at", ""))
-                row["query"] = query
-                raw.setdefault(row["url"], row)
-            if page_index + 1 < pages:
-                attach.eval(tab, "window.scrollBy(0, 2500)")
-                wb.time.sleep(1.5)
+        with x_read_bridge.background_focus(attach, tab):
+            x_read_bridge.navigate(tab, search_url)
+            x_read_bridge.assert_ready(attach, tab)
+            page_text = x_read_bridge.read_page_text(attach, tab, max_chars=2000)
+            if search_budget.is_rate_limited_text(page_text):
+                search_budget.cooldown(data_dir)
+                log("[targets] 页面被限流，写入冷却并停止本轮搜索")
+                break
+            search_budget.consume(data_dir)
+            for page_index in range(max(1, int(pages))):
+                rows = x_read_bridge.read_articles(attach, tab)
+                for row in rows:
+                    if not row.get("url"):
+                        continue
+                    row["engagement"] = parse_engagement(row.get("labels") or [])
+                    row["age_hours"] = age_hours(row.get("created_at", ""))
+                    row["query"] = query
+                    raw.setdefault(row["url"], row)
+                if page_index + 1 < pages:
+                    attach.eval(tab, "window.scrollBy(0, 2500)")
+                    wb.time.sleep(1.5)
         log(f"[targets] {query}: 已收 {len(raw)} 条")
     return filter_candidates(list(raw.values()), max_age_hours=max_age_hours,
                              min_likes=min_likes, min_replies=min_replies,

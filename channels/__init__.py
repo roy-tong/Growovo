@@ -11,26 +11,26 @@ REGISTRY = {
         "status": "PROVEN",
         "note": "vendor 引入 x-ops-automation，选择器与纪律为真实账号实测；"
                 "stats 为 UNVERIFIED 读原语（read_stats：截图留证、首周人工对数后升级）",
-        "actions": {"publish", "reply", "message", "engage", "search", "inbox", "stats"},
+        "actions": {"publish", "reply", "quote", "article", "message", "engage", "search", "inbox", "stats"},
         "transports": {"cdp", "browser-attach"},
     },
     "email": {
         "status": "PORTED",
-        "note": "SMTP 写（newoutreach 模式）+ CDP 读（scan_inbox 模式）；封装后未整跑",
+        "note": "SMTP 写（newoutreach 模式）+ WebBridge/CDP 读（scan_inbox 模式）；默认 WebBridge 后台页",
         "actions": {"publish", "reply", "message", "inbox"},
-        "transports": {"smtp", "cdp"},
+        "transports": {"smtp", "browser-attach", "cdp"},
     },
     "reddit": {
         "status": "UNVERIFIED",
-        "note": "old.reddit 选择器未实测；engage 禁用；publish 日≤3",
+        "note": "old.reddit 选择器未实测；默认 WebBridge 后台页（--legacy-cdp 可退回调试浏览器）；engage 禁用；publish 日≤3",
         "actions": {"publish", "reply", "message", "search", "inbox"},
-        "transports": {"cdp", "api"},
+        "transports": {"browser-attach", "cdp", "api"},
     },
     "linkedin": {
         "status": "UNVERIFIED",
-        "note": "写流程 UNVERIFIED，首跑需显式技术确认；平台规则仅提示，不再要求环境解锁或终端确认",
+        "note": "写流程 UNVERIFIED，首跑需显式技术确认；默认 WebBridge 后台页（--legacy-cdp 可退回调试浏览器）；平台规则仅提示",
         "actions": {"publish", "reply", "message", "search", "inbox"},
-        "transports": {"cdp"},
+        "transports": {"browser-attach", "cdp"},
     },
     "github": {
         # 安全语义按写原语取级（MCP 实跑门禁用）；读原语已在真实仓库实测
@@ -52,11 +52,11 @@ REGISTRY = {
     "hn": {
         # 安全语义按写原语取级；读原语 search 已于 2026-10-14 实测（Algolia 匿名只读）
         "status": "UNVERIFIED",
-        "note": "发布走 CDP submit 表单（showhn-pack SOP），搜索走 Algolia 公共 API"
+        "note": "发布与回复默认走 WebBridge 后台页（--legacy-cdp 可退回 CDP），搜索走 Algolia 公共 API"
                 "（匿名只读，2026-10-14 实测）；publish 日≤1（Show HN 稀缺纪律），"
                 "标题 ≤80 字符；engage/message 不实现（无 DM、投票操纵红线同 Reddit）",
         "actions": {"publish", "reply", "search", "inbox"},
-        "transports": {"cdp", "api"},
+        "transports": {"browser-attach", "cdp", "api"},
     },
     "douyin": {
         # 读原语（auth status / video list / comment list / search）2026-12-04 本机实测；

@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from core.browser_attach import BrowserAttach
+from core.browser_attach import BrowserAttach, background_focus_ctx
 from core.bridge import wb
 from core.protected_content import is_protected_text, is_target_suppressed, mark_protected
 from core.storage import FileLock
@@ -195,52 +195,53 @@ def read(handle: str, out_dir, *, cdp_url: Optional[str] = None,
             attach = BrowserAttach()
             tab = attach.ensure_managed_tab(
                 data_root, "x", profile,
-                group_title="OVO engagement cycle", prefer_visible=True)
-            attach.observe_identity("x", tab)
-            _navigate(tab, profile)
-            body = _read_until(attach, tab, ("关注者", "Followers", "粉丝"))
-            if is_protected_text(body):
-                try:
-                    mark_protected(data_root, handle,
-                                   evidence="x.com/%s 个人页显示受保护文案" % handle)
-                except Exception as exc:  # noqa: BLE001 抑制写入失败不改变停止访问的决定
-                    log(f"受保护账号写入抑制失败：{exc}", "WARN")
+                group_title="OVO engagement cycle", prefer_visible=False)
+            with background_focus_ctx(attach, tab):
+                attach.observe_identity("x", tab)
+                _navigate(tab, profile)
+                body = _read_until(attach, tab, ("关注者", "Followers", "粉丝"))
+                if is_protected_text(body):
+                    try:
+                        mark_protected(data_root, handle,
+                                       evidence="x.com/%s 个人页显示受保护文案" % handle)
+                    except Exception as exc:  # noqa: BLE001 抑制写入失败不改变停止访问的决定
+                        log(f"受保护账号写入抑制失败：{exc}", "WARN")
+                    shot = out / f"stats-{stamp}-profile.png"
+                    try:
+                        attach.screenshot(tab, str(shot))
+                        shots.append(str(shot))
+                    except Exception as exc:
+                        log(f"截图失败：{exc}", "WARN")
+                    return _protected_result(
+                        out, handle,
+                        note="protected_account：个人页显示受保护文案，已写入永久抑制并停止读数",
+                        shots=shots)
+                followers = parse_followers(body)
                 shot = out / f"stats-{stamp}-profile.png"
                 try:
                     attach.screenshot(tab, str(shot))
                     shots.append(str(shot))
                 except Exception as exc:
                     log(f"截图失败：{exc}", "WARN")
-                return _protected_result(
-                    out, handle,
-                    note="protected_account：个人页显示受保护文案，已写入永久抑制并停止读数",
-                    shots=shots)
-            followers = parse_followers(body)
-            shot = out / f"stats-{stamp}-profile.png"
-            try:
-                attach.screenshot(tab, str(shot))
-                shots.append(str(shot))
-            except Exception as exc:
-                log(f"截图失败：{exc}", "WARN")
-            if isinstance(followers, int) and followers < 50:
-                # 平台对未达 50 关注者的账号不提供曝光明细；再导航分析页只会让
-                # 用户看到个人页和分析页来回跳，所以这里直接收尾。
-                analytics_note = "账号未达 50 关注者，平台不提供曝光明细"
-            else:
-                _navigate(tab, "https://x.com/i/account_analytics")
-                body = _read_until(
-                    attach, tab,
-                    ("Impressions", "曝光量", "50 followers", "50 位粉丝", "50 个关注者"))
-                impressions = parse_impressions(body)
-                if impressions is None and ("50 followers" in body or "50 位粉丝" in body
-                                            or "50 个关注者" in body):
+                if isinstance(followers, int) and followers < 50:
+                    # 平台对未达 50 关注者的账号不提供曝光明细；再导航分析页只会让
+                    # 用户看到个人页和分析页来回跳，所以这里直接收尾。
                     analytics_note = "账号未达 50 关注者，平台不提供曝光明细"
-                shot = out / f"stats-{stamp}-analytics.png"
-                try:
-                    attach.screenshot(tab, str(shot))
-                    shots.append(str(shot))
-                except Exception as exc:
-                    log(f"截图失败：{exc}", "WARN")
+                else:
+                    _navigate(tab, "https://x.com/i/account_analytics")
+                    body = _read_until(
+                        attach, tab,
+                        ("Impressions", "曝光量", "50 followers", "50 位粉丝", "50 个关注者"))
+                    impressions = parse_impressions(body)
+                    if impressions is None and ("50 followers" in body or "50 位粉丝" in body
+                                                or "50 个关注者" in body):
+                        analytics_note = "账号未达 50 关注者，平台不提供曝光明细"
+                    shot = out / f"stats-{stamp}-analytics.png"
+                    try:
+                        attach.screenshot(tab, str(shot))
+                        shots.append(str(shot))
+                    except Exception as exc:
+                        log(f"截图失败：{exc}", "WARN")
         except Exception as exc:
             code = str(getattr(exc, "code", "") or "read_error")
             login_status = code

@@ -6,7 +6,7 @@
 
 前置: 同 publish_x.py（Chrome 调试端口 9222 + 已登录 X）。
 """
-from session_page import connect_browser, automation_page, release_page
+from session_page import connect_browser, automation_page, emulate_background_focus, release_page
 
 import argparse
 import json
@@ -72,9 +72,8 @@ def main() -> int:
             return 2
         ctx = browser.contexts[0] if browser.contexts else browser.new_context()
         page = automation_page(ctx)
-        # Growovo 局部可靠性补丁（2026-11-15）：后台标签页会因渲染节流导致点击
-        # 卡在 "stable" 检查；先把标签页提到前台，再滚动到按钮。
-        page.bring_to_front()
+        # 后台标签页用 CDP 焦点模拟解除渲染节流，不切前台窗口。
+        emulate_background_focus(page)
         page.goto(args.tweet_url, wait_until="domcontentloaded", timeout=45000)
         page.wait_for_timeout(5000)
 
