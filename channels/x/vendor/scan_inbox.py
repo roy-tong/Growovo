@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """扫描 Gmail：列出 to:me 的邮件线程概要。只读。"""
-from session_page import connect_browser, automation_page
+from session_page import connect_browser, automation_page, emulate_background_focus, release_page
 import json
 import os
 import sys
@@ -30,7 +30,7 @@ def main():
         ctx = browser.contexts[0]
         ensure_windows(browser)
         page = automation_page(ctx, ("https://mail.google.com/",))
-        page.bring_to_front()
+        emulate_background_focus(page)
         page.goto("https://mail.google.com/mail/u/0/#search/" + QUERY.replace(" ", "+"), timeout=45000)
         time.sleep(4)
         if "accounts.google.com" in page.url:

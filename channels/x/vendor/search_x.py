@@ -6,7 +6,7 @@
 时间范围不需要单独参数——直接把 since:/until: 操作符写进 query 即可，如:
   python3 search_x.py "agent observability since:2026-08-18 until:2026-08-19"
 """
-from session_page import connect_browser, automation_page, release_page
+from session_page import connect_browser, automation_page, emulate_background_focus, release_page
 import argparse
 import os
 import sys
@@ -40,7 +40,7 @@ def main() -> int:
         browser = connect_browser(p.chromium, CDP_URL)
         ctx = browser.contexts[0] if browser.contexts else browser.new_context()
         page = automation_page(ctx)
-        page.bring_to_front()
+        emulate_background_focus(page)
         q = args.query.replace(" ", "%20")
         page.goto(f"https://x.com/search?q={q}&src=typed_query&f=live", wait_until="domcontentloaded", timeout=45000)
         try:

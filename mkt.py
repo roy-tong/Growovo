@@ -1548,6 +1548,34 @@ def cmd_cycle(args):
         _emit(got)
         return 0 if got.get("ok") else 2
 
+    if args.action == "pace-status":
+        from core import aimd_pacing
+        ctrl = aimd_pacing.AimdController(
+            DATA, channel=str(getattr(args, "channel", "x") or "x"),
+            profile=str(getattr(args, "profile", "owner_attested_x_48") or "owner_attested_x_48"),
+        )
+        _emit(ctrl.status())
+        return 0
+
+    if args.action == "pace-run":
+        from core import aimd_pacing
+        from core import engagement_cycle as cycle
+        qpath = Path(str(args.queue))
+        raw = json.loads(qpath.read_text(encoding="utf-8"))
+        items = raw if isinstance(raw, list) else (raw.get("items") or raw.get("replies") or [])
+        cycle._use_session(getattr(args, "session", "") or cycle.bridge_session(cycle.load_policy(DATA)))
+        got = aimd_pacing.run_paced_queue(
+            DATA, items,
+            channel=str(getattr(args, "channel", "x") or "x"),
+            profile=str(getattr(args, "profile", "owner_attested_x_48") or "owner_attested_x_48"),
+            account=str(getattr(args, "account", "") or ""),
+            go=_execution_go(args),
+            max_items=int(getattr(args, "max_items", 480) or 480),
+            log=_log,
+        )
+        _emit(got)
+        return 0 if not str(got.get("halt_reason") or "").startswith(("hard_stop", "consecutive_errors")) else 2
+
     raise ValueError("未知 cycle 动作：%s" % args.action)
 
 
@@ -1697,6 +1725,24 @@ def cmd_supply(args):
             # "等一会儿再来" 与 "这里出错了"。
             return 4
         return 0 if got.get("ok") else 2
+
+    if args.action == "filter":
+        from core import target_filter
+        raw = json.loads(Path(str(args.file)).read_text(encoding="utf-8"))
+        items = raw if isinstance(raw, list) else (raw.get("items") or raw.get("candidates") or raw.get("replies") or [])
+        pol_path = Path(str(args.policy)) if getattr(args, "policy", "") else None
+        policy = target_filter.load(DATA, path=pol_path)
+        if policy is None:
+            raise SystemExit("未找到精准过滤策略文件（默认 data/policies/target-filter.json，或传 --policy）")
+        res = target_filter.filter_items(items, policy)
+        if getattr(args, "out", ""):
+            clean_kept = [{k: v for k, v in r.items() if k != "_filter"} for r in res["kept"]]
+            out_path = Path(str(args.out))
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(json.dumps({"items": clean_kept}, ensure_ascii=False, indent=2), encoding="utf-8")
+            res["written_to"] = str(out_path)
+        _emit(res)
+        return 0
 
     raise ValueError("未知 supply 动作：%s" % args.action)
 
@@ -3046,7 +3092,7 @@ def cmd_outcome(args):
 
 def _x_browser_payload(args):
     """解析 browser-attach 的单条正文/目标；不触碰浏览器。"""
-    if args.action == "reply":
+    if args.action in ("reply", "quote"):
         target = str(getattr(args, "tweet_url", "") or "").strip()
         text = str(getattr(args, "text", "") or "").strip()
         extra = list(getattr(args, "extra", []) or [])
@@ -3127,33 +3173,61 @@ def cmd_x(args):
             print("默认只读不落账；人工核对数字后加 --record 才写入 outcome 计数")
         return 0
 
-    # 单条 publish/reply 默认走 browser-attach：身份观测与实际执行在同一个
+    if args.action == "radar":
+        from core import kol_radar, target_filter
+        if not getattr(args, "watchlist", "") or not getattr(args, "candidates", ""):
+            print("拒绝执行：x radar 需要 --watchlist <json> 与 --candidates <json>")
+            return 1
+        wl = kol_radar.load_watchlist(Path(str(args.watchlist)))
+        raw_c = json.loads(Path(str(args.candidates)).read_text(encoding="utf-8"))
+        cands = raw_c if isinstance(raw_c, list) else (raw_c.get("items") or raw_c.get("candidates") or [])
+        fp_path = Path(str(args.filter_policy)) if getattr(args, "filter_policy", "") else None
+        fpol = target_filter.load(DATA, path=fp_path)
+        got = kol_radar.rank_opportunities(cands, wl, filter_policy=fpol, limit=int(getattr(args, "limit", 20) or 20))
+        print(json.dumps(got, ensure_ascii=False, indent=2))
+        return 0
+
+    # 单条 publish/reply/quote/article 默认走 browser-attach：身份观测与实际执行在同一个
     # WebBridge 受管标签里。调试浏览器 CDP 只保留为显式 legacy 通道。
-    if args.action in ("publish", "reply") and not getattr(args, "legacy_cdp", False):
+    if args.action in ("publish", "reply", "quote", "article") and not getattr(args, "legacy_cdp", False):
         from core import action_gateway, operations_log
         from core.action_runner import ActionError
         from core.browser_attach import BridgeError
         from core.browser_write import ActionBlocked, StopChannel
-        try:
-            target, text = _x_browser_payload(args)
-        except SystemExit as exc:
-            print(str(exc))
-            return 1
-        if not text:
-            print("拒绝执行：browser-attach 需要非空正文（--text，或 --file 里的单条 tweets[0]）")
-            return 1
-        if len(text) > 280:
-            print(f"拒绝执行：正文 {len(text)} 字符，超过 X 的 280 字符预检上限")
-            return 1
-        if args.action == "reply" and not target:
-            print("拒绝执行：browser-attach reply 需要 --tweet-url <推文 URL>")
-            return 1
+        media_paths = [str(m) for m in (getattr(args, "media", None) or []) if str(m).strip()]
+        title = str(getattr(args, "title", "") or "").strip()
+        if args.action == "article":
+            target = ""
+            body_file = str(getattr(args, "body_file", "") or "").strip()
+            text = Path(body_file).read_text(encoding="utf-8").strip() if body_file else str(getattr(args, "text", "") or "").strip()
+            if not title:
+                print("拒绝执行：browser-attach article 需要 --title <标题>")
+                return 1
+            if not text:
+                print("拒绝执行：browser-attach article 需要 --body-file <md> 或 --text <正文>")
+                return 1
+        else:
+            try:
+                target, text = _x_browser_payload(args)
+            except SystemExit as exc:
+                print(str(exc))
+                return 1
+            if not text:
+                print("拒绝执行：browser-attach 需要非空正文（--text，或 --file 里的单条 tweets[0]）")
+                return 1
+            if len(text) > 280:
+                print(f"拒绝执行：正文 {len(text)} 字符，超过 X 的 280 字符预检上限")
+                return 1
+            if args.action in ("reply", "quote") and not target:
+                print(f"拒绝执行：browser-attach {args.action} 需要 --tweet-url <推文 URL>")
+                return 1
         recorder = operations_log.LedgerRecorder(_ledger())
         try:
             rec = action_gateway.execute(
                 channel="x", action=args.action, data_dir=DATA,
                 campaign=args.campaign or "", go=_execution_go(args),
-                target=target, text=text, transport="browser-attach",
+                target=target, text=text, title=title or None,
+                media=media_paths or None, transport="browser-attach",
                 actor=getattr(args, "actor", "") or "")
         except (ActionError, ActionBlocked, StopChannel, BridgeError) as exc:
             print(f"拒绝执行：{exc}")
@@ -3177,11 +3251,52 @@ def cmd_x(args):
             return 0
         return 3 if result == "indeterminate" else 1
 
+    # x engage (follow/like) 也默认走 WebBridge 后台受管标签；仅 --legacy-cdp 走旧调试浏览器。
+    if args.action == "engage" and not getattr(args, "legacy_cdp", False):
+        from core import action_gateway, operations_log
+        from core.action_runner import ActionError
+        from core.browser_attach import BridgeError
+        from core.browser_write import ActionBlocked, StopChannel
+        extra = list(getattr(args, "extra", None) or [])
+        sub = str(extra[0]).strip().lower() if extra else ""
+        items = [str(x).strip() for x in extra[1:] if str(x).strip()]
+        if sub not in ("follow", "like") or not items:
+            print("拒绝执行：x engage 需要子动作与目标，如 follow @handle 或 like <tweet_url>")
+            return 1
+        if len(items) > 10:
+            print("拒绝执行：x engage 单次最多 10 个目标")
+            return 1
+        recorder = operations_log.LedgerRecorder(_ledger())
+        last_rc = 0
+        for raw_item in items:
+            engage_target = f"{sub}:{raw_item}"
+            try:
+                rec = action_gateway.execute(
+                    channel="x", action="engage", data_dir=DATA,
+                    campaign=args.campaign or "", go=_execution_go(args),
+                    target=engage_target, text="", transport="browser-attach",
+                    actor=raw_item.lstrip("@") if sub == "follow" else (getattr(args, "actor", "") or ""))
+            except (ActionError, ActionBlocked, StopChannel, BridgeError) as exc:
+                print(f"拒绝执行：{exc}")
+                return 1
+            print(json.dumps(rec, ensure_ascii=False, indent=1))
+            result = str(rec.get("result") or "")
+            if result not in ("committed", "dry-run", "skipped"):
+                last_rc = 3 if result == "indeterminate" else 1
+        try:
+            recorder.flush_operations(
+                DATA, channel="x", action="engage", target=",".join(items)[:200],
+                text="", campaign=args.campaign or "", go=_execution_go(args),
+                operator="cli:mkt-x:browser-attach")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[opslog] 操作日志写入失败：{exc}")
+        return last_rc
+
     previous_legacy_env = os.environ.get("MKT_X_LEGACY_CDP")
     try:
         from channels.x.adapter import run as x_run
-        if args.action in ("message", "engage") and not getattr(args, "legacy_cdp", False):
-            print("x message/engage 暂不支持 browser-attach；请显式加 --legacy-cdp（需已登录调试浏览器）")
+        if args.action == "message" and not getattr(args, "legacy_cdp", False):
+            print("x message 暂不支持 browser-attach；请显式加 --legacy-cdp（需已登录调试浏览器）")
             return 1
         endpoint = _x_legacy_endpoint(args)
         if _execution_go(args):
@@ -3241,13 +3356,14 @@ def cmd_x(args):
 
 
 def cmd_email(args):
+    legacy = bool(getattr(args, "legacy_cdp", False))
     if args.action == "inbox":
         from channels import email_cdp
-        email_cdp.scan()
+        email_cdp.scan(legacy_cdp=legacy, data_dir=DATA)
         return 0
     if args.action == "bounces":
         from channels import email_cdp
-        email_cdp.bounces()
+        email_cdp.bounces(legacy_cdp=legacy, data_dir=DATA)
         return 0
     # 写动作统一走 SMTP 队列（publish/reply/message 同一管道，campaign 区分）
     from channels.email_smtp import BatchBlocked, send_queue
@@ -3285,8 +3401,9 @@ def cmd_email(args):
 
 def cmd_reddit(args):
     from channels import reddit
+    legacy = bool(getattr(args, "legacy_cdp", False))
     if args.action == "search":
-        reddit.search(args.query, limit=args.limit)
+        reddit.search(args.query, limit=args.limit, legacy_cdp=legacy, data_dir=DATA)
         return 0
     if args.action == "reply":
         text = Path(args.text_file).read_text(encoding="utf-8").strip() \
@@ -3295,7 +3412,8 @@ def cmd_reddit(args):
         try:
             with _write_lease("reddit", getattr(args, "account", "")):
                 rec = reddit.reply(args.url, text, go=_execution_go(args), adhoc=args.adhoc,
-                                   campaign=args.campaign, ledger=_ledger(), data_dir=DATA)
+                                   campaign=args.campaign, ledger=_ledger(), data_dir=DATA,
+                                   legacy_cdp=legacy)
         except action_gateway.AccountBusy as exc:
             print(f"拒绝执行：{exc}")
             return 1
@@ -3307,7 +3425,8 @@ def cmd_reddit(args):
         try:
             with _write_lease("reddit", getattr(args, "account", "")):
                 rec = reddit.publish(args.sub, args.title, body, go=_execution_go(args), adhoc=args.adhoc,
-                                     campaign=args.campaign, ledger=_ledger(), data_dir=DATA)
+                                     campaign=args.campaign, ledger=_ledger(), data_dir=DATA,
+                                     legacy_cdp=legacy)
         except action_gateway.AccountBusy as exc:
             print(f"拒绝执行：{exc}")
             return 1
@@ -3317,8 +3436,9 @@ def cmd_reddit(args):
 
 def cmd_linkedin(args):
     from channels import linkedin
+    legacy = bool(getattr(args, "legacy_cdp", False))
     if args.action == "search":
-        linkedin.search(args.keywords, limit=args.limit)
+        linkedin.search(args.keywords, limit=args.limit, legacy_cdp=legacy, data_dir=DATA)
         return 0
     if args.action == "message":
         note = Path(args.note_file).read_text(encoding="utf-8").strip() \
@@ -3327,7 +3447,8 @@ def cmd_linkedin(args):
         try:
             with _write_lease("linkedin", getattr(args, "account", "")):
                 rec = linkedin.message(args.url, note, go=_execution_go(args), adhoc=args.adhoc,
-                                       campaign=args.campaign, ledger=_ledger(), data_dir=DATA)
+                                       campaign=args.campaign, ledger=_ledger(), data_dir=DATA,
+                                       legacy_cdp=legacy)
         except action_gateway.AccountBusy as exc:
             print(f"拒绝执行：{exc}")
             return 1
@@ -3345,6 +3466,26 @@ def cmd_github(args):
         return 0
     if args.action == "inbox":
         github.inbox(args.repo)
+        return 0
+    if args.action == "awesome-check":
+        from core import awesome_pr
+        if not args.repo or not getattr(args, "product_repo", ""):
+            print("拒绝执行：github awesome-check 需要 --repo <awesome_owner/repo> 与 --product-repo <owner/repo>")
+            return 1
+        got = awesome_pr.check_target(
+            args.repo, args.product_repo,
+            product_stars=getattr(args, "product_stars", None),
+        )
+        print(json.dumps(got, ensure_ascii=False, indent=2))
+        return 0 if got.get("ok") else 1
+    if args.action == "awesome-status":
+        from core import awesome_pr
+        refs = [str(x) for x in (getattr(args, "pr", None) or []) if str(x).strip()]
+        if not refs:
+            print("拒绝执行：github awesome-status 需要至少一个 --pr <owner/repo#N 或 URL>")
+            return 1
+        got = awesome_pr.check_open_prs(refs)
+        print(json.dumps(got, ensure_ascii=False, indent=2))
         return 0
     if args.action == "reply":
         text = Path(args.text_file).read_text(encoding="utf-8").strip() \
@@ -3367,11 +3508,12 @@ def cmd_github(args):
 
 def cmd_hn(args):
     from channels import hn
+    legacy = bool(getattr(args, "legacy_cdp", False))
     if args.action == "search":
         hn.search(args.query, limit=args.limit)
         return 0
     if args.action == "inbox":
-        hn.inbox()
+        hn.inbox(legacy_cdp=legacy, data_dir=DATA)
         return 0
     text = Path(args.text_file).read_text(encoding="utf-8").strip() \
         if args.text_file else (args.text or "")
@@ -3381,10 +3523,11 @@ def cmd_hn(args):
             if args.action == "publish":
                 rec = hn.publish(args.title, url=args.url, text=text or None,
                                  go=_execution_go(args), adhoc=args.adhoc, campaign=args.campaign,
-                                 ledger=_ledger(), data_dir=DATA)
+                                 ledger=_ledger(), data_dir=DATA, legacy_cdp=legacy)
             else:  # reply
                 rec = hn.reply(args.item, text, go=_execution_go(args), adhoc=args.adhoc,
-                               campaign=args.campaign, ledger=_ledger(), data_dir=DATA)
+                               campaign=args.campaign, ledger=_ledger(), data_dir=DATA,
+                               legacy_cdp=legacy)
     except action_gateway.AccountBusy as exc:
         print(f"拒绝执行：{exc}")
         return 1
@@ -4046,6 +4189,7 @@ def cmd_action(args):
             extra=args.extra, routine=args.routine, account=args.account,
             platform_user_id=args.platform_user_id or None,
             transport=transport, actor=getattr(args, "actor", "") or "",
+            media=[str(m) for m in (getattr(args, "media", None) or []) if str(m).strip()] or None,
             legacy_cdp=bool(getattr(args, "legacy_cdp", False)))
     except (ActionError, ActionBlocked, StopChannel, BridgeError) as exc:
         raise SystemExit(f"动作拒跑：{exc}")

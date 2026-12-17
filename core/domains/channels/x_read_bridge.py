@@ -8,10 +8,31 @@ from __future__ import annotations
 import os
 from typing import Any, Dict, List
 
-from core.browser_attach import BrowserAttach
+from core.browser_attach import BrowserAttach, background_focus_ctx
 from core.bridge import wb
 
 LEGACY_ENV = "MKT_X_LEGACY_CDP"
+
+_JS_READ_ARTICLES = r"""
+    (() => {
+      const clean = s => String(s || "").replace(/\s+/g, " ").trim();
+      return Array.from(document.querySelectorAll('article[data-testid="tweet"]')).map(article => {
+        const link = article.querySelector('a[href*="/status/"]');
+        const time = article.querySelector('time');
+        const author = article.querySelector('[data-testid="User-Name"]');
+        const labels = Array.from(article.querySelectorAll('button[aria-label], [role="button"][aria-label]'))
+          .map(b => b.getAttribute('aria-label') || b.innerText || '');
+        return {
+          url: link ? new URL(link.getAttribute("href"), location.href).href : "",
+          text: clean(article.innerText),
+          author: clean(author ? author.innerText : ""),
+          created_at: time ? (time.getAttribute("datetime") || clean(time.textContent)) : "",
+          labels: labels,
+        };
+      });
+    })()
+    """
+wb.register_read_script(_JS_READ_ARTICLES)
 
 
 def legacy_enabled() -> bool:
@@ -26,8 +47,12 @@ def read_session(*, site: str = "x.com"):
 def open_x(data_dir, url: str, *, group_title: str = "OVO X read"):
     attach = BrowserAttach()
     tab = attach.ensure_managed_tab(
-        data_dir, "x", url, group_title=group_title, prefer_visible=True)
+        data_dir, "x", url, group_title=group_title, prefer_visible=False)
     return attach, tab
+
+
+def background_focus(attach, tab):
+    return background_focus_ctx(attach, tab)
 
 
 def navigate(tab, url: str) -> Any:
@@ -61,24 +86,5 @@ def assert_ready(attach, tab) -> None:
 
 
 def read_articles(attach, tab) -> List[Dict[str, Any]]:
-    script = r"""
-    (() => {
-      const clean = s => String(s || "").replace(/\s+/g, " ").trim();
-      return Array.from(document.querySelectorAll('article[data-testid="tweet"]')).map(article => {
-        const link = article.querySelector('a[href*="/status/"]');
-        const time = article.querySelector('time');
-        const author = article.querySelector('[data-testid="User-Name"]');
-        const labels = Array.from(article.querySelectorAll('button[aria-label], [role="button"][aria-label]'))
-          .map(b => b.getAttribute('aria-label') || b.innerText || '');
-        return {
-          url: link ? new URL(link.getAttribute("href"), location.href).href : "",
-          text: clean(article.innerText),
-          author: clean(author ? author.innerText : ""),
-          created_at: time ? (time.getAttribute("datetime") || clean(time.textContent)) : "",
-          labels: labels,
-        };
-      });
-    })()
-    """
-    rows = attach.eval(tab, script)
+    rows = attach.eval(tab, _JS_READ_ARTICLES)
     return rows if isinstance(rows, list) else []

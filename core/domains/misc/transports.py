@@ -109,20 +109,20 @@ CHANNEL_TRANSPORTS = {
         "message": ["protocol", "esp-api", "browser-cdp", "semi-auto-ui"],
         "publish": ["protocol", "esp-api", "browser-cdp", "semi-auto-ui"],
         "reply": ["protocol", "esp-api", "browser-cdp", "semi-auto-ui"],
-        "inbox": ["browser-cdp", "protocol"],   # protocol=IMAP（预留）
-        "*": ["browser-cdp"],
+        "inbox": ["browser-attach", "browser-cdp", "protocol"],   # protocol=IMAP（预留）
+        "*": ["browser-attach", "browser-cdp"],
     },
     "reddit": {
         "search": ["rss-public", "browser-cdp", "api"],
-        "*": ["browser-cdp", "api", "semi-auto-ui"],
+        "*": ["browser-attach", "browser-cdp", "api", "semi-auto-ui"],
     },
-    "linkedin": {"*": ["browser-cdp", "semi-auto-ui"]},  # 无个人 API；半自动即兜底
+    "linkedin": {"*": ["browser-attach", "browser-cdp", "semi-auto-ui"]},  # 无个人 API；半自动即兜底
     "github": {"*": ["api", "browser-attach", "semi-auto-ui"]},  # api 即写读主通道；限额耗尽/无 token 时人工 web UI 兜底
     "discord": {"*": ["browser-attach", "semi-auto-ui"]},  # 无官方 bot 授权；只走操作者会话
     "hn": {
-        # search 走 Algolia 公开只读 API；读回复、提交、回复走 CDP（channels/hn.py）。
+        # search 走 Algolia 公开只读 API；读回复、提交、回复默认走 WebBridge 后台页（可显式 legacy CDP）。
         "search": ["hn-algolia", "browser-cdp"],
-        "*": ["browser-cdp", "semi-auto-ui"],
+        "*": ["browser-attach", "browser-cdp", "semi-auto-ui"],
     },
     "douyin": {
         # 官方 CLI 是唯一写通道；浏览器半自动只做人工兜底，不伪装成可执行路线。

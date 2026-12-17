@@ -11,7 +11,7 @@
 前置: 双击 launch_x.command 重启 Chrome（带 --remote-debugging-port=9222），
 并确认 x.com 已登录。脚本不保存任何凭据。
 """
-from session_page import connect_browser, automation_page, release_page
+from session_page import connect_browser, automation_page, emulate_background_focus, release_page
 
 import argparse
 import json
@@ -263,7 +263,7 @@ def run_check() -> int:
             return 2
         ctx = browser.contexts[0] if browser.contexts else browser.new_context()
         page = automation_page(ctx)
-        page.bring_to_front()  # 后台标签页渲染节流会让发帖按钮卡在 stable 检查
+        emulate_background_focus(page)  # CDP 焦点模拟解除后台渲染节流，不切前台窗口
         ok = verify_login(page)
         log("X 登录态正常，可以发布" if ok else "X 未登录或页面结构变化，请人工检查 x.com")
         release_page(page)
@@ -311,7 +311,7 @@ def main() -> int:
             return 2
         ctx = browser.contexts[0] if browser.contexts else browser.new_context()
         page = automation_page(ctx)
-        page.bring_to_front()  # 后台标签页渲染节流会让发帖按钮卡在 stable 检查
+        emulate_background_focus(page)  # CDP 焦点模拟解除后台渲染节流，不切前台窗口
 
         if args.check:
             ok = verify_login(page)

@@ -160,7 +160,25 @@ def guarded_click(session, selector, *, first=False):
     return session.click(selector, first=first)
 
 
+def emulate_background_focus(page, enabled: bool = True) -> bool:
+    """用 CDP 焦点模拟解除后台标签渲染节流，不激活标签、不抢前台焦点。"""
+    if hasattr(page, "set_background_focus"):
+        try:
+            return bool(page.set_background_focus(enabled))
+        except Exception:
+            return False
+    from channels.x.vendor.session_page import emulate_background_focus as _emulate
+    return _emulate(page, enabled=enabled)
+
+
 def release_page(page):
+    if hasattr(page, "release_background_focus"):
+        try:
+            page.release_background_focus()
+        except Exception:
+            pass
+    elif getattr(page, "_ovo_focus_cdp", None) is not None:
+        emulate_background_focus(page, False)
     return None
 
 

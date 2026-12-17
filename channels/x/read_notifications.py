@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from core.browser_attach import BrowserAttach
+from core.browser_attach import BrowserAttach, background_focus_ctx
 from core.bridge import wb
 from core.storage import FileLock
 
@@ -81,25 +81,26 @@ def read(out_dir, *, data_dir=None, scrolls: int = 8, log=print) -> Dict[str, An
         attach = BrowserAttach()
         tab = attach.ensure_managed_tab(
             data_root, "x", NOTIFICATIONS_URL,
-            group_title="OVO X read", prefer_visible=True)
-        identity = attach.observe_identity("x", tab)
-        handle = str(identity.get("handle") or "")
-        extract = _JS_EXTRACT.replace("@elliwoodtong", "@" + handle) if handle else _JS_EXTRACT
-        _navigate(tab, NOTIFICATIONS_URL)
-        _read_until(attach, tab, ("通知", "Notifications"), timeout_sec=20)
-        seen: Dict[str, set] = {"follows": set(), "replies": set(), "likes": set()}
-        for index in range(max(1, int(scrolls))):
-            payload = wb.js(tab, extract)
-            try:
-                parsed = json.loads(payload) if isinstance(payload, str) else (payload or {})
-            except ValueError:
-                parsed = {}
-            for key in seen:
-                for item in (parsed.get(key) or []):
-                    seen[key].add(str(item))
-            if index + 1 < scrolls:
-                wb.js(tab, "window.scrollBy(0, 2600); 'ok'")
-                wb.time.sleep(1.0)
+            group_title="OVO X read", prefer_visible=False)
+        with background_focus_ctx(attach, tab):
+            identity = attach.observe_identity("x", tab)
+            handle = str(identity.get("handle") or "")
+            extract = _JS_EXTRACT.replace("@elliwoodtong", "@" + handle) if handle else _JS_EXTRACT
+            _navigate(tab, NOTIFICATIONS_URL)
+            _read_until(attach, tab, ("通知", "Notifications"), timeout_sec=20)
+            seen: Dict[str, set] = {"follows": set(), "replies": set(), "likes": set()}
+            for index in range(max(1, int(scrolls))):
+                payload = wb.js(tab, extract)
+                try:
+                    parsed = json.loads(payload) if isinstance(payload, str) else (payload or {})
+                except ValueError:
+                    parsed = {}
+                for key in seen:
+                    for item in (parsed.get(key) or []):
+                        seen[key].add(str(item))
+                if index + 1 < scrolls:
+                    wb.js(tab, "window.scrollBy(0, 2600); 'ok'")
+                    wb.time.sleep(1.0)
         items = {key: sorted(values) for key, values in seen.items()}
         result = {
             "schema": "growovo.x-interactions/1",

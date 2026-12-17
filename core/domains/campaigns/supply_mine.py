@@ -206,6 +206,7 @@ def mine_github(data_dir, *, queries: Optional[Sequence[str]] = None,
             "kept": len(rows),
             "skipped_pr": sum(1 for it in items if it.get("is_pr")),
         })
+    all_rows, precision_meta = _apply_precision_filter(data_dir, all_rows)
     stamped = with_access(all_rows, adapter="growovo.gh-search", platform="github",
                           access_basis=ACCESS_OFFICIAL_API,
                           fetched_at=now.isoformat(timespec="seconds"))
@@ -218,8 +219,29 @@ def mine_github(data_dir, *, queries: Optional[Sequence[str]] = None,
                                            "access_source": access_source()})
     return {"ok": bool(merged.get("ok")), "merge": merged, "stopped": stopped,
             "strategy": _strategy_brief(strat),
+            "precision_filter": precision_meta,
             "rows": len(all_rows), "queries": report,
             "access": {"rows": len(stamped), "source": access_source()}}
+
+
+def _apply_precision_filter(data_dir, rows: List[Dict[str, Any]]) -> tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    from core.domains.policies import target_filter
+    policy = target_filter.load(data_dir)
+    if policy is None:
+        return rows, {"active": False, "kept": len(rows), "dropped": 0, "reasons": {}}
+    res = target_filter.filter_items(rows, policy)
+    kept = []
+    for row in res["kept"]:
+        clean = {k: v for k, v in row.items() if k != "_filter"}
+        kept.append(clean)
+    return kept, {
+        "active": True,
+        "policy_source": res.get("policy_source") or "",
+        "kept": res["kept_count"],
+        "dropped": res["dropped_count"],
+        "by_track": res["summary_by_track"],
+        "reasons": res["summary_by_reason"],
+    }
 
 
 def _strategy_brief(strat: Dict[str, Any]) -> Dict[str, Any]:
@@ -388,127 +410,130 @@ def mine_x(data_dir, *, queries: Optional[Sequence[str]] = None,
            strat: Optional[Dict[str, Any]] = None,
            strategy_name: Optional[str] = None) -> Dict[str, Any]:
     """在已打开的 X 标签页上跑搜索并合并入池；找不到标签页返回 tab_not_found。"""
-    from core.browser_attach import BridgeError, BrowserAttach
+    from core.browser_attach import BridgeError, BrowserAttach, background_focus_ctx
 
     strat = strat or strategy(data_dir, strategy_name)
     queries = list(queries or strat["x_queries"])
     now = now or datetime.now().astimezone()
     bridge = attach or BrowserAttach(session)
     try:
-        tab = bridge.attach_site("x", prefer_visible=True)
+        tab = bridge.attach_site("x", prefer_visible=False)
     except BridgeError as exc:
         return {"ok": False, "reason": exc.code, "message": exc.message,
                 "queries": [], "rows": 0}
-    identity = ""
-    try:
-        observed = bridge.observe_identity("x", tab) or {}
-        identity = str(observed.get("handle") or observed.get("screen_name") or "")
-    except Exception:
+    with background_focus_ctx(bridge, tab):
         identity = ""
-
-    guard = write_window_active(data_dir, now=now)
-    if guard:
-        # `skipped` 是判决而不是失败：调用点必须能把"按策略等一会儿"和"挖矿失败"
-        # 分开记，否则一次正确的跳过会被写成 blocked / 非零退出码。
-        return {"ok": False, "skipped": True, "reason": "wave_active", "detail": guard,
-                "identity": identity, "tab": tab, "queries": [], "rows": 0}
-
-    budget = search_budget.check(data_dir, now=now)
-    if not budget["ok"]:
-        return {"ok": False, "skipped": True, "reason": budget["reason"],
-                "identity": identity, "tab": tab, "queries": [], "rows": 0,
-                "search_budget": budget}
-
-    report: List[Dict[str, Any]] = []
-    all_rows: List[Dict[str, Any]] = []
-    stop_reason = ""
-    clock = now
-    for index, query in enumerate(queries):
-        gate = search_budget.check(data_dir, now=clock)
-        if gate.get("wait_sec"):
-            # 最小间隔要等；把等待时间推进到本地时钟，后续预算判断才准。
-            pause = float(gate["wait_sec"])
-            sleep(pause)
-            clock = clock + timedelta(seconds=pause)
-            gate = search_budget.check(data_dir, now=clock)
-        if not gate["ok"]:
-            stop_reason = gate["reason"]
-            break
-        if index and gap:
-            sleep(float(gap))
-        url = "https://x.com/search?q=%s&f=live" % quote(query)
         try:
-            bridge.route_spa(tab, url)
-        except Exception as exc:
-            report.append({"query": query[:80], "ok": False, "error": str(exc)[:200]})
-            continue
-        try:
-            page_text = bridge.eval(
-                tab, "document.body ? document.body.innerText.slice(0, 4000) : ''")
+            observed = bridge.observe_identity("x", tab) or {}
+            identity = str(observed.get("handle") or observed.get("screen_name") or "")
         except Exception:
-            page_text = ""
-        if search_budget.is_rate_limited_text(page_text):
-            search_budget.cooldown(data_dir, now=now)
-            report.append({"query": query[:80], "ok": False, "error": "rate_limited"})
-            stop_reason = "rate_limited"
-            break
-        search_budget.consume(data_dir, now=clock)
-        posts: List[Dict[str, Any]] = []
-        seen = set()
-        for attempt in range(8):
-            sleep(0.5 if attempt < 2 else 0.8)
+            identity = ""
+
+        guard = write_window_active(data_dir, now=now)
+        if guard:
+            # `skipped` 是判决而不是失败：调用点必须能把"按策略等一会儿"和"挖矿失败"
+            # 分开记，否则一次正确的跳过会被写成 blocked / 非零退出码。
+            return {"ok": False, "skipped": True, "reason": "wave_active", "detail": guard,
+                    "identity": identity, "tab": tab, "queries": [], "rows": 0}
+
+        budget = search_budget.check(data_dir, now=now)
+        if not budget["ok"]:
+            return {"ok": False, "skipped": True, "reason": budget["reason"],
+                    "identity": identity, "tab": tab, "queries": [], "rows": 0,
+                    "search_budget": budget}
+
+        report: List[Dict[str, Any]] = []
+        all_rows: List[Dict[str, Any]] = []
+        stop_reason = ""
+        clock = now
+        for index, query in enumerate(queries):
+            gate = search_budget.check(data_dir, now=clock)
+            if gate.get("wait_sec"):
+                # 最小间隔要等；把等待时间推进到本地时钟，后续预算判断才准。
+                pause = float(gate["wait_sec"])
+                sleep(pause)
+                clock = clock + timedelta(seconds=pause)
+                gate = search_budget.check(data_dir, now=clock)
+            if not gate["ok"]:
+                stop_reason = gate["reason"]
+                break
+            if index and gap:
+                sleep(float(gap))
+            url = "https://x.com/search?q=%s&f=live" % quote(query)
             try:
-                got = bridge.eval(tab, X_EXTRACT)
+                bridge.route_spa(tab, url)
             except Exception as exc:
                 report.append({"query": query[:80], "ok": False, "error": str(exc)[:200]})
-                got = None
-            if isinstance(got, list):
-                for post in got:
-                    if post.get("id") and post["id"] not in seen:
-                        seen.add(post["id"])
-                        posts.append(post)
-            if len(posts) >= limit:
+                continue
+            try:
+                page_text = bridge.eval(
+                    tab, "document.body ? document.body.innerText.slice(0, 4000) : ''")
+            except Exception:
+                page_text = ""
+            if search_budget.is_rate_limited_text(page_text):
+                search_budget.cooldown(data_dir, now=now)
+                report.append({"query": query[:80], "ok": False, "error": "rate_limited"})
+                stop_reason = "rate_limited"
                 break
-            if attempt in (2, 4):
+            search_budget.consume(data_dir, now=clock)
+            posts: List[Dict[str, Any]] = []
+            seen = set()
+            for attempt in range(8):
+                sleep(0.5 if attempt < 2 else 0.8)
                 try:
-                    bridge.eval(tab, "window.scrollBy(0, 1200); true")
-                except Exception:
-                    pass
-        rows = x_rows(posts[:limit], query, strat)
-        all_rows.extend(rows)
-        report.append({"query": query[:80], "ok": True,
-                       "returned": len(posts), "kept": len(rows)})
-    stamped = with_access(all_rows, adapter="growovo.x-search", platform="x",
-                          access_basis=ACCESS_CDP_VISIBLE_PAGE,
-                          fetched_at=now.isoformat(timespec="seconds"))
-    merged = supply_pool.merge(data_dir, stamped, source="x-search",
-                               now=now, profile=profile, ledger=ledger,
-                               build_note={"kind": "x", "at": now.isoformat(timespec="seconds"),
-                                           "identity": identity,
-                                           "queries": len(queries), "kept": len(all_rows),
-                                           "strategy": strat.get("name"),
-                                           "strategy_source": strat.get("source"),
-                                           "access_source": access_source()})
-    koc = {"ok": False, "reason": "no_rows"} if not all_rows else supply_pool.koc_merge(
-        data_dir,
-        [{"handle": row["actor"], "best_url": row["target"],
-          "topics": [str(t) for t in row.get("tags") or [] if not str(t).startswith("x-")]}
-         for row in all_rows],
-        source="x-search", now=now, profile=profile)
-    # 每轮结束回首页：下一波永远从首页起步，不继承搜索页或个人页状态。
-    # 回落失败必须留在结果里：吞掉它就是那次"首条原创写成 unknown"的原样复发，
-    # 而且下一波会从搜索页起步，没人能看出为什么。
-    try:
-        bridge.route_spa(tab, "https://x.com/home")
-        tab_reset = "ok"
-    except Exception as exc:  # noqa: BLE001 回落失败不能打断已经拿到的语料
-        tab_reset = "failed: %s" % str(exc)[:200]
-    return {"ok": bool(merged.get("ok")), "tab_reset": tab_reset,
-            "identity": identity, "tab": tab, "strategy": _strategy_brief(strat),
-            "merge": merged, "rows": len(all_rows), "koc": koc, "queries": report,
-            "stop_reason": stop_reason,
-            "access": {"rows": len(stamped), "source": access_source()},
-            "search_budget": search_budget.check(data_dir, now=now)}
+                    got = bridge.eval(tab, X_EXTRACT)
+                except Exception as exc:
+                    report.append({"query": query[:80], "ok": False, "error": str(exc)[:200]})
+                    got = None
+                if isinstance(got, list):
+                    for post in got:
+                        if post.get("id") and post["id"] not in seen:
+                            seen.add(post["id"])
+                            posts.append(post)
+                if len(posts) >= limit:
+                    break
+                if attempt in (2, 4):
+                    try:
+                        bridge.eval(tab, "window.scrollBy(0, 1200); true")
+                    except Exception:
+                        pass
+            rows = x_rows(posts[:limit], query, strat)
+            all_rows.extend(rows)
+            report.append({"query": query[:80], "ok": True,
+                           "returned": len(posts), "kept": len(rows)})
+        all_rows, precision_meta = _apply_precision_filter(data_dir, all_rows)
+        stamped = with_access(all_rows, adapter="growovo.x-search", platform="x",
+                              access_basis=ACCESS_CDP_VISIBLE_PAGE,
+                              fetched_at=now.isoformat(timespec="seconds"))
+        merged = supply_pool.merge(data_dir, stamped, source="x-search",
+                                   now=now, profile=profile, ledger=ledger,
+                                   build_note={"kind": "x", "at": now.isoformat(timespec="seconds"),
+                                               "identity": identity,
+                                               "queries": len(queries), "kept": len(all_rows),
+                                               "strategy": strat.get("name"),
+                                               "strategy_source": strat.get("source"),
+                                               "access_source": access_source()})
+        koc = {"ok": False, "reason": "no_rows"} if not all_rows else supply_pool.koc_merge(
+            data_dir,
+            [{"handle": row["actor"], "best_url": row["target"],
+              "topics": [str(t) for t in row.get("tags") or [] if not str(t).startswith("x-")]}
+             for row in all_rows],
+            source="x-search", now=now, profile=profile)
+        # 每轮结束回首页：下一波永远从首页起步，不继承搜索页或个人页状态。
+        # 回落失败必须留在结果里：吞掉它就是那次"首条原创写成 unknown"的原样复发，
+        # 而且下一波会从搜索页起步，没人能看出为什么。
+        try:
+            bridge.route_spa(tab, "https://x.com/home")
+            tab_reset = "ok"
+        except Exception as exc:  # noqa: BLE001 回落失败不能打断已经拿到的语料
+            tab_reset = "failed: %s" % str(exc)[:200]
+        return {"ok": bool(merged.get("ok")), "tab_reset": tab_reset,
+                "identity": identity, "tab": tab, "strategy": _strategy_brief(strat),
+                "precision_filter": precision_meta,
+                "merge": merged, "rows": len(all_rows), "koc": koc, "queries": report,
+                "stop_reason": stop_reason,
+                "access": {"rows": len(stamped), "source": access_source()},
+                "search_budget": search_budget.check(data_dir, now=now)}
 
 
 # ---- 内容角度卡 -----------------------------------------------------------

@@ -3,24 +3,25 @@
   "route": "owner_attested_session",
   "platform": "github",
   "transport": "browser-attach",
-  "approved_by": "roy (user instruction 2026-12-04 11:42: 授权续期并执行 Growovo 发布)",
-  "approved_at": "2026-12-04T11:42:00+08:00",
-  "window_start": "2026-11-20T22:00:00+08:00",
-  "window_end": "2026-12-11T23:59:00+08:00",
+  "approved_by": "roy (user instruction 2026-12-15: 英文为主语言，授予7天自主执行权限，今天启动全量)",
+  "approved_at": "2026-12-15T11:15:00+08:00",
+  "window_start": "2026-12-15T11:15:00+08:00",
+  "window_end": "2026-12-22T23:59:00+08:00",
   "scopes": [
-    "github:reply"
+    "github:reply",
+    "github:pr"
   ],
   "account": "roy-tong",
   "stop_conditions": [
     "GitHub API 返回 403、429、abuse、422 连续 2 次：立即停止 GitHub 渠道并写 state 状态文件",
     "同一仓库同一夜最多 1 条公开评论：超出即跳过",
-    "评论正文没有针对该 issue 的具体内容：丢弃，不发泛泛回复",
+    "评论正文没有针对该 issue 的具体内容或未命中双旗舰强痛点关键词：丢弃，不发泛泛回复",
     "写入后回读（issue 评论列表）找不到该正文：记 indeterminate，不重发",
-    "浏览器掉线或登录态失效：停止全部外发，等待 Owner 恢复"
+    "Awesome PR 提交前必须核验仓库活跃未归档并遵守 CONTRIBUTING.md 格式"
   ],
   "notes": [
-    "GitHub 写入走已认证的 gh CLI + 浏览器会话双通道：身份由会话观测，回读以评论区为准。",
-    "不修改他人 issue 状态、不合并 PR、不改仓库代码。"
+    "GitHub 写入走已认证的 gh CLI + 浏览器会话双通道：身份由会话观测，回读以公开页面/API 为准。",
+    "不修改他人 issue 状态、不强制合并他人 PR、不向归档或无关基础软件仓发评。"
   ],
   "revoked": false
 }

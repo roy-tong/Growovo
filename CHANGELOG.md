@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.20.0 — 2026-12-17
+
+### Added
+
+- **WebBridge Background-Tab Reliability & X Rich Primitives** (`core/domains/channels/webbridge_page.py`, `core/bridge/x_engine.py`, `core/domains/channels/x_article.py`): adds background-tab focus emulation and task-scoped Draft.js `Input.insertText` fallback, pre-dispatch claim release (`not_dispatched`) for local UI input errors, validated media upload (`--media`), native quote tweets (`mkt x quote`), and lint-gated X Articles (`mkt x article`, `growovo.x-article/1`).
+- **Precision Target Filter, AIMD Pacing, Awesome PR Preflight & KOL Radar** (`core/domains/policies/target_filter.py`, `core/domains/scheduler/aimd_pacing.py`, `core/domains/campaigns/awesome_pr.py`, `core/domains/growth/kol_radar.py`): adds multi-keyword pain/repo/actor filtering (`growovo.target-filter/1`), persistent AIMD pacing with automatic 429 cooldown/downshift (`growovo.aimd-pacing/1`), Awesome directory `CONTRIBUTING.md` & duplicate PR preflight (`growovo.awesome-pr-check/1`), and 30-minute golden-window KOL watchlist ranking (`growovo.kol-radar/1`).
+
+### Verification
+
+- 3313 offline unit tests and `mkt.py demo` pass, including `FIX-08` relationship memory transaction/dedup regressions and WebBridge background-tab tests.
+
 ## 1.19.1 — 2026-12-15
 
 ### Fixed

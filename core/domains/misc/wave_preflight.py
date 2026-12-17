@@ -11,7 +11,8 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from core.browser_attach import (IDENTITY_ATTEMPTS, IDENTITY_RETRY_DELAY,
-                             BridgeError, observe_identity_with_retry)
+                             BridgeError, background_focus_ctx,
+                             observe_identity_with_retry)
 
 HOME_URLS = {
     "x": "https://x.com/home",
@@ -65,7 +66,7 @@ def check(policy: Dict[str, Any], *, attach=None, session: Optional[str] = None,
                     tab = attach.ensure_managed_tab(
                         Path(data_dir), site, HOME_URLS[site],
                         group_title="OVO engagement cycle",
-                        prefer_visible=(site == "x"))
+                        prefer_visible=False)
                     row["repaired"] = True
                     log("[preflight/%s] 重建受管标签：%s" % (site, tab))
                 except Exception as exc2:  # noqa: BLE001 - 重建失败按不可用处理
@@ -104,10 +105,11 @@ def check(policy: Dict[str, Any], *, attach=None, session: Optional[str] = None,
                 last_error = ("login_required", "页面停在登录页：%s" % url[:200])
                 continue
             try:
-                identity = observe_identity_with_retry(
-                    attach, site, tab, attempts=identity_attempts,
-                    delay=identity_delay, sleep=sleep,
-                    log=lambda msg: log("[preflight] " + msg))
+                with background_focus_ctx(attach, tab):
+                    identity = observe_identity_with_retry(
+                        attach, site, tab, attempts=identity_attempts,
+                        delay=identity_delay, sleep=sleep,
+                        log=lambda msg: log("[preflight] " + msg))
                 row.update(ok=True, handle=identity.get("handle") or "")
                 break
             except BridgeError as exc:

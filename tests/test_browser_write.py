@@ -72,7 +72,7 @@ class HiddenXTabTest(unittest.TestCase):
                 browser_write.execute("x", "publish", Path(tmp), text="hello", go=True)
 
         self.assertEqual(ctx.exception.code, "tab_hidden")
-        self.assertTrue(fake.ensure_managed_tab.call_args.kwargs.get("prefer_visible"))
+        self.assertFalse(fake.ensure_managed_tab.call_args.kwargs.get("prefer_visible"))
         fake.observe_identity.assert_not_called()
         auth.assert_not_called()
 

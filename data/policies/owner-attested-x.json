@@ -3,21 +3,47 @@
   "route": "owner_attested_session",
   "platform": "x",
   "transport": "browser-attach",
-  "approved_by": "roy (user instruction 2026-12-04 11:42: 授权续期并执行 Growovo 发布)",
-  "approved_at": "2026-12-04T11:42:00+08:00",
-  "window_start": "2026-11-20T22:00:00+08:00",
-  "window_end": "2026-12-11T23:59:00+08:00",
+  "approved_by": "roy (user instruction 2026-12-15: 英文为主语言，授予7天自主执行权限，今天启动全量，优化X节奏至45-48条/小时)",
+  "approved_at": "2026-12-15T11:15:00+08:00",
+  "window_start": "2026-12-15T11:15:00+08:00",
+  "window_end": "2026-12-22T23:59:00+08:00",
+  "renewals": [
+    {
+      "at": "2026-12-14T09:26:56+08:00",
+      "by": "roy (user instruction 2026-12-14)",
+      "previous_approved_by": "roy (user instruction 2026-12-04 11:42: 授权续期并执行 Growovo 发布)",
+      "previous_window_end": "2026-12-11T23:59:00+08:00",
+      "window_end": "2026-12-14T23:59:00+08:00",
+      "scopes": [
+        "x:publish",
+        "x:reply"
+      ],
+      "note": "本轮只续 x:publish 与 x:reply，不含 x:message；2026-12-11 23:59 至本次续期之间窗口关闭，续期不追溯覆盖。"
+    },
+    {
+      "at": "2026-12-15T11:15:00+08:00",
+      "by": "roy (user instruction 2026-12-15)",
+      "previous_approved_by": "roy (user instruction 2026-12-14)",
+      "previous_window_end": "2026-12-14T23:59:00+08:00",
+      "window_end": "2026-12-22T23:59:00+08:00",
+      "scopes": [
+        "x:publish",
+        "x:reply"
+      ],
+      "note": "7天英文为主双旗舰（Verovo + Vidovo）自主全量推广窗口；支持在单次作业 policy_overrides 内启用 AIMD 45-48/h 节奏与自动429降档，不含 x:message。"
+    }
+  ],
   "scopes": [
     "x:publish",
-    "x:reply",
-    "x:message"
+    "x:reply"
   ],
   "account": "@elliwoodtong",
   "stop_conditions": [
-    "X 出现验证码、手机号验证、automation 提示、429 或账号异常：立即停止 X 渠道并写 state 状态文件",
+    "X 出现验证码、手机号验证、automation 提示或账号异常：立即停止 X 渠道并写 state 状态文件",
+    "首次出现 429 或软限流提示：AIMD 自动冷却 15 分钟并降档至 30/h（120s 间隔）运行 60 分钟；2 小时内第二次 429 立即停批 60 分钟并锁回 25/h",
     "公告横幅（banner）命中任一风控词：该条记 rejected，本波不再碰 X",
-    "单小时 X 写动作达到策略上限：本小时剩余动作顺延，不补发",
-    "任一对象已在本夜被触达 2 次：不再回复该对象",
+    "单日 X 共享动作（publish + reply）达到 480（预留 20 条缓冲）：当日停止新增非入站外发",
+    "任一非入站对象在 24 小时内已被触达 2 次：不再回复该对象",
     "内容没有可核实的来源或属于编造案例：当场丢弃，不用占位内容凑数",
     "浏览器掉线或登录态失效：停止全部外发，等待 Owner 恢复，不重试登录"
   ],
@@ -25,7 +51,7 @@
     "本授权只覆盖 owner 已登录浏览器内可见的会话操作，不是平台许可路线，也不承诺账号安全。",
     "不读取、导出或保存 cookies、令牌、密码；页面内只观测当前账号 ID 与 handle。",
     "真实发送与否由调用方 go 参数决定；授权本身不触发任何动作。",
-    "2026-11-26 20:00 用户明确要求今晚执行300条活动并允许其余量用于私信，新增 x:message；仅限已审查对象与正文，先做 dry-run。"
+    "2026-12-15 11:15：按 Owner 指令开启 7 天双旗舰英文为主全量窗口（2026-12-15 至 2026-12-22 23:59）。"
   ],
   "revoked": false
 }

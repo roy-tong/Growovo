@@ -43,7 +43,7 @@ def check_gmail():
 
 def check_x(data_dir, action="publish"):
     from core import action_resolution
-    from core.browser_attach import BrowserAttach
+    from core.browser_attach import BrowserAttach, background_focus_ctx
     from core.platform_compliance import require_owner_attested_browser_write
 
     result = {"component": "x", "ok": False, "missing": [],
@@ -58,8 +58,9 @@ def check_x(data_dir, action="publish"):
         attach = BrowserAttach()
         tab = attach.ensure_managed_tab(
             data_dir, "x", "https://x.com/home",
-            group_title="OVO live preflight", prefer_visible=True)
-        identity = attach.observe_identity("x", tab)
+            group_title="OVO live preflight", prefer_visible=False)
+        with background_focus_ctx(attach, tab):
+            identity = attach.observe_identity("x", tab)
         permit = require_owner_attested_browser_write(
             "x", action, data_dir, go=True,
             actual_transport="browser-attach", identity=identity)

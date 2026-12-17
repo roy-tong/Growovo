@@ -1,17 +1,5 @@
 #!/usr/bin/env python3
-"""Kimi WebBridge client for the OVO night run.
-
-Usage:
-  python3 wb.py tabs
-  python3 wb.py nav --tab 123 --url https://x.com/home
-  python3 wb.py ev --tab 123 --code-file /tmp/code.js
-  python3 wb.py fill --tab 123 --selector 'div[role="textbox"]' --text-file /tmp/t.txt
-  python3 wb.py click --tab 123 --selector '[data-testid="reply"]'
-  python3 wb.py keys --tab 123 --keys Enter --focus
-  python3 wb.py wait --tab 123 --selector '[data-testid="tweetTextarea_0"]' --timeout 20000
-  python3 wb.py read --tab 123 --max 4000
-  python3 wb.py shot --tab 123 --path /tmp/shot.png
-"""
+"""Kimi WebBridge client for the OVO night run (`python3 wb.py <tabs|nav|ev|fill|click|keys|wait|read|shot>`)."""
 import argparse
 from contextvars import ContextVar
 import json
@@ -282,6 +270,8 @@ def _check_write_grant(tool: str, args=None):
             if method.startswith(("Network.getCookies", "Storage.", "DOMStorage.", "IndexedDB.", "CacheStorage.")):
                 return {"code": "FORBIDDEN_CDP",
                         "message": f"CDP method {method!r} is permanently forbidden"}
+            if method == "Emulation.setFocusEmulationEnabled":
+                return None
         if grant is None:
             return {"code": "WRITE_AUTH_REQUIRED",
                     "message": f"mutating CDP {method!r} requires an active owner-attested write grant"}
@@ -884,13 +874,13 @@ def main(argv=None):
     return 0
 
 
-if __name__ == "__main__":
-    sys.exit(main())
-
-
 def dialog(tab, op="status"):
     return call("dialog", tabId=tab, action=op)
 
 
 def accept_dialog(tab):
     return call("dialog", tabId=tab, action="accept")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
