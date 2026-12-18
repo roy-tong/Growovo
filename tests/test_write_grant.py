@@ -94,6 +94,26 @@ class WriteGrantTest(unittest.TestCase):
             wb._check_write_grant("evaluate", {"code": "btn.click()"})["code"],
         )
 
+    def test_focus_emulation_is_environment_control_and_tolerates_older_shared_runtimes(self):
+        wb.clear_write_grant()
+        focus = {"method": "Emulation.setFocusEmulationEnabled", "params": {"enabled": True}}
+        # Current ovo-lab: environment control needs no write grant.
+        self.assertIsNone(wb._check_write_grant("cdp", focus))
+        # An installed ovo-lab that predates the environment-control tier only
+        # exposes is_read_only_cdp_call; the gate must fall back, not crash.
+        import types
+
+        legacy = types.SimpleNamespace(
+            is_forbidden_cdp_call=lambda m: False,
+            is_read_only_cdp_call=lambda m, p: m == "Emulation.setFocusEmulationEnabled",
+        )
+        with mock.patch("importlib.import_module", return_value=legacy):
+            self.assertIsNone(wb._check_write_grant("cdp", focus))
+            self.assertEqual(
+                "WRITE_AUTH_REQUIRED",
+                wb._check_write_grant("cdp", {"method": "Input.insertText", "params": {"text": "hi"}})["code"],
+            )
+
     def test_write_window_session_is_fail_closed_on_lease_conflict_and_missing_account(self):
         shared = wb._runtime_browser()
         if shared is None:

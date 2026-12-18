@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.20.1 — 2026-12-18
+
+### Fixed
+
+- **AIMD pacing reserves budget under a file lock (GRW-171/172)**: `reserve()` re-reads the state and takes the hourly slot, daily count and last-action gap under `aimd-<channel>.lock` (`flock`, fail closed when unavailable), so two workers cannot both pass on a stale copy; `record_outcome(reservation_id=...)` releases the slot only for a definite no-execution and keeps it for committed, failed and unknown outcomes (unknown stays `needs_reconciliation`); the consecutive-error breaker still applies.
+- **Corrupt pacing state fails closed**: an unreadable or structurally invalid state file is quarantined as `aimd-<channel>.json.corrupt-<ts>` and the channel enters `hard_stopped` (`state_corrupt`); hard stops also write `aimd-<channel>.stop`, which survives state-file deletion until a named operator clears it.
+- `core/bridge/wb.py` treats focus emulation as environment control on current ovo-lab and falls back to the read-only allowlist on older runtimes (`tests/test_write_grant.py`).
+
 ## 1.20.0 — 2026-12-17
 
 ### Added
