@@ -264,6 +264,12 @@ def _check_write_grant(tool: str, args=None):
             if cdp_mod.is_forbidden_cdp_call(method):
                 return {"code": "FORBIDDEN_CDP",
                         "message": f"CDP method {method!r} is permanently forbidden"}
+            # 本地环境控制（焦点/可见性模拟）：既不是被动读取，也不是外部写。
+            # 不需要写授权；调用方必须用完即关（background_focus 已保证）。
+            # 旧版 ovo-lab 没有该层级时按其只读白名单判定，行为不变。
+            is_environment_control = getattr(cdp_mod, "is_environment_control_cdp_call", None)
+            if callable(is_environment_control) and is_environment_control(method, cdp_params):
+                return None
             if cdp_mod.is_read_only_cdp_call(method, cdp_params):
                 return None
         except ImportError:
