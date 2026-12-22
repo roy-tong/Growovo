@@ -47,7 +47,7 @@ from core.policy_source import (DEFAULT_PLAN, DEFAULT_POLICY, DEFAULT_WAVE_BUDGE
                             wave_budget_sec)
 
 
-TEXT_REQUIRED_ACTIONS = {"publish", "reply", "message"}
+from core.operations_log import CONTENT_BEARING_WRITE_ACTIONS as TEXT_REQUIRED_ACTIONS
 
 
 def queue_text_errors(rows) -> List[Dict[str, Any]]:

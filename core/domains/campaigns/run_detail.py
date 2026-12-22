@@ -30,7 +30,7 @@ BOUNDARY = (
     "不恢复、不发送、不重试；页面上的命令只展示，需由人复制执行。"
 )
 
-NO_RETRY_RESULTS = {"indeterminate", "no-dm", "bounced", "suppressed"}
+from core.ledger import NO_RETRY_CODES as NO_RETRY_RESULTS
 
 STATE_LABELS = {
     "EMPTY": "空",

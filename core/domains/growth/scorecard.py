@@ -18,11 +18,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from core.attribution import OutcomeLedger
-from core.ledger import Ledger
+from core.ledger import Ledger, TARGET_BLOCKED
 
 COMMITTED = {"committed", "resolved_committed", "resolved_sent"}
 UNKNOWN = {"indeterminate"}
-FAILED = {"failed", "rejected", "no-dm", "bounced", "suppressed"}
+FAILED = {"failed", "rejected", "no-dm", "bounced", "suppressed", *TARGET_BLOCKED}
 SKIPPED = {"dry-run"}
 
 

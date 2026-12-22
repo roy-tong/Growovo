@@ -56,7 +56,7 @@ MINIMUM_FIELDS = (
 
 # 带正文的写动作：除 rejected（没发出去）外必须有 content_sha256。
 # engage（关注/点赞）没有正文，不强制。
-CONTENT_BEARING_WRITE_ACTIONS = frozenset({"publish", "reply", "message"})
+CONTENT_BEARING_WRITE_ACTIONS = frozenset({"publish", "reply", "message", "quote", "article"})
 
 OPERATION_RESULTS = frozenset({
     "committed", "indeterminate", "failed", "dry-run", "skipped",

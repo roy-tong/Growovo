@@ -225,8 +225,8 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "channel": {"type": "string", "enum": ["x", "reddit", "linkedin", "github", "hn", "douyin"]},
-                "action": {"type": "string", "enum": ["publish", "reply", "message", "engage"]},
+                "channel": {"type": "string", "enum": ["x", "reddit", "linkedin", "github", "hn", "douyin", "discord"]},
+                "action": {"type": "string", "enum": ["publish", "reply", "message", "engage", "quote", "article"]},
                 "target": {"type": "string"},
                 "text": {"type": "string"},
                 "title": {"type": "string"},
@@ -499,7 +499,7 @@ TOOLS = [
         "description": "内容运营：渠道规则、brief、审稿与多渠道路排期；只读，不发布、不定时。",
         "inputSchema": {"type": "object", "properties": {
             "action": {"type": "string", "enum": ["rules", "brief", "audit", "review", "plan"]},
-            "channel": {"type": "string", "enum": ["xiaohongshu", "wechat", "blog"]},
+            "channel": {"type": "string", "enum": ["xiaohongshu", "wechat", "zhihu", "douyin", "blog"]},
             "topic": {"type": "string"}, "audience": {"type": "string"},
             "product": {"type": "string"}, "evidence": {"type": "string"},
             "cta": {"type": "string", "enum": ["A", "B", "C"]},

@@ -373,13 +373,12 @@ def _detect_ad_begging(body: str, title: str, rules: Dict[str, Any]) -> List[str
 
 def _detect_images(body: str, title: str, rules: Dict[str, Any]) -> List[str]:
     count = len(re.findall(r"!\[", body))
-    low = int((rules.get("images_min") or 0))
-    high = int((rules.get("images_max") or 0))
+    if not count:
+        return []
+    low, high = int(rules.get("images_min") or 0), int(rules.get("images_max") or 0)
     if low and count < low:
         return [f"正文 {count} 张图，低于建议的 {low} 张"]
-    if high and count > high:
-        return [f"正文 {count} 张图，超过建议的 {high} 张"]
-    return []
+    return [f"正文 {count} 张图，超过建议的 {high} 张"] if high and count > high else []
 
 
 def _detect_hashtags(body: str, title: str, rules: Dict[str, Any]) -> List[str]:

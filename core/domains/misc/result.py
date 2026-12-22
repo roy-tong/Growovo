@@ -8,8 +8,10 @@ from __future__ import annotations
 
 from typing import Any, Dict, Iterable, List, Optional
 
+from core.ledger import TARGET_BLOCKED
+
 SENT = ("committed", "sent", "ok", "success", "resolved_committed", "resolved_sent")
-BAD = ("failed", "rejected", "refused", "bounced")
+BAD = ("failed", "rejected", "refused", "bounced") + TARGET_BLOCKED
 UNKNOWN = ("unknown", "indeterminate", "needs_review")
 SUPPRESSED = ("suppressed", "no-dm", "no_dm", "dnc")
 
