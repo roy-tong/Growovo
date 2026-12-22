@@ -33,8 +33,10 @@ STATUSES = ("new", "used", "rejected", "expired")
 # 手工导入，不在池子层把渠道判死；email 不属于互动对象池。
 CHANNELS = ("x", "github", "discord", "reddit", "linkedin", "hn")
 ACTIONS = ("reply", "publish")
-# 账本里出现这些终态的目标不再进池：已发过、可能已发过、明确不该再触达。
-TOUCHED_RESULTS = ("committed", "indeterminate", "suppressed", "no-dm", "bounced")
+from core.ledger import NO_RETRY_CODES, OK_RESULTS
+
+# 账本里出现这些终态的目标不再进池：已发过、可能已发过、明确不该再触达（SSOT 来自 core.ledger）。
+TOUCHED_RESULTS = tuple(OK_RESULTS) + tuple(sorted(NO_RETRY_CODES))
 
 _GH_URL = re.compile(r"github\.com/([^/\s]+)/([^/\s]+?)/(?:issues|pull)/(\d+)")
 _X_URL = re.compile(r"(?:x|twitter)\.com/([A-Za-z0-9_]+)/status/(\d+)")

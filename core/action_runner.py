@@ -30,7 +30,7 @@ from .workspace import resolve
 from . import telemetry as ovo_telemetry
 
 WRITE_ACTIONS = {"publish", "reply", "message", "engage", "quote", "article"}
-READ_ACTIONS = {"search", "inbox", "audit"}
+READ_ACTIONS = {"search", "inbox", "audit", "stats"}
 
 
 class ActionError(RuntimeError):
@@ -96,7 +96,7 @@ def precheck(channel, action, data_dir, campaign, go, allow_unverified, target=N
     except Exception as exc:
         # 统一成 ActionError，让 CLI/MCP 的拒跑路径一致；原因保留原文。
         raise ActionError(f"人审门禁: {exc}") from exc
-    if transport != "browser-attach":
+    if not (transport == "browser-attach" and (channel, action) in _BROWSER_WRITE_ACTIONS):
         gate_browser_login(channel, reg[channel], login_probe=login_probe)
     return approval_mode
 
@@ -251,6 +251,7 @@ _BROWSER_WRITE_ACTIONS = frozenset({
     ("x", "reply"), ("x", "publish"), ("x", "engage"), ("x", "quote"), ("x", "article"),
     ("github", "reply"), ("discord", "publish"), ("discord", "reply"),
 })
+X_BROWSER_ATTACH_ACTIONS = frozenset(a for ch, a in _BROWSER_WRITE_ACTIONS if ch == "x")
 
 
 def _dispatch_action_inner(*, channel, action, data_dir=None, campaign="", go=False,
@@ -384,21 +385,25 @@ def _dispatch_action_inner(*, channel, action, data_dir=None, campaign="", go=Fa
                 sub, title, text, go=go, campaign=campaign,
                 ledger=ledger, data_dir=data, log=log,
                 legacy_cdp=bool(legacy_cdp)))
-        if not (target and text):
-            raise ActionError("reddit reply 需要 target（帖子 URL）与 text")
-        return _record(reddit.reply(
-            target, text, go=go, campaign=campaign,
-            ledger=ledger, data_dir=data, log=log,
-            legacy_cdp=bool(legacy_cdp)))
+        if action == "reply":
+            if not (target and text):
+                raise ActionError("reddit reply 需要 target（帖子 URL）与 text")
+            return _record(reddit.reply(
+                target, text, go=go, campaign=campaign,
+                ledger=ledger, data_dir=data, log=log,
+                legacy_cdp=bool(legacy_cdp)))
+        raise ActionError(f"reddit 不支持通过统一执行器执行动作 {action}（支持: publish/reply）")
 
     if channel == "linkedin":
         from channels import linkedin
-        if not (target and text):
-            raise ActionError("linkedin message 需要 target（profile URL）与 text")
-        return _record(linkedin.message(
-            target, text, go=go, campaign=campaign,
-            ledger=ledger, data_dir=data, log=log,
-            legacy_cdp=bool(legacy_cdp)))
+        if action == "message":
+            if not (target and text):
+                raise ActionError("linkedin message 需要 target（profile URL）与 text")
+            return _record(linkedin.message(
+                target, text, go=go, campaign=campaign,
+                ledger=ledger, data_dir=data, log=log,
+                legacy_cdp=bool(legacy_cdp)))
+        raise ActionError(f"linkedin 不支持通过统一执行器执行动作 {action}（支持: message）")
 
     if channel == "x":
         from channels.x.adapter import run as xrun
@@ -414,11 +419,13 @@ def _dispatch_action_inner(*, channel, action, data_dir=None, campaign="", go=Fa
             import json
             tmp.write_text(json.dumps({"tweets": [text]}, ensure_ascii=False), encoding="utf-8")
             args = ["--file", str(tmp)]
-        else:  # message / engage：vendor 队列与子参数由调用方给
+        elif action in ("message", "engage"):  # message / engage：vendor 队列与子参数由调用方给
             if not extra:
                 raise ActionError(f"x {action} 需要 extra 参数（透传 vendor，如 "
                                   f"['--only','handle'] 或 ['follow','@a','@b']）")
             args = extra
+        else:
+            raise ActionError(f"x legacy CDP 不支持动作 {action}（quote/article 请走 browser-attach）")
         publish_options = {"logical_target": target} if action == "publish" and target else {}
         from .platform_compliance import owner_attested_active
         execution_mode = ("owner_attested_cdp" if owner_attested_active(data, "x")

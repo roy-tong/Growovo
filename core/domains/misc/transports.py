@@ -192,6 +192,8 @@ ADAPTER_KINDS = {
 # 动作 → 族级能力（家族层只有 search/read/publish/reply/readback 五种）。
 ACTION_CAPABILITY = {
     "publish": "publish",
+    "quote": "publish",
+    "article": "publish",
     "message": "publish",
     "reply": "reply",
     "engage": "reply",

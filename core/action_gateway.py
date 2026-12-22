@@ -7,12 +7,11 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import growth_runtime
+from .action_runner import X_BROWSER_ATTACH_ACTIONS as _X_BROWSER_ATTACH_ACTIONS
 
-# X publish/reply 有两个历史实现：vendor CDP（调试浏览器 9222）和
-# browser-attach（WebBridge 受管标签）。默认只允许一条：已登录的操作者
-# 浏览器。调试浏览器只能由调用方显式选择 legacy_cdp=True / transport="cdp"，
+# X publish/reply/engage/quote/article 默认走 browser-attach（SSOT 来自 action_runner）。
+# 调试浏览器只能由调用方显式选择 legacy_cdp=True / transport="cdp"，
 # 避免身份探测和实际执行落在不同浏览器。
-_X_BROWSER_ATTACH_ACTIONS = {"publish", "reply", "quote", "article"}
 LEASE_SECONDS = 300
 LEASE_HEARTBEAT_SECONDS = 60
 

@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from core import locators
-from core.ledger import Ledger
+from core.ledger import Ledger, NO_RETRY_CODES
 from core.safety import is_paused
 from core.throttle import Throttle, ThrottleError
 
@@ -35,7 +35,7 @@ SCHEMA_VERSION = "1.0"
 KIND = "growovo.workflow"
 RUN_KIND = "growovo.workflow-run"
 STEP_KINDS = {"open", "fill", "click", "press", "read", "action"}
-RESULT_STOP = {"indeterminate", "failed", "rejected", "no-dm", "bounced", "suppressed"}
+RESULT_STOP = set(NO_RETRY_CODES) | {"failed", "rejected"}
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,63}$")
 
 

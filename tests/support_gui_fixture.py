@@ -76,7 +76,7 @@ def build(data):
     (data / "accounts.json").write_text(
         json.dumps(ACCOUNTS, ensure_ascii=False), encoding="utf-8")
     execution_policy.authorize(
-        data, by="owner", actions=["x:reply"], days=30, now=NOW)
+        data, by="owner", actions=["x:reply"], days=None, now=NOW)
     (data / "grow" / ("%s.json" % RUN_ID)).write_text(
         json.dumps(RUN, ensure_ascii=False), encoding="utf-8")
     (data / "ledger.jsonl").write_text(json.dumps({
