@@ -169,6 +169,8 @@ def _validate_state(raw: Any) -> List[str]:
     problems: List[str] = []
     if not isinstance(raw, dict):
         return ["state is not an object"]
+    if not raw:
+        return ["state is empty"]
     for key in ("hour_ts", "recent_429_ts"):
         rows = raw.get(key)
         if rows is None:
@@ -179,12 +181,28 @@ def _validate_state(raw: Any) -> List[str]:
         value = raw.get(key)
         if value is not None and not (isinstance(value, int) and not isinstance(value, bool)):
             problems.append("%s must be an integer" % key)
+        elif value is not None and value < 0:
+            problems.append("%s must be non-negative" % key)
     for key in ("cooldown_until", "last_action_ts", "tier_entered_at"):
         value = raw.get(key)
         if value is not None and not _is_number(value):
             problems.append("%s must be a number" % key)
     if raw.get("hard_stopped") is not None and not isinstance(raw.get("hard_stopped"), bool):
         problems.append("hard_stopped must be a boolean")
+    for key in ("pending_reservations", "settled_reservations"):
+        rows = raw.get(key)
+        if rows is None:
+            continue
+        if not isinstance(rows, dict):
+            problems.append("%s must be an object" % key)
+            continue
+        for reservation_id, row in rows.items():
+            if not isinstance(reservation_id, str) or not isinstance(row, dict):
+                problems.append("%s entries must be objects keyed by reservation id" % key)
+                break
+            if key == "pending_reservations" and not _is_number(row.get("ts")):
+                problems.append("pending reservation ts must be a number")
+                break
     for key in ("tier", "channel", "hard_stop_signal"):
         if raw.get(key) is not None and not isinstance(raw.get(key), str):
             problems.append("%s must be a string" % key)
@@ -227,6 +245,7 @@ class AimdController:
             "hard_stopped": False,
             "hard_stop_signal": "",
             "pending_reservations": {},
+            "settled_reservations": {},
             "state_corrupt": False,
         }
 
@@ -422,7 +441,11 @@ class AimdController:
             self.state["daily_count"] = int(self.state.get("daily_count") or 0) + 1
             self.state["last_action_ts"] = now
             pending = self.state.setdefault("pending_reservations", {})
-            pending[reservation_id] = {"ts": now, "action": str(action or "reply").lower()}
+            pending[reservation_id] = {
+                "ts": now,
+                "action": str(action or "reply").lower(),
+                "daily_day": self.state["daily_day"],
+            }
             self.save()
             return dict(plan, reserved=True, reservation_id=reservation_id,
                         hour_used=len(self.state["hour_ts"]),
@@ -435,7 +458,8 @@ class AimdController:
             return False
         ts = float(row.get("ts") or 0.0)
         self.state["hour_ts"] = [float(t) for t in self.state.get("hour_ts") or [] if abs(float(t) - ts) > 1e-6]
-        self.state["daily_count"] = max(0, int(self.state.get("daily_count") or 0) - 1)
+        if row.get("daily_day") == self.state.get("daily_day"):
+            self.state["daily_count"] = max(0, int(self.state.get("daily_count") or 0) - 1)
         if pending:
             self.state["last_action_ts"] = max(float(r.get("ts") or 0.0) for r in pending.values())
         else:
@@ -461,7 +485,7 @@ class AimdController:
 
     def record_outcome(self, outcome: Dict[str, Any], *, signal_text: str = "",
                        now: Optional[float] = None, reservation_id: str = "") -> Dict[str, Any]:
-        """Update AIMD state from one execution result dict.
+        """Settle one execution result after re-reading the latest state under the budget lock.
 
         With ``reservation_id`` (the slot taken by :meth:`reserve`) the budget
         was already consumed; this settles it: a definite no-execution refunds
@@ -470,7 +494,15 @@ class AimdController:
         being treated as "nothing happened". Without ``reservation_id`` the
         legacy accounting applies (budget consumed only on ``committed``).
         """
-        now = float(self.now_fn() if now is None else now)
+        settled_now = float(self.now_fn() if now is None else now)
+        with exclusive_lock(lock_path(self.data_dir, self.channel)):
+            self.state = self._load_or_init()
+            return self._record_outcome_loaded(
+                outcome, signal_text=signal_text, now=settled_now, reservation_id=reservation_id
+            )
+
+    def _record_outcome_loaded(self, outcome: Dict[str, Any], *, signal_text: str = "",
+                               now: float, reservation_id: str = "") -> Dict[str, Any]:
         self._prune(now)
         res = str((outcome or {}).get("result") or (outcome or {}).get("ledger_result") or "").strip().lower()
         reason = str((outcome or {}).get("reason") or "").strip().lower()
@@ -512,8 +544,12 @@ class AimdController:
         if reservation_id:
             kind = self._outcome_class(outcome or {}, reason, res)
             reserved = self.state.get("pending_reservations") or {}
+            settled_rows = self.state.setdefault("settled_reservations", {})
+            previous = settled_rows.get(reservation_id)
             settled = "missing"
-            if reservation_id in reserved:
+            if previous:
+                settled = "replayed" if previous.get("outcome_class") == kind else "conflict"
+            elif reservation_id in reserved:
                 if kind == "no_execution":
                     self._release_reservation(reservation_id, now)
                     settled = "released"
@@ -527,12 +563,16 @@ class AimdController:
                     # committed / error: the slot stays consumed; nothing is pending.
                     reserved.pop(reservation_id, None)
                     settled = "retained"
+                if kind != "unknown":
+                    settled_rows[reservation_id] = {"outcome_class": kind, "settled_at": now}
             status = {"committed": "committed", "no_execution": "skipped"}.get(kind, res or kind)
             # The circuit breaker still applies to reserved runs: committed
             # resets it, errors and unknown outcomes advance it (an unknown
             # external result is not evidence that the channel is healthy).
             # Persist after the update: the next reserve() re-reads the file.
-            if kind == "committed":
+            if previous:
+                pass
+            elif kind == "committed":
                 self.state["consecutive_errors"] = 0
             elif kind in ("error", "unknown"):
                 self.state["consecutive_errors"] = int(self.state.get("consecutive_errors") or 0) + 1
