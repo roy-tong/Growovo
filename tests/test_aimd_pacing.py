@@ -143,6 +143,56 @@ class AimdReservationTest(unittest.TestCase):
         self.assertEqual(1, second["hour_used"])
         self.assertEqual(1, ctrl.status()["daily_count"])
 
+    def test_late_settlements_preserve_other_reservations_and_daily_cap(self):
+        self.profile = _cap_profile(10)
+        self.profile["daily_shared_cap"] = 2
+        for reverse in (False, True):
+            with self.subTest(reverse=reverse):
+                data = self.data / ("reverse" if reverse else "late")
+                clock = [1000.0]
+                controllers = []
+                for _ in range(2):
+                    with mock.patch.dict(aimd_pacing.PROFILES, {"test_cap": self.profile}):
+                        ctrl = AimdController(data, channel="x", profile="test_cap",
+                                              now_fn=lambda: clock[0])
+                    controllers.append(ctrl)
+                first, second = controllers
+                ra = first.reserve()
+                clock[0] += 10
+                rb = second.reserve()
+                order = ((second, rb), (first, ra)) if reverse else ((first, ra), (second, rb))
+                for ctrl, reservation in order:
+                    step = ctrl.record_outcome({"result": "committed"},
+                                               reservation_id=reservation["reservation_id"])
+                    self.assertEqual("retained", step["reservation"])
+                with mock.patch.dict(aimd_pacing.PROFILES, {"test_cap": self.profile}):
+                    third = AimdController(data, channel="x", profile="test_cap", now_fn=lambda: clock[0])
+                self.assertFalse(third.reserve()["reserved"])
+                disk = json.loads(third.path.read_text(encoding="utf-8"))
+                self.assertEqual(2, disk["daily_count"])
+                self.assertEqual({}, disk["pending_reservations"])
+
+    def test_final_receipt_replay_is_idempotent(self):
+        ctrl = self._ctrl()
+        plan = ctrl.reserve()
+        first = ctrl.record_outcome({"result": "committed"}, reservation_id=plan["reservation_id"])
+        replay = ctrl.record_outcome({"result": "committed"}, reservation_id=plan["reservation_id"])
+        self.assertEqual("retained", first["reservation"])
+        self.assertEqual("replayed", replay["reservation"])
+        self.assertEqual(1, ctrl.status()["daily_count"])
+        self.assertEqual(0, ctrl.status()["pending_reservations"])
+
+    def test_previous_day_release_does_not_refund_current_day(self):
+        ctrl = self._ctrl()
+        old = ctrl.reserve()
+        self.clock[0] += 86400
+        current = self._ctrl()
+        self.assertTrue(current.reserve()["reserved"])
+        step = current.record_outcome({"result": "skipped", "reason": "target_isolated"},
+                                      reservation_id=old["reservation_id"])
+        self.assertEqual("released", step["reservation"])
+        self.assertEqual(1, current.status()["daily_count"])
+
     def test_lock_failure_refuses_to_reserve(self):
         ctrl = self._ctrl()
         with mock.patch.object(aimd_pacing, "exclusive_lock", side_effect=AimdLockError("no lock")):
@@ -185,6 +235,19 @@ class AimdFailClosedTest(unittest.TestCase):
         status = self._ctrl().status()
         self.assertTrue(status["hard_stopped"])
         self.assertEqual("state_corrupt", status["hard_stop_signal"])
+
+    def test_empty_negative_and_wrong_pending_states_fail_closed(self):
+        for raw in ({}, {"daily_count": -7}, {"pending_reservations": []}):
+            with self.subTest(raw=raw):
+                data = self.data / str(len(list(self.data.iterdir())))
+                path = aimd_pacing.state_path(data, "x")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps(raw), encoding="utf-8")
+                with mock.patch.dict(aimd_pacing.PROFILES, {"test_cap": self.profile}):
+                    ctrl = AimdController(data, channel="x", profile="test_cap")
+                self.assertTrue(ctrl.status()["hard_stopped"])
+                self.assertEqual("state_corrupt", ctrl.status()["hard_stop_signal"])
+                self.assertFalse(ctrl.reserve()["reserved"])
 
     def test_hard_stop_survives_state_file_deletion_until_cleared(self):
         ctrl = self._ctrl()

@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.20.2 — 2026-12-23
+
+### Fixed
+
+- AIMD settlement now uses the same cross-process lock and fresh state read as reservation, merging by reservation ID so late or reversed receipts cannot erase another worker's pending slot or reopen a reached daily cap.
+- Final receipt replay is idempotent, previous-day release cannot refund the current day, and empty objects, negative counts and malformed reservation tables fail closed instead of resetting budget state.
+
+### Verification
+
+- 3325 offline unit tests and `mkt.py demo` pass, including late-settlement, replay, cross-day and corrupt-state regressions.
+
 ## 1.20.1 — 2026-12-18
 
 ### Fixed
