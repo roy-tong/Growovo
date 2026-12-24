@@ -11,7 +11,7 @@
 
 *边界：按场景交付真实采用、问题解决、有效转化、留存或合格商机，不以发送量、名单数量或内容数量作为成功标准。*
 
-Growovo 是面向软件产品、开源项目与科技团队的 AI 原生增长运营服务。给出产品事实、增长目标、渠道授权和预算，Growovo 在统一增长运行时上按需组合开发者增长、社区运营、内容增长、B2B 销售开发、生命周期增长与分发智能六类场景，把发送、回复、首用、问题解决、激活留存与合格商机分别记录在独立证据层上。
+Growovo 是 **[OVO Lab](https://roy-tong.github.io/ovo/)**（不卖软件工具，直接交付增长结果）旗下的 AI 原生有机增长与社区运营引擎。给出产品事实、增长目标、渠道授权和预算，Growovo 在统一受控运行时上按需组合开发者增长、社区运营、内容增长、B2B 销售开发、生命周期增长与分发智能六类场景，与 Adovo 付费买量并联拉低综合获客成本，并把发送、回复、首用、问题解决、激活留存与合格商机分别记录在独立证据层上。
 
 [OVO Lab 统一官网](https://roy-tong.github.io/ovo/) · [受控执行示例](https://roy-tong.github.io/Growovo/examples/controlled-run.html) · [当前能力](docs/feature-status.md) · [English README](README.en.md)
 
