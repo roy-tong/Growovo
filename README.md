@@ -19,7 +19,7 @@ Growovo 是 **[OVO Lab](https://roy-tong.github.io/ovo/)**（不卖软件工具�
 
 ```bash
 # 稳定版（零网络、零账号，30 秒本地离线体验授权门禁、幂等拦截与结果卡）
-<!--OVO:growovo-stable-->pipx install growovo==1.20.3
+<!--OVO:growovo-stable-->pipx install growovo==1.20.4
 mkt demo<!--/OVO:growovo-stable-->
 # 写入 ./data/demo
 ```
