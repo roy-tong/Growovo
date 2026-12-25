@@ -340,10 +340,12 @@ class AimdPacingTest(unittest.TestCase):
                 {"result": "failed", "error": "fill did not land"},
                 {"result": "failed", "error": "fill did not land"},
             ])
+            clock = [1_700_000_000.0]
             res = aimd_pacing.run_paced_queue(
                 Path(tmp), items, go=True,
                 executor=lambda **kw: next(replies),
-                sleep_fn=lambda _: None,
+                sleep_fn=lambda s: clock.__setitem__(0, clock[0] + s),
+                now_fn=lambda: clock[0],
                 log=lambda _: None,
             )
             self.assertEqual(res["committed"], 1)
