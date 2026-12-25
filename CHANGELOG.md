@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.20.4 — 2026-12-25
+
+### Changed / Fixed
+
+- Lightweight `mkt_launcher` console entry with dynamically resolved installed version printed in canonical `mkt X.Y.Z` format (replacing stale hardcoded `1.20.2`), delegating real commands to `mkt.main`.
+- Decompose engagement-cycle, tactics and experience monoliths into packaged submodules (`engagement_cycle_parts`, `tactics_rules`, `experience_parts`) listed in `pyproject.toml`; repair test fake-clock hang.
+
+### Verification
+
+- Growovo offline suites (3,300+ tests) pass; `mkt --version` matches package metadata `1.20.4`.
+
 ## 1.20.3 — 2026-12-25
 
 ### Fixed
