@@ -9,7 +9,7 @@ ZCode 等 MCP 客户端连接）。配法（客户端 mcp 配置）：
   - 写操作只有两个入口：队列粒度（mkt_run_queue，全渠道）与单条动作（mkt_action，
     全渠道）——两者都经 action_gateway 取账号/路线执行租约，共用暂停/审批/账本，
     没有绕过留痕的路径
-  - 写操作默认 live；dry_run=true 才显式预览，go=true 可显式声明实跑
+  - 写操作默认 live；dry_run=true 或 preview=true 显式预览（与 go=true 互斥）；省略预演参数即默认 live
   - UNVERIFIED 渠道（reddit/linkedin/hn/github 写）拒绝实跑；首跑校准（allow_unverified）
     是 CLI 人工通道专属参数，MCP 既不暴露也不接受，agent 不得自行解除渠道验证门禁
   - 实跑须绑定已人审 plan，或在工作区已有有效 routine policy 时显式 routine=true；
@@ -220,7 +220,7 @@ TOOLS = [
     {
         "name": "mkt_action",
         "description": "单条写动作（与队列同一套门禁/暂停/审批/账本）。channel ∈ x|reddit|linkedin|github|hn|douyin；"
-                       "action ∈ publish|reply|message|engage。默认 live；dry_run=true 预览；go=true 需已人审 plan 或有效 routine policy 且 routine=true；"
+                       "action ∈ publish|reply|message|engage。默认 live；dry_run=true 或 preview=true 预览；go=true 为可选显式 live 标记，仍需已人审 plan 或有效 routine policy 且 routine=true；"
                        "UNVERIFIED 渠道实跑首跑校准仅限人工 CLI 通道，MCP 不提供绕过。email 只支持队列。",
         "inputSchema": {
             "type": "object",
@@ -323,7 +323,7 @@ TOOLS = [
     {
         "name": "mkt_run_queue",
         "description": "执行一个队列（全渠道：email/hn/github/reddit/linkedin/x-reply）。"
-                       "默认 live；dry_run=true 预览；go=true 实跑；UNVERIFIED 渠道首跑校准仅限人工 CLI 通道；"
+                       "默认 live；dry_run=true 或 preview=true 预览（与 go=true 互斥）；UNVERIFIED 渠道首跑校准仅限人工 CLI 通道；"
                        "实跑须已人审 plan，或显式 routine=true 且策略匹配（无 plan 的 adhoc 仅 CLI；授权管理不对 MCP 开放）。",
         "inputSchema": {
             "type": "object",
@@ -731,3 +731,11 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+
+for _tool in TOOLS:
+    _props = (_tool.get("inputSchema") or {}).get("properties") or {}
+    if "dry_run" in _props and "preview" not in _props:
+        _props["preview"] = {"type": "boolean", "default": False,
+                             "description": "与 dry_run 等价；为 true 时只预演，且不能与 go=true 同传"}

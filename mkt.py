@@ -4,7 +4,7 @@
 用法:
   mkt <channel> <action> [参数] [--go] [--campaign <id>] [--only <target>] [--adhoc]
 
-统一语义：**写操作默认 live，显式 --dry-run 才预览**；实跑须绑定已人审 plan，或显式 --routine
+统一语义：**写操作默认 live，显式 --dry-run 或 --preview 预演**；实跑须绑定已人审 plan，或显式 --routine
 且工作区 routine policy 覆盖该账号/渠道/动作。无 plan 管辖的临时发送仍可显式
 **--adhoc** 放行（账本记 adhoc=true；MCP 不开放该通道，也不开放授权管理）。
   mkt status                账本聚合（channel/campaign/result）
@@ -2573,7 +2573,8 @@ def cmd_work_demo(args):
 
 def cmd_doctor(args):
     from core.doctor import run_doctor
-    return run_doctor(BASE, DATA, selftest=args.selftest)
+    return run_doctor(BASE, DATA, selftest=args.selftest,
+                      workspace_source=str((globals().get("_WORKSPACE_INFO") or {}).get("source") or ""))
 
 
 def _load_plan_arg(args):
@@ -4237,8 +4238,9 @@ def cmd_collect(args):
 
 
 def build_parser():
-    p = argparse.ArgumentParser(prog="mkt", description="Growovo 营销工具集（写操作默认实跑；加 --preview 才预演）")
-    p.add_argument("--workspace", help="工作区目录（覆盖 MKT_WORKSPACE / 当前目录推断）")
+    p = argparse.ArgumentParser(prog="mkt", description="Growovo 营销工具集（写操作默认 live；显式 --dry-run 或 --preview 预演）")
+    p.add_argument("--version", action="version", version="mkt %s" % _mkt_version())
+    p.add_argument("--workspace", help="工作区目录（优先级：显式参数 > MKT_WORKSPACE > MKT_HOME > 用户数据目录）")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     import types as _types
@@ -4250,7 +4252,39 @@ def build_parser():
     mkt_parser_work.register(sub, _ns)
     mkt_parser_grow.register(sub, _ns)
     mkt_parser_ops.register(sub, _ns)
+    p_ws = sub.add_parser("workspace", help="查看工作区解析来源或预演/执行账本目录迁移")
+    ws_sub = p_ws.add_subparsers(dest="ws_action", required=True)
+    ws_sub.add_parser("info", help="输出最终 data 目录与来源")
+    ws_mig = ws_sub.add_parser("migrate", help="迁移旧账本目录（默认 dry-run；--apply 经暂存校验后原子切换，可回滚）")
+    ws_mig.add_argument("--from", dest="src", required=True)
+    ws_mig.add_argument("--to", dest="dst", required=True)
+    ws_mig.add_argument("--apply", action="store_true")
+    p_ws.set_defaults(fn=cmd_workspace)
     return p
+
+
+def _mkt_version():
+    try:
+        from importlib.metadata import version
+
+        return version("growovo")
+    except Exception:
+        return "1.20.2"
+
+
+def cmd_workspace(args):
+    from core import workspace as _ws
+
+    if args.ws_action == "info":
+        print(json.dumps(_ws.resolve_with_source(DATA), ensure_ascii=False, indent=1, default=str))
+        return 0
+    try:
+        res = _ws.migrate_workspace(args.src, args.dst, apply=bool(args.apply))
+    except ValueError as exc:
+        print(json.dumps({"status": "error", "reason_code": "WORKSPACE_MIGRATE_REFUSED", "message": str(exc)}, ensure_ascii=False))
+        return 2
+    print(json.dumps(res, ensure_ascii=False, indent=1))
+    return 0
 
 
 def _extract_workspace(argv):
@@ -4319,8 +4353,14 @@ def main(argv=None):
         sys.path.insert(0, str(acceptance_home))
         from ovo_acceptance.casebook import main as case_main
         return int(case_main(argv[1:]))
+    global _WORKSPACE_INFO
     argv, ws = _extract_workspace(argv)
-    DATA = workspace.resolve(ws, base=BASE)
+    try:
+        _WORKSPACE_INFO = workspace.resolve_with_source(ws, base=BASE)
+        DATA = _WORKSPACE_INFO["path"]
+    except workspace.WorkspaceConflictError as exc:
+        print(json.dumps(exc.to_dict(), ensure_ascii=False, indent=1))
+        return 2
     args = build_parser().parse_args(argv)
     if getattr(args, "action", None) in ("send", "publish", "reply", "message") \
             and args.cmd == "email" and not args.queue:
@@ -4348,6 +4388,13 @@ def main(argv=None):
         raise SystemExit("hn reply 需要 --item <url|item:N> --text '…'（或 --text-file）")
     try:
         return args.fn(args) or 0
+    except PermissionError as exc:
+        print(json.dumps({
+            "status": "error", "reason_code": "WORKSPACE_OR_PERMISSION_DENIED",
+            "message": f"权限拒绝（未修改外部状态）：{exc}",
+            "hint": "检查 --workspace 目录写权限；浏览器 profiles 不会被读取或修改。",
+        }, ensure_ascii=False, indent=1))
+        return 2
     except ValueError as exc:
         # 业务输入错误给结构化输出，不让用户面对 Python traceback。
         # 已带语义载荷的异常保留自己的 reason_code，不被通用兜底覆盖。

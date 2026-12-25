@@ -190,6 +190,20 @@ def _send_attempted(channel: str, engine: Dict[str, Any]) -> bool:
     return False
 
 
+def preconnect_write_guard(channel: str, action: str, data_dir) -> None:
+    """Pre-connect authorization & account-quota policy check before BrowserAttach."""
+    from core import platform_compliance as _pc
+    try:
+        _pc.check_owner_attested_preconnect(channel, action, data_dir, actual_transport="browser-attach")
+    except ComplianceError as exc:
+        raise ActionBlocked(exc.code, str(exc)) from exc
+    from core.throttle import Throttle, ThrottleError
+    try:
+        Throttle(Path(data_dir) / "state", strict=True).check_account_policy_config(channel)
+    except ThrottleError as exc:
+        raise ActionBlocked("account_policy_invalid", str(exc)) from exc
+
+
 def execute(channel: str, action: str, data_dir, *, text: str, target: Optional[str] = None,
             go: bool = False, campaign: str = "", actor: str = "",
             media=None, title: str = "", log=print) -> Dict[str, Any]:
@@ -269,6 +283,8 @@ def execute(channel: str, action: str, data_dir, *, text: str, target: Optional[
         return {"ok": True, "dry": True, "channel": channel, "action": action,
                 "target": target, "text_len": len(text), "media_count": len(media_list),
                 "ref": ref, **preview_extra}
+
+    preconnect_write_guard(channel, action, data_dir)
 
     attach = BrowserAttach()
     tab = attach.ensure_managed_tab(

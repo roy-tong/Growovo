@@ -203,20 +203,13 @@ def owner_attested_active(data_dir, platform: str, *, now: Optional[datetime] = 
     return start <= moment <= end
 
 
-def require_owner_attested_browser_write(platform: str, action: str, data_dir, *,
-                                        go: bool, actual_transport: str,
-                                        identity: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """操作者自担风险的 browser-attach 写：独立授权路线，不放宽任何既有拒绝路径。
-
-    约束：必须走 browser-attach 传输；动作在该平台白名单内；授权文件写明
-    route=owner_attested_session、批准人、批准时间、有效窗口、停止条件与
-    ``platform:action`` scope；身份必须是页面内观测到的当前账号。返回里
-    明确 ``platform_permission: False``——这不是平台许可，也不保证账号安全。
-    """
+def check_owner_attested_preconnect(platform: str, action: str, data_dir, *,
+                                    actual_transport: str = "browser-attach") -> Dict[str, Any]:
+    """Validate owner-attested file, window, scope and stop rules BEFORE any browser connection."""
     platform = _text(platform).lower()
     action = _text(action).lower()
-    if not go or action not in WRITE_ACTIONS:
-        raise ComplianceError("action_out_of_scope", "只有真实写动作才需要 owner-attested 授权。")
+    if action not in WRITE_ACTIONS:
+        raise ComplianceError("action_out_of_scope", "预连接检查只针对真实写动作。")
     if actual_transport not in {"browser-attach", "cdp"}:
         raise ComplianceError(
             "transport_mismatch",
@@ -262,6 +255,32 @@ def require_owner_attested_browser_write(platform: str, action: str, data_dir, *
             _text(s) for s in scopes}:
         raise ComplianceError("authorization_scope_missing",
                               "授权 scopes 未包含 %s:%s。" % (platform, action))
+    return {
+        "auth": auth, "approved_at": approved_at, "end": end,
+        "start": start, "stops": stops,
+        "base_permit": {
+            "route": "owner_attested_session",
+            "transport": actual_transport,
+            "platform_permission": False,
+            "risk_owner": _text(auth.get("approved_by")),
+            "approved_at": approved_at.isoformat(),
+            "window_end": end.isoformat(),
+            "stop_conditions": [_text(s) for s in stops if _text(s)],
+        },
+    }
+
+
+def require_owner_attested_browser_write(platform: str, action: str, data_dir, *,
+                                        go: bool, actual_transport: str,
+                                        identity: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Owner-attested 写授权：静态窗口/范围先过，再校验页面内观测到的当前账号身份。"""
+    if not go:
+        raise ComplianceError("action_out_of_scope", "只有真实写动作才需要 owner-attested 授权。")
+    pre = check_owner_attested_preconnect(platform, action, data_dir, actual_transport=actual_transport)
+    platform = _text(platform).lower()
+    approved_at = pre["approved_at"]
+    end = pre["end"]
+    identity = identity
     if not isinstance(identity, dict) or identity.get("enforced") is not True:
         raise ComplianceError("identity_observation_required",
                               "browser-attach 写前必须观测当前浏览器账号。")
@@ -273,16 +292,7 @@ def require_owner_attested_browser_write(platform: str, action: str, data_dir, *
         if not _text(identity.get(field)):
             raise ComplianceError("identity_observation_incomplete",
                                   "当前账号观测缺少 %s；拒绝在账号不明时执行。" % field)
-    return {
-        "route": "owner_attested_session",
-        "transport": actual_transport,
-        "platform_permission": False,
-        "risk_owner": _text(auth.get("approved_by")),
-        "approved_at": approved_at.isoformat(),
-        "window_end": end.isoformat(),
-        "stop_conditions": [_text(s) for s in stops if _text(s)],
-        "identity_proof_ref": identity["identity_proof_ref"],
-    }
+    return dict(pre["base_permit"], identity_proof_ref=identity["identity_proof_ref"])
 
 
 def policy_row(platform: str) -> Dict[str, Any]:

@@ -150,6 +150,16 @@ class Throttle:
         """
         return bool(str(row.get("handle") or "").strip())
 
+    def check_account_policy_config(self, channel):
+        """Validate persisted account-quotas config structure and uniqueness (no quota reservation)."""
+        rows = self._account_rows(channel)
+        if rows is None:
+            return None
+        profile = self._account_profile(channel)
+        if rows and profile is None and self.account:
+            raise ThrottleError(f"ambiguous or unmatched account quota policy for {channel}/{self.account}")
+        return {"channel": channel, "configured_rows": len(rows)}
+
     def canonical_handle(self, channel):
         matches = [row for row in self._account_rows(channel) or []
                    if self.account in self._identity(row)]

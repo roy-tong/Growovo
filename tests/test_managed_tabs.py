@@ -118,6 +118,11 @@ class NoPlaywrightNewPageTest(unittest.TestCase):
 
 
 class BrowserWriteManagedTabTest(unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        _guard_p = mock.patch.object(browser_write, 'preconnect_write_guard', return_value={'route': 'test-preconnect'})
+        _guard_p.start()
+        self.addCleanup(_guard_p.stop)
     def test_browser_write_uses_managed_tab(self):
         fake = mock.Mock()
         fake.ensure_managed_tab.return_value = 11

@@ -168,6 +168,11 @@ class WebBridgeChannelMigrationTest(unittest.TestCase):
 
 
 class XEngageWebBridgeTest(unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        _guard_p = mock.patch('core.browser_write.preconnect_write_guard', return_value={'route': 'test-preconnect'})
+        _guard_p.start()
+        self.addCleanup(_guard_p.stop)
     def test_follow_native_and_like_native_via_webbridge(self):
         with mock.patch.object(x_engine, "_full_nav", return_value=True), \
                 mock.patch.object(wb, "ev", side_effect=[

@@ -69,6 +69,11 @@ def precheck(channel, action, data_dir, campaign, go, allow_unverified, target=N
     # 暂停总闸拦一切写路径（含 dry-run：干跑也会写 evidence/账本留痕）。
     if is_paused(data_dir):
         raise ActionError("全局暂停中（mkt pause --off 恢复）——写操作拒跑")
+    from .throttle import Throttle, ThrottleError
+    try:
+        Throttle(Path(data_dir) / "state", strict=True).check_account_policy_config(channel)
+    except ThrottleError as exc:
+        raise ActionError(f"账号额度策略无效: {exc}") from exc
     if not go:
         return
     if routine and channel != "x":
@@ -279,7 +284,7 @@ def _dispatch_action_inner(*, channel, action, data_dir=None, campaign="", go=Fa
     if action in READ_ACTIONS:
         raise ActionError("读动作请用 mkt search/inbox/audit，不走 run_action")
     if not go:
-        log(f"[action] {channel}/{action} dry-run（加 --go 才实跑）")
+        log(f"[action] {channel}/{action} dry-run/preview（预演不连接外部通道、不写平台、不占真实额度；省略预演参数默认 live）")
     if lease_guard is not None:
         lease_guard.ensure()
     if transport == "browser-attach" and (channel, action) in _BROWSER_WRITE_ACTIONS:

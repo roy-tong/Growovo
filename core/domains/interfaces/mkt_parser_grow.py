@@ -104,7 +104,7 @@ def register(sub, ns):
     a.add_argument("--actions-per-week", type=int, default=None)
     a.add_argument("--owner", default=""); a.add_argument("--on", default="")
     a.add_argument("--go", action="store_true", default=None,
-                   help="旧版 v1：显式实跑；省略也默认 live，--dry-run 可预览")
+                   help="显式实跑标记；省略也默认 live，--dry-run 或 --preview 可预览（互斥）")
     a.add_argument("--run-id", default="", help="向导建的 run id（默认按产品名+日期）")
     a.add_argument("--action", dest="wizard_action", default="message",
                    help="向导的主渠道动作（默认 message）")
