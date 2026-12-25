@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.20.3 — 2026-12-25
+
+### Fixed
+
+- Preview / dry-run parity across gateway and CLI write paths; pre-connect authorization gate and platform compliance throttling repair; workspace path resolution and packaged skill/data assets (`skills` package with Growovo-GTM and GitHub project-ops SKILL.md, references and scripts, plus `schemas.md` and work-order data) so pip-installed wheels behave like source checkouts.
+- Browser write / WebBridge managed tab and `doctor` diagnostics hardening; README positioning aligned with OVO Lab organic growth alongside Adovo.
+
+### Verification
+
+- Offline unit suites on Python 3.9 and 3.11, shared-consumer checks and `mkt cycle policy --lint` pass in CI.
+
 ## 1.20.2 — 2026-12-23
 
 ### Fixed

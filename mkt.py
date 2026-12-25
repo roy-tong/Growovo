@@ -4269,7 +4269,7 @@ def _mkt_version():
 
         return version("growovo")
     except Exception:
-        return "1.20.2"
+        return "1.20.3"
 
 
 def cmd_workspace(args):

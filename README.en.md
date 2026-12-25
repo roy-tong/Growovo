@@ -19,7 +19,7 @@ Growovo is an AI-native growth operations service for software products, open-so
 
 ```bash
 # Stable (zero network, zero accounts — 30s offline demo of auth gates, idempotent refusals & result cards)
-<!--OVO:growovo-stable-->pipx install growovo==1.20.2
+<!--OVO:growovo-stable-->pipx install growovo==1.20.3
 mkt demo<!--/OVO:growovo-stable-->
 # writes ./data/demo
 ```
