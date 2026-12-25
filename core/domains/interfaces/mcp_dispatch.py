@@ -271,7 +271,10 @@ def dispatch_tool(srv, name, args):
         escalation = _agent_escalation_error(args)
         if escalation:
             return _err(escalation)
-        execution_go = resolve_go(args.get("go"), args.get("dry_run", False))
+        try:
+            execution_go = resolve_go(args.get("go"), args.get("dry_run", False), preview=args.get("preview", False))
+        except ValueError as exc:
+            return _err(str(exc))
         try:
             results = run_queue(args["queue_path"], data_dir=DATA,
                                 go=execution_go,
@@ -297,10 +300,14 @@ def dispatch_tool(srv, name, args):
         if escalation:
             return _err(escalation)
         try:
+            intent_go = resolve_go(args.get("go"), args.get("dry_run", False), preview=args.get("preview", False))
+        except ValueError as exc:
+            return _err(str(exc))
+        try:
             rec = action_gateway.execute(
                 channel=args["channel"], action=args["action"], data_dir=DATA,
                 campaign=args.get("campaign", ""),
-                go=resolve_go(args.get("go"), args.get("dry_run", False)),
+                go=intent_go,
                 target=args.get("target"), text=args.get("text"),
                 title=args.get("title"), url=args.get("url"),
                 subreddit=args.get("subreddit"), number=args.get("number"),

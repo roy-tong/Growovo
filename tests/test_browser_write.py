@@ -59,6 +59,11 @@ class XPlatformPermissionTest(unittest.TestCase):
 
 
 class HiddenXTabTest(unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        _guard_p = mock.patch.object(browser_write, 'preconnect_write_guard', return_value={'route': 'test-preconnect'})
+        _guard_p.start()
+        self.addCleanup(_guard_p.stop)
     def test_hidden_x_tab_blocks_when_focus_emulation_unavailable(self):
         fake = mock.Mock()
         fake.ensure_managed_tab.return_value = 11
@@ -119,6 +124,11 @@ class HiddenXTabTest(unittest.TestCase):
 
 
 class AttemptedSendReadbackTest(unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        _guard_p = mock.patch.object(browser_write, 'preconnect_write_guard', return_value={'route': 'test-preconnect'})
+        _guard_p.start()
+        self.addCleanup(_guard_p.stop)
     """发送控件已触发而回读失败时，必须进入未知结果而非可重试失败。"""
 
     def _execute(self, channel, engine):
@@ -169,6 +179,11 @@ class AttemptedSendReadbackTest(unittest.TestCase):
 
 
 class AccountQuotaProfileTest(unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        _guard_p = mock.patch.object(browser_write, 'preconnect_write_guard', return_value={'route': 'test-preconnect'})
+        _guard_p.start()
+        self.addCleanup(_guard_p.stop)
     def test_throttle_uses_the_observed_x_account_handle(self):
         fake = mock.Mock()
         fake.ensure_managed_tab.return_value = 11
@@ -188,6 +203,11 @@ class AccountQuotaProfileTest(unittest.TestCase):
 
 
 class StatusBindingTest(unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        _guard_p = mock.patch.object(browser_write, 'preconnect_write_guard', return_value={'route': 'test-preconnect'})
+        _guard_p.start()
+        self.addCleanup(_guard_p.stop)
     """X 发送成功即绑定 status id；只有页面给不出来时才扫 profile。"""
 
     def _run_publish(self, tmp, engine, readback=None):
@@ -237,6 +257,11 @@ class StatusBindingTest(unittest.TestCase):
 
 
 class ChannelTargetFailureTest(unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        _guard_p = mock.patch.object(browser_write, 'preconnect_write_guard', return_value={'route': 'test-preconnect'})
+        _guard_p.start()
+        self.addCleanup(_guard_p.stop)
     """渠道内去重、422 目标隔离与 X 渲染失败的单目标隔离。"""
 
     def test_protected_account_is_skipped_and_persistent(self):
@@ -434,6 +459,11 @@ class ChannelTargetFailureTest(unittest.TestCase):
 
 
 class StopWordScopeTest(unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        _guard_p = mock.patch.object(browser_write, 'preconnect_write_guard', return_value={'route': 'test-preconnect'})
+        _guard_p.start()
+        self.addCleanup(_guard_p.stop)
     """风控词只认页面信号，不认回读到的正文。
 
     2026-11-29 的 Discord 停手记录是误判：引擎结果里带着被回复那条消息的正文，
@@ -515,6 +545,11 @@ class ResetHintTest(unittest.TestCase):
 
 
 class StopCorroborationTest(unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        _guard_p = mock.patch.object(browser_write, 'preconnect_write_guard', return_value={'route': 'test-preconnect'})
+        _guard_p.start()
+        self.addCleanup(_guard_p.stop)
     """渠道停止是二值判决，输入不该是一次页面观察（根因 C）。
 
     通用风控词（verification / automation / unusual activity / slowmode）可以是
@@ -573,6 +608,11 @@ class StopCorroborationTest(unittest.TestCase):
 
 
 class DiscordReplyRouteTest(unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        _guard_p = mock.patch.object(browser_write, 'preconnect_write_guard', return_value={'route': 'test-preconnect'})
+        _guard_p.start()
+        self.addCleanup(_guard_p.stop)
     """Discord 原生回复：target 必须编码 channel_id:message_id，回执带 reply_to。"""
 
     def _run(self, target, engine=None):

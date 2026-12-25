@@ -12,6 +12,12 @@ PAIRS = [
 
 
 class PackagedDataTests(unittest.TestCase):
+    def test_packaged_schemas_md_matches_canonical(self):
+        canonical = BASE / "data" / "schemas.md"
+        packaged = BASE / "core" / "schemas.md"
+        self.assertTrue(packaged.is_file(), packaged)
+        self.assertEqual(canonical.read_text(encoding="utf-8"), packaged.read_text(encoding="utf-8"))
+
     def test_packaged_copies_match_canonical_files(self):
         for canonical in PAIRS:
             packaged = BASE / "core" / (canonical.stem.replace("-", "_") + "_data.json")

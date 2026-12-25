@@ -124,7 +124,7 @@ python3 mkt.py work-action materialize --work-order-id <id> --step-id <step> \
 - `ready` 前检查输入验收、上下文 / 目标 / SOP 版本、Owner、Receiver、交付物、指标和依赖；缺项只能 blocked。
 - SOP 步骤没有产物和 DoD 证据不能完成；R3/R4 作者不能终审自己；Handoff 只有指定接收人能 accepted。
 - 当前只有 `sop-devrel-first-success@1.0.0` 是完整可执行 Step Contract；其他岗位的注册摘要不能冒充已运行 SOP。
-- `work-action` 只生成既有 plan/queue，真实发送走 `plan approve` 或有效 `routine-policy`，默认 live，显式 dry-run 才预览，并始终经过 `pipeline/action_runner` 等执行安全门。MCP 的 `mkt_capabilities`、`mkt_templates`、`mkt_work_order`、`mkt_metric_measure` 只读。
+- `work-action` 只生成既有 plan/queue，真实发送走 `plan approve` 或有效 `routine-policy`，默认 live，显式 `--dry-run` 或 `--preview` 预演（两者等价），并始终经过 `pipeline/action_runner` 等执行安全门。MCP 的 `mkt_capabilities`、`mkt_templates`、`mkt_work_order`、`mkt_metric_measure` 只读。
 - KPI 分母为 0 或观察未成熟返回 null；committed 只增加平台动作，不推进任务或业务结果。
 - 完整命令与边界见 `docs/gtm-os/05-implementation.md`；先跑 `python3 mkt.py work-demo` 可看全链。
 
@@ -298,7 +298,7 @@ mkt plan approve <plan_id> --by <审批人> [--days 7]
 把 plan 呈给用户（波次/规模/内容方针/停止条件），获批后用**署名审批**：内核写
 `data/approvals.jsonl` 事件 + 执行指纹 `plan_sha256`。指纹绑定计划、规范化队列、目标、正文、动作、平台、账号和工作区；批准后任何一项被改 → 指纹失配，
 实跑拒跑；过期、撤销或错账号/工作区同样拒跑。
-**--go 实跑必须绑定已人审 plan**：无 plan 管辖的 campaign 内核默认拒跑，仅 CLI
+**实跑（默认 live，`--go` 仅为可选显式标记）必须绑定已人审 plan**：无 plan 管辖的 campaign 内核默认拒跑，仅 CLI
 人工通道 `--adhoc` 显式放行（账本记 adhoc=true）；MCP 不开放 adhoc——agent 不得
 自我授权。全局暂停（`mkt pause`）期间一切写操作拒跑。
 
@@ -315,7 +315,7 @@ python3 mkt.py email message --queue data/queues/<campaign>.json --go     # 实�
 ```
 - 内容由人审产出（写作走 [[warm-email-outreach]] / [[expert-review-outreach]]）；
   队列正文千人千面，占位符残留会被门禁直接拒绝
-- 写操作默认 live；需要预览时显式 `--dry-run`
+- 写操作默认 live；需要预览时显式 `--dry-run` 或 `--preview`（两者等价，均与 `--go` 互斥）
 - UNVERIFIED 渠道（reddit/linkedin/hn）首跑需显式技术确认，不是平台合规阻断
 - 失败即停，不重试轰炸
 

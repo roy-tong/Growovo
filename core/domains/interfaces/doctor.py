@@ -37,7 +37,7 @@ def _tail(text, n=2):
     return "；".join(lines[-n:]) if lines else ""
 
 
-def run_doctor(base, data_dir, selftest=False):
+def run_doctor(base, data_dir, selftest=False, workspace_source=""):
     """base = 仓库根；data_dir = data/ 目录。返回 0=无 FAIL，1=有 FAIL。"""
     from core.cdp import CDP_URL
     from core.safety import is_paused
@@ -71,11 +71,32 @@ def run_doctor(base, data_dir, selftest=False):
     else:
         ok("内核导入", f"{len(KERNEL_MODULES)} 个模块全部可导入")
 
-    # 数据契约与数据目录
-    if (base / "data" / "schemas.md").exists():
-        ok("数据契约", "data/schemas.md（全部队列/账本/计划 schema）")
+    # 工作区路径与来源（不含浏览器 profiles）
+    try:
+        from core import workspace as _ws
+
+        info = _ws.resolve_with_source(str(data_dir), base=base)
+        src_label = workspace_source or ("显式路径" if info["source"] == "explicit" else info["source"])
+        ok("工作区路径", f"{data_dir}（来源：{src_label}）" + (f"；提示：{info['migration_notice']}" if info.get("migration_notice") else ""))
+        quota_cfg = data_dir / "policies" / "account-quotas.json"
+        if quota_cfg.is_file():
+            import json as _json
+
+            payload = _json.loads(quota_cfg.read_text(encoding="utf-8"))
+            ok("账号额度策略", f"{len(payload.get('accounts', []))} 条账号策略可读")
+        else:
+            warn("账号额度策略", "未配置 account-quotas.json：使用内置默认额度；缺真实账号仅阻断对应在线写能力")
+    except Exception as exc:
+        warn("工作区路径", f"解析提示失败：{type(exc).__name__}: {exc}")
+
+    # 数据契约与数据目录（优先包资源，绝不写 site-packages）
+    from core import workspace as _ws_doc
+
+    doc_path = _ws_doc.document_path("schemas.md", data_dir)
+    if doc_path is not None and doc_path.is_file():
+        ok("数据契约", f"{doc_path}（全部队列/账本/计划 schema）")
     else:
-        warn("数据契约", "data/schemas.md 缺失")
+        warn("数据契约", "schemas.md 在工作区与包资源中均缺失")
     try:
         data_dir.mkdir(parents=True, exist_ok=True)
         probe = data_dir / ".doctor-probe"

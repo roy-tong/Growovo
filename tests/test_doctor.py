@@ -52,10 +52,18 @@ class TestDoctor(unittest.TestCase):
         set_pause(self.data, False)
 
     def test_missing_schemas_doc_warns(self):
+        from unittest import mock
+
+        # Packaged schemas.md resource satisfies doctor even when repo data/ is absent.
         with tempfile.TemporaryDirectory() as empty:
             rc, out = self._run(base=Path(empty))
         self.assertEqual(rc, 0)
-        self.assertIn("[WARN] 数据契约", out)
+        self.assertIn("[ OK ] 数据契约", out)
+        # When neither workspace nor packaged resource has schemas.md, WARN surfaces.
+        with tempfile.TemporaryDirectory() as empty, mock.patch("core.workspace.document_path", return_value=None):
+            rc2, out2 = self._run(base=Path(empty))
+        self.assertEqual(rc2, 0)
+        self.assertIn("[WARN] 数据契约", out2)
 
 
 if __name__ == "__main__":

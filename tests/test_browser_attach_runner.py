@@ -244,6 +244,9 @@ class BrowserAttachQueueTest(unittest.TestCase):
 
 class ReceiptTest(unittest.TestCase):
     def setUp(self):
+        _guard_p = mock.patch.object(browser_write, 'preconnect_write_guard', return_value={'route': 'test-preconnect'})
+        _guard_p.start()
+        self.addCleanup(_guard_p.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.data = Path(self.tmp.name)
