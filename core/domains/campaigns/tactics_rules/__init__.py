@@ -1,0 +1,1 @@
+"""Declarative tactic rule tables."""

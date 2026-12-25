@@ -29,7 +29,7 @@ dependencies = ["playwright>=1.40", "ovo-lab>=1.1.6"]
 telemetry = ["ovo-lab>=1.1.6"]
 
 [project.scripts]
-mkt = "mkt:main"
+mkt = "mkt_launcher:main"
 growovo-mcp = "mcp_server:main"
 
 [project.urls]
@@ -41,18 +41,21 @@ Changelog = "https://github.com/roy-tong/Growovo/blob/main/CHANGELOG.md"
 # under core/, the channels under channels/. Absolute imports (`from core
 # import ...`) keep working after installation because the packages land at
 # the site-packages root.
-py-modules = ["mkt", "mcp_server"]
+py-modules = ["mkt", "mkt_launcher", "mcp_server"]
 packages = [
     'core',
     'core.domains',
     'core.domains.geo',
     'core.domains.growth',
     'core.domains.campaigns',
+    'core.domains.campaigns.engagement_cycle_parts',
+    'core.domains.campaigns.tactics_rules',
     'core.domains.channels',
     'core.domains.scheduler',
     'core.domains.policies',
     'core.domains.interfaces',
     'core.domains.infra',
+    'core.domains.infra.experience_parts',
     'core.domains.execution',
     'core.domains.business',
     'core.domains.gmail',
