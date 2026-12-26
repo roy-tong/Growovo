@@ -4260,7 +4260,55 @@ def build_parser():
     ws_mig.add_argument("--to", dest="dst", required=True)
     ws_mig.add_argument("--apply", action="store_true")
     p_ws.set_defaults(fn=cmd_workspace)
+
+    p_pf = sub.add_parser("preflight-pack", help="单次只读预演预检（dry:true，不执行外部写操作）")
+    p_pf.add_argument("--input", required=True, help="JSON 文件（含 channel、actions、可选 suppressed_ids/already_done_ids/wave_target/channel_paused）")
+    p_pf.set_defaults(fn=cmd_preflight_pack)
+
+    p_ss = sub.add_parser("strategy-search", help="情境策略候选检索（支持宿主改写扩展词与 --full-catalog 全目录回退）")
+    p_ss.add_argument("query", nargs="?", default="", help="自然语言业务情境描述")
+    p_ss.add_argument("--expand", action="append", default=[], help="宿主改写的扩展检索词（可重复）")
+    p_ss.add_argument("--channel", action="append", default=[], help="可用渠道（可重复）")
+    p_ss.add_argument("--limit", type=int, default=8)
+    p_ss.add_argument("--full-catalog", action="store_true")
+    p_ss.set_defaults(fn=cmd_strategy_search)
     return p
+
+
+def cmd_preflight_pack(args):
+    from core.domains.misc.preflight_pack import preflight_pack as _preflight_pack
+    data = json.loads(Path(args.input).read_text(encoding="utf-8"))
+    res = _preflight_pack(
+        channel=str(data.get("channel") or ""),
+        actions=data.get("actions") or (),
+        suppressed_ids=data.get("suppressed_ids") or (),
+        already_done_ids=data.get("already_done_ids") or (),
+        wave_target=int(data.get("wave_target") or 0),
+        channel_paused=bool(data.get("channel_paused")),
+    )
+    print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_strategy_search(args):
+    from core import strategy_intelligence, tactics
+    from core.domains.misc import strategy_portfolio as _sp
+    mechs = strategy_intelligence.mechanism_cards() if hasattr(strategy_intelligence, "mechanism_cards") else []
+    known = {m["id"] for m in mechs}
+    for m_id in sorted({t["mechanism"] for t in tactics.TACTICS.values()}):
+        if m_id not in known:
+            mechs.append({"id": m_id, "principle": m_id, "missing_inputs": [], "ask": "", "evidence_refs": []})
+    ctx = {"channels": list(args.channel or ()), "risk_max": "white", "paid_allowed": False}
+    res = _sp.search(
+        args.query,
+        ctx,
+        mechs,
+        expanded_queries=list(args.expand or ()),
+        limit=args.limit,
+        full_catalog=bool(args.full_catalog),
+    )
+    print(json.dumps(res, ensure_ascii=False, indent=2))
+    return 0
 
 
 def _mkt_version():
