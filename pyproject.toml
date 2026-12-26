@@ -20,13 +20,13 @@ classifiers = [
   "Programming Language :: Python :: 3.11",
   "Topic :: Office/Business",
 ]
-# playwright is imported lazily and only needed for the CDP channel; the
-# offline CLI (status/demo/doctor/workflow/…) runs without it. ovo-lab carries
-# the shared scoped browser runtime used by CDP/WebBridge channels.
-dependencies = ["playwright>=1.40", "ovo-lab>=1.1.6"]
+# playwright is optional and only needed for CDP browser channels; the
+# offline CLI (status/demo/doctor/workflow/strategy/…) runs without it.
+dependencies = ["ovo-lab>=1.1.6"]
 
 [project.optional-dependencies]
 telemetry = ["ovo-lab>=1.1.6"]
+browser = ["playwright>=1.40"]
 
 [project.scripts]
 mkt = "mkt_launcher:main"
