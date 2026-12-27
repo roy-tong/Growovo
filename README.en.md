@@ -7,6 +7,9 @@
 
 <p align="center"><a href="README.md">简体中文</a> · <strong>English</strong></p>
 
+> [!IMPORTANT]
+> **Consolidation Notice (2026-12):** Growovo's organic social operations, community engagement, B2B sales-development outreach (with post-send readback and relationship memory), and SEO/GEO checks have been consolidated into **[Adovo (`roy-tong/Adovo`)](https://github.com/roy-tong/Adovo)** ([Product Page](https://roy-tong.github.io/ovo/adovo/en.html)) for unified paid + organic commercial growth. Existing `mkt` CLI commands remain supported via compatibility aliases; please use **[Adovo](https://github.com/roy-tong/Adovo)** for new growth workflows.
+
 Open-source AI growth operations service. Built on one shared, controlled growth runtime (authorization, quotas, suppression, relationship memory, and evidence ledgers), serving six distinct growth service scenarios from developer adoption and community operations to B2B sales development.
 
 *Scope: verified adoption, resolved user issues, qualified conversions, retention, or qualified opportunities — never raw send volume, list size, or post count.*
