@@ -3,13 +3,16 @@ name: growovo-gtm
 description: Growovo GTM 业务操作系统——以不可变业务上下文、WorkOrder、专业 SOP、交付物验收、跨岗位 Handoff、授权执行和真实 KPI 为主链。覆盖 18 能力域/40 岗位族与 32 模板，用于品牌内容、需求获客、销售售前、激活转化、用户留存、客户成功、RevOps、GTM 工程和 DevRel。输入"把这个产品推向目标客户"或具体 GTM 工作时，先建工作契约与验收，再决定是否生成 plan/queue；发送、曝光和 Star 不算业务结果。触发词：GTM、WorkOrder、SOP、增长闭环、获客、激活转化、销售交接、客户成功、RevOps、DevRel、营销自动化、growth campaign、mkt。
 ---
 
-# Growovo GTM 操作协议（growovo-gtm）
+# Growovo GTM → 已并入 `Adovo` 全渠道商业增长主线（`ovo adovo` / `adovo-mcp`，保留 `mkt` 兼容别名）
 
-本 skill 是 **Growovo 执行内核的 agent 操作协议**（05 产品方案 §5.3）：
-agent 负责编排与执行、内核守门禁、人负责账号/策略授权及付款等高风险决定。动作落到
-CLI（`python3 mkt.py …`）或 MCP（mkt-server），本协议不发明新动作。
+> **2026-12-27 3+1 架构收敛说明**：原 Growovo 全部有机社媒、社区互动、外联、持久化配额（`account-quotas.json`）与双遍禁联去重内核已完整吸收进 **`ovo-adovo`**（`ovo adovo` / `adovo-mcp`），历史命令 `mkt` 与 `growovo-mcp` 作为 100% 兼容软链自动转发至 `adovo`。策略检索统一使用 **`ovo_strategy_search`**（`product: "adovo"`）。
 
-仓库位置：github.com/roy-tong/Growovo（克隆到本机的目录；MCP 配置里用其绝对路径）
+## 首要 AI-Native 情境策略调度与执行闭环（`adovo-mcp` / `ovo adovo` / 兼容别名 `mkt`）
+
+1. **宿主自主情境推理（禁止依赖字面关键词否定）**：读取业务目标、动态场景 `facts`（地区、人群、渠道、阶段）、容量上限 `resource_capacities` 及用户禁用项（`exclusions` / `scoped_exclusions` / `forbidden_actions`）。用 `structured_intent` 或 3–6 组症状/机制 `expanded_queries` 调用 **`ovo_strategy_search`**（`product: "adovo"`）或 `ovo_session_open`（需要完整对比正反例时调用 `ovo_experience_catalog`）。
+2. **分场景权衡、组合与创造**：同一策略可绑定不同 `scope`（如 `{"region":"shanghai"}` vs `{"region":"shenzhen"}`）并行运行；存在张力的策略通过 `tradeoffs` 记录取舍依据；经验库不满足时直接提出 `novel_proposals`。每个动作节点必须声明 `strategy_ids`、`depends_on`、`resource`/`units` 与 `stop_if`。
+3. **Rust 硬约束核验与类型化 DAG 执行（`ovo_session_check` → `ovo_session_commit` → `ovo_session_execute`）**：调用 `ovo_growovo_policy_op` 执行持久化账号配额校验（`quota_check`：严格隔离运营 `publish` 与研究 `collect`，未知额度保持 `UNKNOWN_UNSET`）、大型周期可行性门禁（`cycle_feasibility`：≥5 波或 ≥100 动作 `INFEASIBLE` 严禁签署）、双遍禁联去重召回（`winback`）及周期复盘（`cycle_postmortem`：严格区分发送回执与实际回复/到会）。外部写动作强制校验 Ed25519 `TrustStore` 签章与 SQLite 幂等键。
+4. **局部暂停、动态改判与自然语言经验沉淀（`ovo_session_observe` / `ovo_experience_ingest`）**：当某地区暂停（`pause_scopes` / `resume_scopes`）、容量变化、指标触发 `stop_if` 或撤回某条策略时，调用 `ovo_session_observe` 仅令受影响节点及下游失效，保留其余在途计划（`mode: "patch"`）。复盘新经验直接用自然语言调用 `ovo_experience_ingest` 入库。
 
 ## 结果闭环 v2（2026-11-14 起推荐入口）：给事实和目标，自动执行
 
@@ -17,11 +20,13 @@ CLI（`python3 mkt.py …`）或 MCP（mkt-server），本协议不发明新动�
 agent 在这条链路里的职责是**供给内容**，不是替用户做执行决策：
 
 ```bash
-python3 mkt.py grow platforms            # 查看业务可自主执行渠道与非阻断风险提示
-python3 mkt.py grow launch g1 --facts facts.json \
-  --goal awareness.followers --target 200 --handle your_handle --owner you@example.com
-python3 mkt.py grow briefs g1            # 读内容需求单，按 brief 生产
-python3 mkt.py grow stage g1 --from drafts.json --date 2026-11-15   # 入队，过门禁才落盘
+mkt search "注册全部开放但人工辅导每天上限10人" --expand "分批预约引导" --limit 6
+mkt quota-check --policy account-quotas.json --platform x --account @elliwoodtong --action publish --requested 5
+mkt cycle-feasibility --policy account-quotas.json --input cycle.json
+mkt preflight --input wave.json
+mkt winback --input contacts.json
+mkt cycle-postmortem --input cycle-results.json
+mkt export-proof --input cycle-results.json --out-dir ./proof
 ```
 
 agent 不做：`arm`（人工开闸）、`resume`（人工裁决）、`decide`（用户决定继续/优化）。
@@ -378,3 +383,14 @@ mkt campaign report <campaign>                     # 一页纸：计划/执行/�
 ## 内容写作与整篇审稿
 
 内容运营任务使用 `mkt content brief/audit/review`。先阅读 `docs/playbooks/战术/reader-first-editorial.md`：写作目标是读者能理解并做判断，博客也不能写成内部实验日志。`audit` 的结构通过不代表整篇合格；用 `review` 输出的十项清单逐篇审查并填写原文引用。修改正文后必须重做版本绑定审稿，发布状态继续以实际回执为准。
+
+
+## AI-Native Strategy & Execution Loop (v4 Rust Core)
+
+当用户通过自然语言提出增长、获客、冷启动、转化或社区运营需求时，宿主 AI 必须自主驱动以下 `ovo` / `growovo-mcp` 闭环，不得要求用户报出策略 ID、提供扩展词或手工构造提案：
+
+1. **自主语义理解与问题重构：** 从用户自然语言中识别真实业务瓶颈（如服务容量受限、信任冷启动、高退订等）、已知事实、资源上限（`resource_capacities`）以及明确禁止的做法（`exclusions` / `forbidden_actions`，包含隐性停用与双重否定语义）。自主生成 3–6 个中英文症状/机制维度的 `expanded_queries`，不要依赖底层词面否定规则。
+2. **开启会话并取回经验与反例（`ovo_session_open` / `ovo_strategy_search`）：** 将 `query`、`expanded_queries`、`facts`、`resource_capacities`、`exclusions` 传入 Rust 内核。若候选重合度低、解释不了核心事实或存在边界疑问，主动调用 `ovo_experience_catalog`（`product: "adovo"`）通览全量活跃策略与反例；可随时用 `ovo_experience_add` / `ovo_experience_retract` 沉淀或撤回用户新经验。
+3. **比较、组合或创造方案：** 允许选 0 条、1 条或多条目录策略（`choices`），也允许在 `novel_proposals` 提出库外新做法。存在策略张力时写明 `tradeoffs` 取舍理由；为每个执行节点标注 `strategy_ids`、`depends_on` 依赖边以及动态场景作用范围 `scope`（如 `{"region": "shanghai"}`、`{"segment": "enterprise"}`，允许同一策略在不同场景独立运行）。
+4. **Rust 硬约束核验与增量提交（`ovo_session_check` → `ovo_session_commit`）：** 由 Rust 确定性核验事实新鲜度、禁用项拦截、重叠加窗资源容量、DAG 无环与禁联名单（`winback`/`preflight`）后再进入执行。局部修订失效节点时默认采用增量补丁（`mode: "patch"`），自动保留其他未受影响的已提交节点。
+5. **动态观察与作用域暂停（`ovo_session_observe`）：** 执行中若某地区/人群暂停（传入 `pause_scopes` 或在 `facts.regions` 标注 `paused`）、容量变化或用户改口禁用某策略（`add_forbidden_actions` / `add_excluded_strategies`），Rust 仅使受影响作用域或依赖节点失效并持久保留该状态，宿主仅重排 `invalidated_nodes`。

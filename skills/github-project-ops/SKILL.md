@@ -3,9 +3,19 @@ name: github-project-ops
 description: 经营 GitHub 项目的完整操作系统（开源与闭源通用）：仓库体检与整改、开源项目立项启动与发布冲榜、README/文档/站内 SEO 优化、增长与贡献者社区运营、治理与长期维护、AI slop 防御、开源商业化、闭源产品用 GitHub 做分发与信任。触发场景：经营/运营开源项目或 GitHub 仓库、launch 或发布一个项目、涨 star 或做增长、仓库体检/健康度审计、写 README 或 CONTRIBUTING、贡献者社区问题、闭源产品要不要上 GitHub 及怎么上、开源商业化选模式、AGENTS.md/llms.txt/AI 贡献政策。用户说「我想把这个工具开源出去」「帮我看看这个 repo 经营得怎么样」「为什么我的项目没人 star」「帮我看看这个项目能不能火」也算。
 ---
 
-# GitHub 项目经营（开源 + 闭源）
+# GitHub 项目经营（开源 + 闭源 · 纯 Rust Adovo 有机增长内核驱动）
 
-一套从立项到商业化的运营操作系统，蒸馏自 2026-10 四方向实网调研（opensource.guide / Producing OSS / Working in Public / TODO Group / OpenSSF / CHAOSS + 一手增长复盘）和 164 个项目案例库（开源 144 + 闭源经营者 20，全字段带来源；2026-10-16 扩充：HN 发帖人身份实证 20 项目、成本/计量细分位专项、平民爆款横断面）。核心面向个人与小团队项目；公司项目可参考但治理条款需法务。
+一套从立项到商业化的运营操作系统，运行在纯 Rust `ovo adovo`（及兼容别名 `mkt`）CLI 与 `adovo-mcp`（兼容别名 `growovo-mcp`）服务之上（零 Python 依赖）。
+
+## 首要 AI-Native 情境策略调度与执行闭环（`adovo-mcp` / `ovo adovo` / `mkt`）
+
+1. **宿主语义重构与策略检索**：先诊断项目象限（Toys / Stadiums / Clubs / Federations）与生命周期阶段，再用 `structured_intent` 或 3–6 组 `expanded_queries` + 权威 `exclusions` 调用 **`ovo_strategy_search`**（`product: "adovo"`）或 `ovo_session_open`（必要时查 `ovo_experience_catalog`），禁止依赖字面关键词规则。
+2. **核验、提交与类型化执行（`ovo_session_check` → `ovo_session_commit` → `ovo_session_execute`）**：为节点绑定 `strategy_ids`、`scope`、`depends_on` 与 `stop_if`，通过 `ovo_growovo_policy_op`（`quota_check` / `cycle_feasibility` / `cycle_postmortem`）及 `mkt agent-dist` / `mkt preflight` 完成配额、去重与 Ed25519 写授权校验。
+3. **动态观察与经验入库（`ovo_session_observe` / `ovo_experience_ingest`）**：社区反馈或限制变更时通过 `ovo_session_observe` 局部重排（`mode: "patch"`）；新复盘经验直接用自然语言调用 `ovo_experience_ingest` 沉淀。
+
+---
+
+蒸馏自 2026-10 四方向实网调研（opensource.guide / Producing OSS / Working in Public / TODO Group / OpenSSF / CHAOSS + 一手增长复盘）和 164 个项目案例库（开源 144 + 闭源经营者 20，全字段带来源；2026-10-16 扩充：HN 发帖人身份实证 20 项目、成本/计量细分位专项、平民爆款横断面）。核心面向个人与小团队项目；公司项目可参考但治理条款需法务。
 
 ## 0. 第一步永远是定位诊断，不要直接跳到打法
 
@@ -99,3 +109,8 @@ description: 经营 GitHub 项目的完整操作系统（开源与闭源通用�
 ## 5. 管线化执行（Growovo）
 
 GitHub 经营已并入 Growovo（本仓库，github.com/roy-tong/Growovo；前身 mkt-automation/marketing-ops-automation）：体检采数、零回复巡检、issue 评论走 `mkt github audit|inbox|reply`（评论默认 live，显式 --dry-run 或 --preview 预演，过门禁/节流/留证/账本）。批量整改/发布/响应动作应写成 plan.json 过人审后执行。本 skill 的正本在 `~/.agents/skills/github-project-ops/`，仓库内发行副本：`skills/github-project-ops/`（改正本后需同步）。
+
+
+## AI-Native Strategy & Execution Loop (v4 Rust Core)
+
+在执行 GitHub 社区经营与项目推广时，遵循与 `growovo-gtm` 一致的 `ovo` / `growovo-mcp` 自主决策闭环：先由宿主 AI 重构问题并生成 3–6 个 `expanded_queries` 与权威 `exclusions` 调用 `ovo_session_open`（必要时查 `ovo_experience_catalog`），组合目录 `choices` 或 `novel_proposals` 并为节点绑定 `strategy_ids` / `depends_on`，经 `ovo_session_check` → `ovo_session_commit` 完成 Rust 硬约束与额度核验，事实或禁令变更时调用 `ovo_session_observe` 做选择性失效与重排。
