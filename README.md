@@ -7,6 +7,9 @@
 
 <p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
 
+> [!IMPORTANT]
+> **产品线整合公告（2026-12）：** Growovo 的日常有机社媒运营、社区互动、红人/B2B 销售开发外联（含写后独立回读与关系记忆）及 SEO/GEO 能力，现已与国内外 11 渠道付费买量统一整合进 **[Adovo (`roy-tong/Adovo`)](https://github.com/roy-tong/Adovo)**（[Adovo 产品页](https://roy-tong.github.io/ovo/adovo/)）。命令行继续保留 `mkt` 兼容别名，新增长任务请直接前往 **[Adovo](https://github.com/roy-tong/Adovo)**。
+
 开源 AI 增长运营服务。基于同一套受控增长运行时（授权、配额、抑制、关系记忆与证据账本），面向六类增长服务场景承接日常研究、触达、社区跟进与结果核验。
 
 *边界：按场景交付真实采用、问题解决、有效转化、留存或合格商机，不以发送量、名单数量或内容数量作为成功标准。*
