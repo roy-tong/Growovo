@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.20.5 — 2026-12-28
+
+### Added / Changed
+
+- **Strategy Search, Preflight Pack & Optional Playwright**: Adds `strategy_portfolio`, `preflight_pack`, MCP parameter validation, zero-browser boot without Playwright, and wheel skill-packaging hygiene (merged PR #114).
+- **3+1 Consolidation Alignment**: Documents Growovo's organic growth and B2B outreach consolidation into `Adovo` while preserving full `mkt` CLI and MCP backward compatibility.
+
+### Verification
+
+- Full Python 3.9 / 3.11 offline test suite (3,340 tests) and shared-consumer suite pass.
+
 ## 1.20.4 — 2026-12-25
 
 ### Changed / Fixed

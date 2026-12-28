@@ -7,7 +7,7 @@ def _mkt_ver() -> str:
         from importlib.metadata import version as _pv
         return _pv("growovo")
     except Exception:
-        return "1.20.4"
+        return "1.20.5"
 
 
 def main(argv=None):
