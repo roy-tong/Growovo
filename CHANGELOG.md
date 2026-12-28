@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.20.6 — 2026-12-28
+
+### Fixed
+
+- Install the `build` package before the release-time offline tests so the wheel-contents regression can execute in the clean release runner.
+
 ## 1.20.5 — 2026-12-28
 
 ### Added / Changed
