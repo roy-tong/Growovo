@@ -214,6 +214,105 @@ def _text(obj, key):
     return value.strip()
 
 
+HARD_BLOCK_REASONS = frozenset({
+    "channel_access_required",
+    "paid_not_allowed",
+    "risk_ceiling",
+    "evidence_expired",
+})
+
+
+def _tokenize_query(text: str) -> list:
+    import re
+    raw = str(text or "").lower()
+    tokens = re.findall(r"[a-z0-9_]+|[\u4e00-\u9fff]{2,}", raw)
+    # Add character bigrams for Chinese phrases so colloquial variants share stems
+    for chunk in re.findall(r"[\u4e00-\u9fff]+", raw):
+        if len(chunk) >= 2:
+            tokens.extend(chunk[i:i + 2] for i in range(len(chunk) - 1))
+    return tokens
+
+
+def search(
+    query: str,
+    context: dict,
+    mechanism_cards: list,
+    *,
+    expanded_queries: list | None = None,
+    limit: int = 8,
+    full_catalog: bool = False,
+) -> dict:
+    """Compact contextual candidate retrieval with optional host query expansion."""
+    cards = catalog(context, mechanism_cards)
+    if full_catalog:
+        return {
+            "mode": "full_catalog",
+            "query": query,
+            "total": len(cards),
+            "candidates": [
+                {"id": cid, **meta} for cid, meta in sorted(cards.items())
+            ],
+            "boundary": "Full catalog returned verbatim; host AI chooses and composes phases.",
+        }
+    queries = [str(query or "").strip()]
+    for q in expanded_queries or []:
+        text = str(q or "").strip()
+        if text and text not in queries:
+            queries.append(text)
+    query_tokens = []
+    for idx, q in enumerate(queries):
+        weight = 1.0 if idx == 0 else 0.75
+        for tok in _tokenize_query(q):
+            query_tokens.append((tok, weight))
+    scored = []
+    for cid, meta in cards.items():
+        hay = " ".join(str(meta.get(k) or "") for k in ("name", "description", "channel", "caution", "mechanism")).lower()
+        hay_tokens = set(_tokenize_query(hay))
+        score = 0.0
+        matched = []
+        for tok, weight in query_tokens:
+            if tok in hay_tokens:
+                score += weight * 1.2
+                if tok not in matched:
+                    matched.append(tok)
+            elif len(tok) >= 2 and tok in hay:
+                score += weight * 0.6
+                if tok not in matched:
+                    matched.append(tok)
+        hard_blocked = sorted(r for r in meta.get("missing") or [] if r in HARD_BLOCK_REASONS)
+        if score > 0:
+            # Slightly prefer eligible items while keeping blocked items visible with reasons
+            adj = score * (0.5 if hard_blocked else 1.0)
+            scored.append((adj, cid, meta, matched[:6], hard_blocked))
+    scored.sort(key=lambda row: (-row[0], row[1]))
+    top = scored[:max(1, int(limit))]
+    return {
+        "mode": "compact_search",
+        "query": query,
+        "expanded_queries": queries[1:],
+        "total_catalog": len(cards),
+        "matched_count": len(scored),
+        "candidates": [
+            {
+                "id": cid,
+                "kind": meta.get("kind"),
+                "channel": meta.get("channel"),
+                "name": meta.get("name"),
+                "description": str(meta.get("description") or "")[:180],
+                "status": meta.get("status"),
+                "risk": meta.get("risk"),
+                "score": round(adj, 3),
+                "matched_terms": matched,
+                "hard_blocked": hard_blocked,
+                "missing": meta.get("missing") or [],
+            }
+            for adj, cid, meta, matched, hard_blocked in top
+        ],
+        "full_catalog_available": True,
+        "boundary": "Compact first-round shortlist; pass expanded_queries from host AI or full_catalog=True to inspect all tactics.",
+    }
+
+
 def validate(request, proposal):
     if not isinstance(proposal, dict) or proposal.get("basis") != request["basis"]:
         raise ValueError("stale or missing strategy basis; request the current options")
@@ -258,11 +357,33 @@ def validate(request, proposal):
         if any(set(pair) <= families for pair in conflicts):
             raise ValueError("incompatible strategies in the same phase and scope")
         requirements = {k: catalog[k]["missing"] for k in choices if catalog[k]["missing"]}
-        if i == 0 and requirements:
+        hard_requirements = {
+            k: [r for r in req if r in HARD_BLOCK_REASONS]
+            for k, req in requirements.items()
+        }
+        hard_requirements = {k: v for k, v in hard_requirements.items() if v}
+        explicit_experiment = phase.get("mode") == "bounded_experiment"
+        bounded_experiments = []
+        if i == 0 and hard_requirements:
+            raise ValueError("current choices have missing prerequisites: %s" % hard_requirements)
+        if i == 0 and requirements and not explicit_experiment:
             raise ValueError("current choices have missing prerequisites: %s" % requirements)
+        if i == 0:
+            for k in choices:
+                is_proposed = catalog[k].get("status") == "proposed"
+                soft_missing = requirements.get(k, [])
+                if is_proposed or (explicit_experiment and soft_missing):
+                    bounded_experiments.append({
+                        "id": k,
+                        "mode": "bounded_experiment",
+                        "soft_missing": soft_missing,
+                        "observe": row["observe"],
+                        "stop_if": row["stop_if"],
+                    })
         if any("risk_ceiling" in req for req in requirements.values()):
             raise ValueError("choice outside declared risk ceiling")
         row.update(choices=choices, missing_prerequisites=requirements,
+                   bounded_experiments=bounded_experiments,
                    experiment_ids=[k for k in choices if catalog[k].get("status") == "proposed"])
         result["phases"].append(row)
     result["decision_id"] = "plan-" + _basis_digest(result)[:24]

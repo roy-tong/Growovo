@@ -65,7 +65,10 @@ class TestMCPTools(unittest.TestCase):
                                                 "arguments": {"channel": "email",
                                                               "action": "message",
                                                               "text": "hi"}}})
-        self.assertTrue(res["result"]["isError"])
+        if "error" in res:
+            self.assertEqual(-32602, res["error"]["code"])
+        else:
+            self.assertTrue(res["result"]["isError"])
         self.assertEqual("", buf.getvalue())
 
     def test_initialize_and_list(self):

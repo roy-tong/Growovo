@@ -627,6 +627,8 @@ def call_tool(name, args):
     """所有工具输出走 stderr，stdout 只留给 JSON-RPC（stdio 协议不可污染）。"""
     import contextlib
     import sys
+    from core.domains.interfaces.mcp_validation import validate_tool_arguments
+    validate_tool_arguments(name, args, TOOLS)
     with contextlib.redirect_stdout(sys.stderr):
         return _call_tool(name, args)
 
@@ -692,6 +694,13 @@ def handle(msg):
             return {"jsonrpc": "2.0", "id": mid,
                     "result": _err(f"人审门禁: {exc}")}
         except (Exception, SystemExit) as exc:
+            from core.domains.interfaces.mcp_validation import McpInvalidParams
+            if isinstance(exc, McpInvalidParams):
+                return {"jsonrpc": "2.0", "id": mid,
+                        "error": {"code": -32602, "message": str(exc), "data": exc.data()}}
+            if isinstance(exc, KeyError):
+                return {"jsonrpc": "2.0", "id": mid,
+                        "result": _err("缺少业务参数或引用的对象不存在")}
             if _telemetry is not None:
                 _telemetry.emit("capability.failed", status="failed",
                                 duration_ms=int((time.monotonic() - started) * 1000),
@@ -735,6 +744,11 @@ if __name__ == "__main__":
 
 
 for _tool in TOOLS:
+    if _tool.get("name") == "mkt_inbox":
+        _tool["inputSchema"]["allOf"] = [
+            {"if": {"properties": {"channel": {"const": "github"}}, "required": ["channel"]},
+             "then": {"required": ["repo"]}}
+        ]
     _props = (_tool.get("inputSchema") or {}).get("properties") or {}
     if "dry_run" in _props and "preview" not in _props:
         _props["preview"] = {"type": "boolean", "default": False,
