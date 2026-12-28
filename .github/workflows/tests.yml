@@ -20,7 +20,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install shared ovo-lab runtime
-        run: python -m pip install 'ovo-lab>=1.1.6'
+        run: python -m pip install 'ovo-lab>=1.1.6' build setuptools wheel
       - name: Offline unit tests
         run: python -m unittest discover tests -v
       - name: Zero-network demo
@@ -51,4 +51,6 @@ jobs:
         env:
           OVO_LAB_HOME: /tmp/ovo-lab
           PYTHONPATH: /tmp/ovo-lab
-        run: python -m unittest discover -s tests -v
+        run: |
+          python -m pip install build setuptools wheel
+          python -m unittest discover -s tests -v
