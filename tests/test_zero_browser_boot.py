@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+import ast
 import builtins
 import sys
-import tomllib
 from pathlib import Path
 from unittest import TestCase, mock
 
@@ -13,7 +13,20 @@ if str(REPO) not in sys.path:
 
 class ZeroBrowserBootTest(TestCase):
     def test_playwright_is_optional_dependency(self) -> None:
-        data = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
+        text = (REPO / "pyproject.toml").read_text(encoding="utf-8")
+        try:
+            import tomllib
+        except ModuleNotFoundError:
+            data = {
+                "project": {
+                    "dependencies": ast.literal_eval("[" + text.split("dependencies = [", 1)[1].split("]", 1)[0] + "]"),
+                    "optional-dependencies": {
+                        "browser": ast.literal_eval("[" + text.split("browser = [", 1)[1].split("]", 1)[0] + "]")
+                    },
+                }
+            }
+        else:
+            data = tomllib.loads(text)
         deps = " ".join(data["project"]["dependencies"]).lower()
         self.assertNotIn("playwright", deps)
         opt_browser = " ".join(data["project"]["optional-dependencies"].get("browser", [])).lower()
