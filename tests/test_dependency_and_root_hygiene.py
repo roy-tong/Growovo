@@ -34,9 +34,9 @@ class DependencyAndRootHygieneTest(unittest.TestCase):
 
     def test_root_directory_and_artifact_whitelist_ratchet(self):
         current_dirs = {p.name for p in ROOT.iterdir() if p.is_dir() and p.name not in (
-            "build", "dist", ".venv", "profiles", "__pycache__", ".pytest_cache", "临时工作区",
-        )}
-        current_files = {p.name for p in ROOT.iterdir() if not p.is_dir() or p.name in (".git",)}
+            ".git", "build", "dist", ".venv", "profiles", "__pycache__", ".pytest_cache", "临时工作区",
+        ) and not p.name.endswith(".egg-info")}
+        current_files = {p.name for p in ROOT.iterdir() if not p.is_dir()}
         unexpected_dirs = sorted(current_dirs - ALLOWED_ROOT_DIRS)
         unexpected_files = sorted(current_files - ALLOWED_ROOT_FILES)
         self.assertEqual(unexpected_dirs, [], "unregistered root directories: %s" % unexpected_dirs)
