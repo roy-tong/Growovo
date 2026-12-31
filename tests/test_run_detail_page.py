@@ -91,7 +91,7 @@ class RunDetailPageTests(unittest.TestCase):
         (policies / "routine-marketing.json").write_text(json.dumps({
             "allow_actions": ["x:reply"],
             "allow_accounts": [],
-            "expires_at": "2026-12-31T00:00:00",
+            "expires_at": "2099-12-31T00:00:00",
         }, ensure_ascii=False), encoding="utf-8")
 
     def tearDown(self):

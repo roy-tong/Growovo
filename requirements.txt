@@ -1,2 +1,3 @@
-# CDP 通道用 playwright 连接系统 Chrome，无需 playwright install 下载浏览器
-playwright>=1.40
+# Dependency SSOT is pyproject.toml; this file only forwards to it so `pip install -r requirements.txt`
+# never misses the ovo-lab floor or other core dependencies.
+-e .[browser]
