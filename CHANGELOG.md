@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.20.7 — 2026-12-31
+
+### Fixed
+
+- Move `test_run_detail_page` routine-marketing policy fixture `expires_at` past `2026-12-31` so released tests do not flip `ready_to_arm` to `BLOCKED` on calendar rollover; harden root hygiene guard for `.git` directories and `*.egg-info`.
+- Consolidate `requirements.txt` to delegate to `pyproject.toml` (`-e .[browser]`) so browser/CDP dependency pins live in one place.
+- Run `tests.yml` `push` trigger on `main` only to avoid duplicate push+pull_request runs on PR branches.
+
 ## 1.20.6 — 2026-12-28
 
 ### Fixed
